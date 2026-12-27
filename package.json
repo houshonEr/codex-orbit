@@ -11,7 +11,8 @@
   "scripts": {
     "build": "tsc --noEmit -p web/tsconfig.json && vite build web --config web/vite.config.ts",
     "dev": "vite web --config web/vite.config.ts",
-    "test:ui": "node tests/browser.mjs"
+    "test:ui": "node tests/browser.mjs && node tests/linked_browser.mjs",
+    "test:account": "node tests/linked_browser.mjs"
   },
   "dependencies": {
     "@fontsource-variable/space-grotesk": "^6.0.1",

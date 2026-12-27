@@ -17,12 +17,12 @@ import {
   Search,
   Settings2,
   Smartphone,
+  UserRoundCheck,
   WifiOff,
   X,
   type LucideIcon,
 } from 'lucide-react'
 import {
-  api,
   date,
   empty,
   getPref,
@@ -39,7 +39,9 @@ import {
   type View,
 } from './model'
 import { Home, Projects, Records } from './Board'
-import { Pair, Phone, Preferences } from './Device'
+import { Phone, Preferences } from './Device'
+import { AccountDialog } from './Account'
+import { useFeed } from './feed'
 import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import DetailPanel from './Detail'
 
@@ -49,15 +51,21 @@ const navigation: [View, string, string, LucideIcon][] = [
   ['history', '任务记录', '记录', Clock3],
   ['saved', '我的收藏', '收藏', Bookmark],
 ]
-const pairing = location.hash.match(/^#pair=([\w-]{24,64})$/)?.[1] || ''
-if (pairing) history.replaceState(null, '', location.pathname)
 const taskInHash = () => location.hash.match(/^#task=([0-9a-f]{24})$/)?.[1] || ''
 const days = '日一二三四五六'
 
-export default function App() {
-  const [info, setInfo] = useState<Info>()
+interface Props {
+  info: Info
+  refreshInfo: () => Promise<void>
+  choose: (all: boolean) => void
+  changeAccount: () => void
+  stop: () => void
+}
+export default function App({ info, refreshInfo, choose, changeAccount, stop }: Props) {
+  const feed = useFeed()
+  const savedKey = feed.view ? 'saved.' + feed.view : 'saved'
+  const isMobile = info.role === 'mobile'
   const [offline, setOffline] = useState(false)
-  const [stopped, setStopped] = useState(false)
   const [board, setBoard] = useState<Board>(empty)
   const etag = useRef('')
   const working = useRef(false)
@@ -66,7 +74,7 @@ export default function App() {
   const [now, setNow] = useState(Date.now())
   const [auto, setAutoState] = useState(() => getPref('auto', true))
   const [layout, setLayoutState] = useState<Layout>(() => getPref('layout', 'grid'))
-  const [saved, setSaved] = useState(() => new Set(getPref<string[]>('saved', [])))
+  const [saved, setSaved] = useState(() => new Set(getPref<string[]>(savedKey, [])))
   const [view, setView] = useState<View>('home')
   const [project, setProject] = useState('')
   const [query, setQuery] = useState('')
@@ -76,13 +84,12 @@ export default function App() {
   const [drawer, showDrawer] = useState(false)
   const [search, showSearch] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
-  const [modal, setModal] = useState<'settings' | 'phone' | ''>('')
+  const [modal, setModal] = useState<'settings' | 'phone' | 'account' | ''>('')
   const [selected, select] = useState(taskInHash)
   const [tab, setTab] = useState<Tab>('result')
   const [showImage, setShowImage] = useState(false)
   const [toast, showToast] = useState('')
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const mobileSession = useRef(false)
   const [epoch, bump] = useState(0)
   const content = useRef<HTMLElement>(null)
   const notify = (message: string) => {
@@ -90,48 +97,34 @@ export default function App() {
     showToast(message)
     toastTimer.current = setTimeout(() => showToast(''), 2250)
   }
-  const refreshInfo = useCallback(async () => {
-    try {
-      const data = await api<Info>('info')
-      mobileSession.current = data.role === 'mobile'
-      setInfo(data)
-      setOffline(false)
-      if (data.role === 'guest') {
-        setBoard(empty)
-        etag.current = ''
-        select('')
-        setModal('')
-      }
-    } catch {
-      setOffline(true)
-      if (mobileSession.current) {
-        setBoard(empty)
-        etag.current = ''
-        select('')
-        setModal('')
-      }
-    }
-  }, [])
   const sync = useCallback(
     async (manual = false) => {
-      if (working.current || stopped) return
+      if (working.current) return
       working.current = true
       if (manual) setBusy(true)
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 20000)
       try {
-        const r = await fetch('/api/board' + (manual ? '?refresh=1' : ''), {
-          headers: etag.current ? { 'If-None-Match': etag.current } : {},
+        const r = await fetch(feed.url('board') + (manual ? '?refresh=1' : ''), {
+          headers: {
+            ...(etag.current ? { 'If-None-Match': etag.current } : {}),
+            ...(feed.view ? { 'X-Orbit-View': feed.view } : {}),
+          },
           cache: 'no-store',
           signal: controller.signal,
         })
-        if (r.status === 401) {
+        if ([401, 403, 409].includes(r.status)) {
+          setBoard(empty)
+          etag.current = ''
+          select('')
+          setModal('')
           await refreshInfo()
           return
         }
         if (r.status !== 304) {
           if (!r.ok) throw new Error()
           const data: Board = await r.json()
+          if ((data.view || '') !== feed.view) throw new Error('账号已更改')
           setBoard(data)
           etag.current = r.headers.get('ETag') || ''
           if (manual)
@@ -148,50 +141,37 @@ export default function App() {
         setNow(Date.now())
       } catch {
         setOffline(true)
-        if (mobileSession.current) {
+        if (isMobile) {
           setBoard(empty)
           etag.current = ''
           select('')
           setModal('')
         }
-        if (manual) notify('无法连接本地服务')
+        if (manual) notify('无法连接电脑上的星轨服务')
       } finally {
         clearTimeout(timeout)
         working.current = false
         if (manual) setTimeout(() => setBusy(false), 380)
       }
     },
-    [refreshInfo, stopped],
+    [refreshInfo, feed, isMobile],
   )
   useEffect(() => {
-    void refreshInfo()
-  }, [refreshInfo])
-  const ready = !!info && info.role !== 'guest'
-  useEffect(() => {
-    if (stopped) return
-    if (ready) void sync()
+    void sync()
     const poll = () => {
-      if (document.hidden) return
-      if (!info) void refreshInfo()
-      else if (ready && (auto || !etag.current)) void sync()
-      else if (mobileSession.current) void refreshInfo()
+      if (!document.hidden && (auto || !etag.current)) void sync()
     }
     const timer = setInterval(poll, 4000)
     const tick = setInterval(() => setNow(Date.now()), 10000)
     document.addEventListener('visibilitychange', poll)
+    window.addEventListener('online', poll)
     return () => {
       clearInterval(timer)
       clearInterval(tick)
       document.removeEventListener('visibilitychange', poll)
+      window.removeEventListener('online', poll)
     }
-  }, [auto, ready, stopped, !!info, sync, refreshInfo])
-  useEffect(() => {
-    if (!info?.share?.ip || stopped) return
-    const timer = setInterval(() => {
-      if (!document.hidden) void refreshInfo()
-    }, 10000)
-    return () => clearInterval(timer)
-  }, [info?.share?.ip, refreshInfo, stopped])
+  }, [auto, sync])
   useEffect(() => {
     const hashChange = () => {
       select(taskInHash())
@@ -199,7 +179,7 @@ export default function App() {
       setShowImage(false)
     }
     const hotkey = (e: KeyboardEvent) => {
-      if (!ready || document.querySelector('dialog[open]')) return
+      if (document.querySelector('dialog[open]')) return
       if (
         ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') ||
         (e.key === '/' && document.activeElement?.tagName !== 'INPUT')
@@ -225,7 +205,7 @@ export default function App() {
       window.removeEventListener('hashchange', hashChange)
       window.removeEventListener('keydown', hotkey)
     }
-  }, [ready])
+  }, [])
   useEffect(() => {
     document.title =
       (selected
@@ -282,17 +262,15 @@ export default function App() {
         notify('已收藏到当前浏览器')
       }
       setSaved(copy)
-      pref('saved', [...copy])
+      pref(savedKey, [...copy])
     },
   }
   const common = { board, layout, setLayout, actions, now, navigate }
-  const isMobile = info?.role === 'mobile'
   const err = offline || board.warning || board.mode === 'missing'
   const current = board.tasks.find((t) => t.id === selected)
   const keyword = query.trim()
   const retry = () => {
-    if (!info) void refreshInfo()
-    else void sync(true)
+    void sync(true)
   }
   const clearQuery = () => {
     setQuery('')
@@ -378,7 +356,9 @@ export default function App() {
             <i />
           </span>
           <span>
-            <strong>{isMobile ? '已连接电脑' : '本机 Codex'}</strong>
+            <strong>
+              {isMobile ? (info.transport === 'tailnet' ? '外出访问' : '已连接电脑') : '本机 Codex'}
+            </strong>
             <small>
               {offline
                 ? '连接中断'
@@ -399,32 +379,6 @@ export default function App() {
     </aside>
   )
 
-  if (stopped)
-    return (
-      <main className="center-page">
-        <Brand />
-        <Empty
-          title={isMobile ? '已退出当前设备' : '本地服务已停止'}
-          text={isMobile ? '请在电脑上重新生成二维码。' : '需要查看任务时，重新打开星轨即可。'}
-        />
-      </main>
-    )
-  if (info?.role === 'guest')
-    return (
-      <Pair
-        pairKey={pairing}
-        connected={() => {
-          void refreshInfo()
-        }}
-      />
-    )
-  if (!info && !offline)
-    return (
-      <main className="center-page">
-        <Brand />
-        <Spinner />
-      </main>
-    )
   return (
     <div className={'app' + (collapsed ? ' collapsed' : '')}>
       {!collapsed && sidebar(false)}
@@ -502,8 +456,20 @@ export default function App() {
             <RefreshCw size={17} className={busy ? 'spin' : ''} />
           </button>
           <div className="top-rule" />
+          {info.account && (
+            <button
+              className={'account-btn' + (feed.computer ? ' all' : '')}
+              aria-label="账号与同步范围"
+              title="账号与同步范围"
+              onClick={() => setModal('account')}
+            >
+              {feed.computer ? <HardDrive size={17} /> : <UserRoundCheck size={17} />}
+              <span>{feed.computer ? '本机全部' : '当前账号'}</span>
+              <ChevronDown size={13} />
+            </button>
+          )}
           {isMobile ? (
-            <button className="device-btn" onClick={() => setModal('settings')}>
+            <button className="device-btn" aria-label="同步设置" onClick={() => setModal('settings')}>
               <Settings2 size={17} />
               同步设置
             </button>
@@ -511,7 +477,9 @@ export default function App() {
             <button className="device-btn" onClick={() => setModal('phone')} aria-label="手机访问">
               <Smartphone size={16} />
               <span>手机访问</span>
-              {!!info?.share?.ip && <i className="project-live" title="手机访问已开启" />}
+              {(!!info.share?.ip || info.remoteEnabled) && (
+                <i className="project-live" title="手机访问已开启" />
+              )}
             </button>
           )}
         </header>
@@ -522,7 +490,7 @@ export default function App() {
               <span>
                 {offline
                   ? isMobile
-                    ? '与电脑的连接已断开，请检查网络或重新配对。'
+                    ? '暂时读取失败，请检查电脑和网络，稍后会自动重连。'
                     : '无法连接本地服务，请检查星轨是否仍在运行。'
                   : board.warning
                     ? 'Codex 数据暂时不可读，正在重试。'
@@ -584,7 +552,17 @@ export default function App() {
           ))}
         </nav>
       </div>
-      {info && modal === 'phone' && !isMobile && (
+      {info.account && modal === 'account' && (
+        <AccountDialog
+          account={info.account}
+          close={() => setModal('')}
+          board={board}
+          choose={choose}
+          change={changeAccount}
+          refresh={refreshInfo}
+        />
+      )}
+      {modal === 'phone' && !isMobile && (
         <Phone
           initial={info}
           close={() => {
@@ -594,7 +572,7 @@ export default function App() {
           refresh={refreshInfo}
         />
       )}
-      {info && modal === 'settings' && (
+      {modal === 'settings' && (
         <Preferences
           last={last}
           info={info}
@@ -604,10 +582,7 @@ export default function App() {
           close={() => setModal('')}
           refresh={retry}
           phone={() => setModal('phone')}
-          stop={() => {
-            setBoard(empty)
-            setStopped(true)
-          }}
+          stop={stop}
         />
       )}
       {current && (

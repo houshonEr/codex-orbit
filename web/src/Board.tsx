@@ -1,3 +1,4 @@
+import { useFeed } from './feed'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { MiniActivity } from './Trace'
 import {
@@ -29,7 +30,6 @@ import {
   type Task,
   type TaskActions,
   type View,
-  api,
   elapsed,
   fullDate,
   pad,
@@ -321,6 +321,7 @@ export function Records({
   setFilter,
   navigate,
 }: RecordsProps) {
+  const { api } = useFeed()
   const [more, setMore] = useState(PAGE)
   const [period, changePeriod] = useState(0)
   const [photos, setPhotos] = useState(false)
@@ -354,7 +355,7 @@ export function Records({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [query, board])
+  }, [query, board, api])
   useEffect(() => {
     setMore(PAGE)
   }, [period, photos, desc, projectId, query, filter])

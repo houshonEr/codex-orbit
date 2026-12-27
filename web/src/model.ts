@@ -66,6 +66,7 @@ export interface Detail extends Task {
   artifacts: { id: string; name: string; relative: string }[]
 }
 export interface Board {
+  view?: string
   projects: Project[]
   tasks: Task[]
   mode: string
@@ -80,7 +81,50 @@ export interface Share {
   pin: string
   qr: string
 }
+export type LoginMode = 'browser' | 'device'
+export type Verification = 'device' | 'chatgpt'
+export interface Challenge {
+  url: string
+  expires: number
+  code?: string
+}
+export interface Account {
+  state: string
+  notice: string
+  workspace?: string
+  label?: string
+  plan?: string
+  stamp?: string
+  login?: { mode: LoginMode; expires: number }
+}
+export interface AccessDevice {
+  id: string
+  name: string
+  os: string
+  phone: boolean
+  online: boolean
+  approved: boolean
+  mode?: Verification
+  unavailable?: boolean
+  lastUsed?: number
+  sessions: number
+}
+export interface RemoteInfo {
+  state: string
+  devices: AccessDevice[]
+  enabled: boolean
+  approved: number
+  account?: string
+  url?: string
+  qr?: string
+  error?: string
+}
 export interface Info {
+  transport: 'local' | 'lan' | 'tailnet'
+  account?: Account
+  remoteEnabled?: boolean
+  verification?: Verification
+  view?: string
   role: 'local' | 'mobile' | 'guest'
   version: string
   addresses?: string[]
@@ -154,7 +198,6 @@ export function pref(name: string, value: unknown) {
     /* private browsing */
   }
 }
-export const imageUrl = (id: string, large = false) => '/api/image/' + id + (large ? '?large=1' : '')
 export function projectFor(projects: Project[], id: string) {
   return projects.find((p) => p.id === id) ?? { id: 'unassigned', name: '未归类' }
 }
@@ -165,12 +208,15 @@ export class HttpError extends Error {
     this.status = status
   }
 }
-export async function api<T>(url: string, body?: object, signal?: AbortSignal): Promise<T> {
+export async function api<T>(url: string, body?: object, signal?: AbortSignal, view = ''): Promise<T> {
   const res = await fetch('/api/' + url, {
     method: body ? 'POST' : 'GET',
-    headers: body ? { 'Content-Type': 'application/json', 'X-Orbit': '1' } : {},
+    headers: {
+      ...(body && { 'Content-Type': 'application/json', 'X-Orbit': '1' }),
+      ...(view && { 'X-Orbit-View': view }),
+    },
     body: body ? JSON.stringify(body) : undefined,
-    signal,
+    signal: signal ?? AbortSignal.timeout(30000),
     cache: 'no-store',
   })
   const json = await res.json()

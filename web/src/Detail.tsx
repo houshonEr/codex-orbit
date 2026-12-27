@@ -1,3 +1,4 @@
+import { useFeed } from './feed'
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
@@ -22,7 +23,6 @@ import {
   UserRound,
 } from 'lucide-react'
 import {
-  api,
   copyText,
   date,
   elapsed,
@@ -290,6 +290,7 @@ function Changes({ detail: d }: { detail: Detail }) {
 }
 
 function Deliverables({ items, local }: { items: Detail['artifacts']; local: boolean }) {
+  const { api } = useFeed()
   const [notice, setNotice] = useState({ id: '', text: '' })
   async function copyPath(item: Detail['artifacts'][number]) {
     try {
@@ -449,6 +450,7 @@ export default function DetailPanel({
   toast,
   local,
 }: Props) {
+  const { api } = useFeed()
   const [detail, setDetail] = useState<Detail>()
   const [failed, setFailed] = useState(false)
   const [nonce, again] = useState(0)
@@ -470,7 +472,7 @@ export default function DetailPanel({
         if (!controller.signal.aborted) setFailed(true)
       })
     return () => controller.abort()
-  }, [task.id, task.rev, nonce])
+  }, [task.id, task.rev, nonce, api])
   useEffect(() => {
     if (body.current) body.current.scrollTop = 0
   }, [tab])

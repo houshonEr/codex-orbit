@@ -1,0 +1,274 @@
+// Browser-to-server tests use fake account identities and loopback only.
+// In particular, the popup is intercepted before any connection to an external site.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { chromium } from 'playwright-core'
+import sharp from 'sharp'
+import jsQR from 'jsqr'
+
+const win = process.platform === 'win32'
+const venv = win ? '.venv/Scripts/python.exe' : '.venv/bin/python'
+const python = process.env.PYTHON || (existsSync(venv) ? venv : 'python')
+const app = spawn(python, ['-u', '-m', 'tests.linked_fixture'], {
+  windowsHide: true,
+  stdio: ['pipe', 'pipe', 'inherit'],
+})
+const lines = createInterface({ input: app.stdout })[Symbol.asyncIterator]()
+const base = (await lines.next()).value
+assert.ok(base?.startsWith('http://127.0.0.1:'))
+const change = async (v) => {
+  app.stdin.write(v + '\n')
+  assert.equal((await lines.next()).value, 'ok')
+}
+const errors = []
+const buttons = (p, name) => p.getByRole('button', { name, exact: true })
+const click = (p, s) => p.locator(s).first().click()
+const text = (p, t) => p.getByText(t, { exact: true }).first().waitFor()
+const waitCount = (p, selector, n, timeout = 10500) =>
+  p.waitForFunction(([s, n]) => document.querySelectorAll(s).length === n, [selector, n], { timeout })
+const snap = async (p, name) => {
+  await p.evaluate(async () => {
+    await document.fonts.ready
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  })
+  const overflow = await p.evaluate(() =>
+    [
+      document.documentElement,
+      ...document.querySelectorAll(
+        '.topbar,.popup-body,.scope-list,.gate-form,.account-summary,.device-item,.outside,.outside-entry,.gate-panel,.task,.detail-scroll',
+      ),
+    ]
+      .filter((e) => e.scrollWidth - e.clientWidth > 2)
+      .map((e) => [e.className, e.scrollWidth, e.clientWidth]),
+  )
+  assert.deepEqual(overflow, [], name + ' has overflow ' + JSON.stringify(overflow))
+  if (process.env.ORBIT_SCREENSHOTS)
+    await p.screenshot({ path: process.env.ORBIT_SCREENSHOTS + '/' + name + '.png', animations: 'disabled' })
+}
+let browser
+const boot = async (url = base, width = 1380, height = 900) => {
+  const ctx = await browser.newContext({
+    viewport: { width, height },
+    isMobile: width < 600,
+    hasTouch: width < 600,
+    deviceScaleFactor: 1,
+    reducedMotion: 'reduce',
+    locale: 'zh-CN',
+    timezoneId: 'Asia/Shanghai',
+  })
+  await ctx.route('**/*', (route) => {
+    const href = route.request().url()
+    if (href.startsWith(url)) return route.continue()
+    if (href === 'https://auth.openai.com/authorize?state=example')
+      return route.fulfill({ contentType: 'text/html', body: '<title>example</title>' })
+    errors.push('unexpected remote request')
+    return route.abort()
+  })
+  const p = await ctx.newPage()
+  p.setDefaultTimeout(11000)
+  p.on('pageerror', (err) => errors.push(err.message))
+  await p.goto(url)
+  return p
+}
+const close = (p) => p.context().close()
+const fastSync = async (p) => {
+  await buttons(p, '立即同步').first().click()
+}
+const setSize = (p, width, height) => p.setViewportSize({ width, height })
+
+try {
+  browser = await chromium.launch({
+    channel: process.env.ORBIT_BROWSER || (win ? 'msedge' : 'chrome'),
+    headless: true,
+    args: ['--no-proxy-server'],
+  })
+  const p = await boot()
+  await waitCount(p, '.task', 2)
+  await click(p, '.live-section .save')
+  await waitCount(p, '.task .save.marked', 1)
+  await snap(p, 'linked-home')
+  await buttons(p, '账号与同步范围').click()
+  await text(p, 'a•••@example.test')
+  await snap(p, 'linked-account')
+  await click(p, '.scope-list button:last-child')
+  await waitCount(p, '.task', 5)
+  await waitCount(p, '.save.marked', 0)
+  await p.locator('.search-input input').fill('雪松坐标')
+  await waitCount(p, '.task', 1)
+  await click(p, '.task .stretch')
+  await waitCount(p, '.reply', 1)
+  assert.equal(
+    await p
+      .locator('.image-strip img')
+      .first()
+      .getAttribute('src')
+      .then((src) => src.startsWith('/api/computer/image/')),
+    true,
+  )
+  await click(p, '.panel-bar .close')
+  await waitCount(p, 'dialog', 0)
+  await p.reload()
+  await waitCount(p, '.task', 2)
+  await waitCount(p, '.task .save.marked', 1)
+  await change('bob')
+  await fastSync(p)
+  await waitCount(p, '.task', 3)
+  assert.equal(await p.locator('.save.marked').count(), 0)
+  assert.equal((await p.locator('body').textContent()).includes('星图工作室'), false)
+  await change('alice')
+  await fastSync(p)
+  await waitCount(p, '.task', 2)
+  await waitCount(p, '.task .save.marked', 1)
+  console.log('✓ linked desktop, explicit local library, images, search, isolated workspaces and bookmarks')
+
+  await buttons(p, '账号与同步范围').click()
+  await buttons(p, '切换账号').click()
+  await text(p, '切换 Codex 账号')
+  await buttons(p, '取消切换').click()
+  await waitCount(p, '.task', 2)
+  await buttons(p, '账号与同步范围').click()
+  await buttons(p, '解除关联').click()
+  await buttons(p, '确认解除').click()
+  await text(p, '关联 Codex 账号')
+  await buttons(p, '关联本机 Codex').click()
+  await waitCount(p, '.task', 2)
+  await change('logout')
+  await fastSync(p)
+  await text(p, '关联 Codex 账号')
+  await snap(p, 'desktop-signin')
+  for (const [width, height] of [
+    [320, 685],
+    [390, 844],
+    [770, 890],
+    [800, 760],
+    [1090, 740],
+  ]) {
+    await setSize(p, width, height)
+    await snap(p, 'desktop-signin-' + width)
+  }
+  await setSize(p, 1380, 900)
+  await buttons(p, '使用设备码登录').click()
+  await text(p, 'ABCD-2026')
+  assert.equal(await p.locator('.gate-form a').getAttribute('href'), 'https://auth.openai.com/codex/device')
+  await buttons(p, '取消登录').click()
+  await text(p, '已取消登录。')
+  const popup = p.waitForEvent('popup')
+  await buttons(p, '使用 ChatGPT 登录').click()
+  const fake = await popup
+  await fake.waitForURL('https://auth.openai.com/authorize?state=example')
+  await text(p, '等待官方登录')
+  await fake.close()
+  await change('success')
+  await waitCount(p, '.task', 2)
+  assert.equal((await p.evaluate(() => JSON.stringify(localStorage))).includes('example.test'), false)
+  console.log('✓ detach, reattach, switch confirmation, device code, cancellation and mock OAuth callback')
+  await buttons(p, '手机访问').click()
+  await waitCount(p, '.device-item', 2)
+  assert.equal(await p.locator('.device-item').getByText('演示 other-user').count(), 0)
+  await snap(p, 'device-list')
+  await click(p, '.device-item .secondary')
+  await snap(p, 'device-policy')
+  await buttons(p, '确认授权').click()
+  await waitCount(p, '.outside-entry img', 1)
+  await snap(p, 'private-access')
+  const qr = await p.locator('.outside-entry img').getAttribute('src')
+  const { data, info: dim } = await sharp(Buffer.from(qr.split(',')[1], 'base64'))
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  const url = jsQR(new Uint8ClampedArray(data), dim.width, dim.height)?.data
+  assert.ok(url?.match(/^http:\/\/127\.0\.0\.1:\d+\/$/))
+  assert.notEqual(url, base)
+  for (const [width, height] of [
+    [320, 685],
+    [390, 844],
+    [690, 690],
+    [1010, 690],
+  ]) {
+    await setSize(p, width, height)
+    await snap(p, 'private-access-' + width)
+  }
+  await setSize(p, 1380, 900)
+  const phone = await boot(url, 390, 844)
+  await text(phone, '已识别这台设备')
+  await snap(phone, 'private-guest')
+  assert.equal((await phone.request.get(url + 'api/board')).status(), 401)
+  await buttons(phone, '进入任务看板').click()
+  await waitCount(phone, '.task', 2)
+  assert.equal((await phone.request.get(url + 'api/computer/board')).status(), 404)
+  assert.equal((await phone.request.get(url + 'api/remote/info')).status(), 404)
+  assert.equal(await phone.locator('.account-btn').count(), 0)
+  assert.ok(!(await phone.locator('body').textContent()).includes('example.test'))
+  await snap(phone, 'private-mobile')
+  await click(phone, '.live-section .stretch')
+  await text(phone, '已开始检查手机预览。')
+  await change('update')
+  await phone.getByText('新进展已到达', { exact: false }).last().waitFor()
+  await snap(phone, 'private-update')
+  await change('finish')
+  await phone.locator('.detail .reply').getByText('验证完成', { exact: false }).waitFor()
+  await snap(phone, 'private-result')
+  await click(phone, '.panel-bar .close')
+  await waitCount(phone, 'dialog', 0)
+  await phone.context().setOffline(true)
+  await waitCount(phone, '.task', 0)
+  await phone.context().setOffline(false)
+  await waitCount(phone, '.task', 2)
+  await click(phone, '.device-btn')
+  await click(phone, '.stop-service')
+  await buttons(phone, '确认退出').click()
+  await text(phone, '已退出当前设备')
+  assert.equal((await phone.request.get(url + 'api/board')).status(), 401)
+  await buttons(phone, '重新进入').click()
+  await buttons(phone, '进入任务看板').click()
+  await waitCount(phone, '.task', 2)
+  console.log(
+    '✓ private QR, approved mobile, live progress and result, offline recovery, logout and re-entry',
+  )
+  await click(p, '.device-controls .icon-btn')
+  await click(p, '.device-policy .scope-list button:last-child')
+  await buttons(p, '保存验证方式').click()
+  await waitCount(p, '.outside-entry', 1)
+  await text(phone, '验证后查看任务')
+  await buttons(phone, '使用 ChatGPT 验证').click()
+  await text(phone, 'DEMO-0000')
+  await snap(phone, 'private-challenge')
+  await change('mismatch')
+  await phone.getByText('账号或工作区与电脑不一致', { exact: false }).waitFor()
+  assert.equal((await phone.request.get(url + 'api/board')).status(), 401)
+  // The same-device sign-in cooldown is enforced by the real session manager.
+  await phone.waitForFunction(async () => {
+    const result = await fetch('api/info', { cache: 'no-store' })
+    return (await result.json()).role === 'guest'
+  })
+  await new Promise((done) => setTimeout(done, 8100))
+  await buttons(phone, '使用 ChatGPT 验证').click()
+  await text(phone, 'DEMO-0000')
+  await change('verified')
+  await waitCount(phone, '.task', 2)
+  await click(phone, '.task .stretch')
+  await waitCount(phone, '.detail', 1)
+  await change('untrusted')
+  await text(phone, '此设备的访问权限已失效')
+  await waitCount(phone, 'dialog', 0)
+  assert.equal((await phone.request.get(url + 'api/board')).status(), 403)
+  await change('trusted')
+  await buttons(phone, '重新连接').click()
+  await waitCount(phone, '.task', 2)
+  await click(p, '.device-controls .revoke')
+  await buttons(p, '确认撤销').click()
+  await waitCount(p, '.outside-entry', 0)
+  await waitCount(phone, '.task', 0)
+  await snap(phone, 'private-disconnected')
+  console.log('✓ policy change, mandatory account proof, mismatch rejection, revalidation and withdrawal')
+  assert.deepEqual(errors, [])
+  await close(phone)
+  await close(p)
+  console.log('All account and private mobile checks passed')
+} finally {
+  app.stdin.end('stop\n')
+  await browser?.close()
+  if (app.exitCode === null) await new Promise((done) => app.once('exit', done))
+}

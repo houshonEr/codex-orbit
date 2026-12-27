@@ -1,0 +1,202 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { RefreshCw, ShieldAlert, WifiOff } from 'lucide-react'
+import { api, HttpError, type Info } from './model'
+import { FeedContext, createFeed } from './feed'
+import { Pair } from './Device'
+import { Brand, Empty, Spinner } from './ui'
+import { SignIn } from './Account'
+import { MobileSignIn } from './Remote'
+import App from './App'
+
+const pairing = location.hash.match(/^#pair=([\w-]{24,64})$/)?.[1] || ''
+if (pairing) history.replaceState(null, '', location.pathname)
+const clearTask = () => {
+  if (location.hash.startsWith('#task=')) history.replaceState(null, '', location.pathname)
+}
+const stampOf = (info?: Info) => info?.account?.stamp || info?.view || ''
+
+export default function Connection() {
+  const [info, setInfo] = useState<Info>()
+  const [status, changeStatus] = useState<'connecting' | 'connected' | 'offline' | 'denied' | 'stopped'>(
+    'connecting',
+  )
+  const [library, setLibrary] = useState<string>()
+  const [switching, setSwitching] = useState(false)
+  const latest = useRef<Info | undefined>(undefined)
+  const stopped = useRef(false)
+  const request = useRef<AbortController | undefined>(undefined)
+  const connected = status === 'connected'
+  const stamp = stampOf(info)
+  const computer = !!info?.account && info.role === 'local' && library === (stamp || info.account.state)
+  const feed = useMemo(() => createFeed(computer, computer ? '' : stamp), [computer, stamp])
+
+  const refreshInfo = useCallback(async (scheduled = false) => {
+    if (stopped.current || (scheduled && request.current)) return
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const timeout = setTimeout(() => controller.abort(), 12000)
+    try {
+      const data = await api<Info>('info', undefined, controller.signal)
+      if (request.current !== controller || stopped.current) return
+      const prev = latest.current
+      if (prev && (stampOf(prev) !== stampOf(data) || prev.role !== data.role)) {
+        setLibrary(undefined)
+        clearTask()
+      }
+      if (data.account?.state === 'login') setSwitching(false)
+      latest.current = data
+      setInfo(data)
+      changeStatus('connected')
+      delete document.documentElement.dataset.shield
+    } catch (error) {
+      if (request.current !== controller || stopped.current) return
+      setInfo(undefined)
+      changeStatus(error instanceof HttpError && [401, 403].includes(error.status) ? 'denied' : 'offline')
+      delete document.documentElement.dataset.shield
+    } finally {
+      clearTimeout(timeout)
+      if (request.current === controller) request.current = undefined
+    }
+  }, [])
+  const stop = () => {
+    stopped.current = true
+    request.current?.abort()
+    request.current = undefined
+    changeStatus('stopped')
+    clearTask()
+  }
+  const recover = () => {
+    stopped.current = false
+    changeStatus('connecting')
+    void refreshInfo()
+  }
+
+  const pending = info?.account?.state === 'checking' || info?.account?.state === 'login'
+  useEffect(() => {
+    void refreshInfo()
+    const hide = () => {
+      if (latest.current?.role === 'mobile') document.documentElement.dataset.shield = 'on'
+    }
+    const resume = () => {
+      if (document.hidden) hide()
+      else void refreshInfo()
+    }
+    const restore = (e: PageTransitionEvent) => {
+      if (e.persisted) resume()
+    }
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('pagehide', hide)
+    window.addEventListener('pageshow', restore)
+    window.addEventListener('online', resume)
+    return () => {
+      request.current?.abort()
+      request.current = undefined
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('pagehide', hide)
+      window.removeEventListener('pageshow', restore)
+      window.removeEventListener('online', resume)
+    }
+  }, [refreshInfo])
+  useEffect(() => {
+    if (status === 'stopped') return
+    const interval = pending ? 1000 : !connected || info?.role !== 'local' ? 4000 : 8000
+    const timer = setInterval(() => {
+      if (!document.hidden) void refreshInfo(true)
+    }, interval)
+    return () => clearInterval(timer)
+  }, [connected, status, info?.role, pending, refreshInfo])
+
+  const gate =
+    !connected ||
+    !info ||
+    info.role === 'guest' ||
+    (info.account && (switching || (info.account.state !== 'ready' && !computer)))
+  useEffect(() => {
+    if (gate) document.title = '星轨 · 连接 Codex'
+  }, [gate])
+
+  const choose = (all: boolean) => {
+    clearTask()
+    setLibrary(all ? stamp || info?.account?.state : undefined)
+    setSwitching(false)
+  }
+  if (status === 'stopped') {
+    const mobile = info?.role === 'mobile'
+    const privateNet = info?.transport === 'tailnet'
+    return (
+      <main className="center-page">
+        <Brand />
+        <Empty
+          title={mobile ? '已退出当前设备' : '本地服务已停止'}
+          text={
+            privateNet
+              ? '本次会话已结束。设备授权可在电脑上撤销。'
+              : mobile
+                ? '请在电脑上重新生成二维码。'
+                : '需要查看任务时，重新打开星轨即可。'
+          }
+        >
+          {privateNet && (
+            <button className="primary" onClick={recover}>
+              重新进入
+            </button>
+          )}
+        </Empty>
+      </main>
+    )
+  }
+  if (status === 'offline' || status === 'denied') {
+    const denied = status === 'denied'
+    return (
+      <main className="center-page">
+        <Brand />
+        <Empty
+          title={denied ? '此设备的访问权限已失效' : '暂时连不上电脑'}
+          icon={denied ? ShieldAlert : WifiOff}
+          text={
+            denied
+              ? '请在电脑上查看登录状态和设备授权。'
+              : '请确认电脑已唤醒、星轨正在运行，外出时两端都要连接 Tailscale。网络恢复后会自动重连。'
+          }
+        >
+          <button className="primary" onClick={() => void refreshInfo()}>
+            <RefreshCw size={16} /> 重新连接
+          </button>
+        </Empty>
+      </main>
+    )
+  }
+  if (!connected || !info)
+    return (
+      <main className="center-page">
+        <Brand />
+        <Spinner label="正在连接星轨" />
+      </main>
+    )
+  if (info.role === 'guest') {
+    return info.transport === 'tailnet' ? (
+      <MobileSignIn verification={info.verification} connected={refreshInfo} />
+    ) : (
+      <Pair pairKey={pairing} connected={refreshInfo} />
+    )
+  }
+  if (info.account && (switching || (info.account.state !== 'ready' && !computer))) {
+    return <SignIn account={info.account} refresh={refreshInfo} replacing={switching} choose={choose} />
+  }
+  return (
+    <FeedContext.Provider value={feed}>
+      <App
+        key={[info.role, info.transport, computer ? 'computer' : 'scoped', stamp].join('.')}
+        info={info}
+        refreshInfo={refreshInfo}
+        choose={choose}
+        changeAccount={() => {
+          choose(false)
+          setSwitching(true)
+        }}
+        stop={stop}
+      />
+    </FeedContext.Provider>
+  )
+}

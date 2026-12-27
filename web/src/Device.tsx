@@ -8,6 +8,7 @@ import {
   Laptop,
   LockKeyhole,
   MonitorSmartphone,
+  Network,
   Power,
   QrCode,
   RefreshCw,
@@ -18,6 +19,8 @@ import {
 } from 'lucide-react'
 import { api, copyText, type Board, type Info, type Share, pad, when } from './model'
 import { Brand, Close, Modal } from './ui'
+import { RemoteDevices } from './Remote'
+import { useFeed } from './feed'
 
 export function Pair({ pairKey, connected }: { pairKey: string; connected: () => void }) {
   const [value, setValue] = useState('')
@@ -88,6 +91,7 @@ export function Phone({
   close: () => void
   refresh: () => void
 }) {
+  const [outside, setOutside] = useState(!!initial.account && !initial.share?.ip)
   const [share, setShare] = useState<Share | undefined>(initial.share)
   const [addresses, setAddresses] = useState(initial.addresses || [])
   const [ip, choose] = useState(initial.share?.ip || addresses[0] || '')
@@ -108,7 +112,7 @@ export function Phone({
         if (active) setError('无法连接本地服务。')
       }
     }
-    if (busy) return
+    if (busy || outside) return
     void poll()
     const check = setInterval(poll, 2400)
     const clock = setInterval(() => setNow(Date.now()), 1000)
@@ -117,7 +121,7 @@ export function Phone({
       clearInterval(check)
       clearInterval(clock)
     }
-  }, [busy])
+  }, [busy, outside])
   async function toggle(enable: boolean) {
     setError('')
     setBusy(true)
@@ -137,7 +141,7 @@ export function Phone({
   const qr = share?.qr && expires && share.ip === ip
   const url = share?.ip ? `http://${share.ip}:${share.port}/` : ''
   return (
-    <Modal label="手机访问" className="popup phone-popup" close={close}>
+    <Modal label="手机访问" className={'popup phone-popup' + (outside ? ' outside-popup' : '')} close={close}>
       <div className="popup-inside">
         <header>
           <h2>
@@ -147,108 +151,129 @@ export function Phone({
           <Close action={close} />
         </header>
         <div className="popup-body">
-          {!active && (
-            <div className="connect-sketch">
-              <Laptop size={40} />
-              <span />
-              <Wifi size={21} />
-              <span />
-              <Smartphone size={32} />
-            </div>
+          {initial.account && (
+            <nav className="transport-tabs" aria-label="连接方式">
+              <button aria-pressed={outside} onClick={() => setOutside(true)}>
+                <Network size={16} />
+                外出访问
+              </button>
+              <button aria-pressed={!outside} onClick={() => setOutside(false)}>
+                <Wifi size={16} />
+                同一局域网
+              </button>
+            </nav>
           )}
-          <p className="muted">
-            {qr
-              ? '用手机相机扫描二维码，也可以在手机浏览器输入下方地址和配对码。'
-              : '手机与电脑需连接同一可信网络。保持电脑和星轨服务运行，即可查看实时进展与历史记录。'}
-          </p>
-          {addresses.length > 0 ? (
-            <label className="address">
-              <span>电脑网络地址</span>
-              <span className="select-input">
-                {ip}
-                <ChevronDown size={14} />
-                <select
-                  value={ip}
-                  disabled={busy}
-                  onChange={(e) => choose(e.target.value)}
-                  aria-label="电脑网络地址"
-                >
-                  {addresses.map((address) => (
-                    <option key={address}>{address}</option>
-                  ))}
-                </select>
-              </span>
-            </label>
+          {initial.account && initial.account.state !== 'ready' ? (
+            <p className="muted">请先在「账号与同步范围」中关联 Codex，再启用手机访问。</p>
+          ) : outside ? (
+            <RemoteDevices refresh={refresh} />
           ) : (
-            <div className="form-error">没有检测到可用的局域网地址，请先连接 Wi-Fi 或网线。</div>
-          )}
-          {qr && share && (
-            <div className="qr-panel">
-              <img src={share.qr} alt="一次性手机配对二维码" width="176" height="176" />
-              <div className="qr-fields">
-                <small>一次性配对码</small>
-                <strong>
-                  {share.pin.slice(0, 3)} {share.pin.slice(3)}
-                </strong>
-                <span>
-                  {pad(Math.floor(expires / 60))}:{pad(expires % 60)} 后过期
-                </span>
+            <>
+              {!active && (
+                <div className="connect-sketch">
+                  <Laptop size={40} />
+                  <span />
+                  <Wifi size={21} />
+                  <span />
+                  <Smartphone size={32} />
+                </div>
+              )}
+              <p className="muted">
+                {qr
+                  ? '用手机相机扫描二维码，也可以在手机浏览器输入下方地址和配对码。'
+                  : '手机与电脑需连接同一可信网络。保持电脑和星轨服务运行，即可查看实时进展与历史记录。'}
+              </p>
+              {addresses.length > 0 ? (
+                <label className="address">
+                  <span>电脑网络地址</span>
+                  <span className="select-input">
+                    {ip}
+                    <ChevronDown size={14} />
+                    <select
+                      value={ip}
+                      disabled={busy}
+                      onChange={(e) => choose(e.target.value)}
+                      aria-label="电脑网络地址"
+                    >
+                      {addresses.map((address) => (
+                        <option key={address}>{address}</option>
+                      ))}
+                    </select>
+                  </span>
+                </label>
+              ) : (
+                <div className="form-error">没有检测到可用的局域网地址，请先连接 Wi-Fi 或网线。</div>
+              )}
+              {qr && share && (
+                <div className="qr-panel">
+                  <img src={share.qr} alt="一次性手机配对二维码" width="176" height="176" />
+                  <div className="qr-fields">
+                    <small>一次性配对码</small>
+                    <strong>
+                      {share.pin.slice(0, 3)} {share.pin.slice(3)}
+                    </strong>
+                    <span>
+                      {pad(Math.floor(expires / 60))}:{pad(expires % 60)} 后过期
+                    </span>
+                  </div>
+                  <button
+                    className="copy-url"
+                    onClick={async () => {
+                      const ok = await copyText(url)
+                      setCopied(ok)
+                      setTimeout(() => setCopied(false), 1800)
+                    }}
+                  >
+                    {url}
+                    {copied ? <Check size={15} /> : <Clipboard size={15} />}
+                  </button>
+                </div>
+              )}
+              {!!share?.paired && (
+                <p className="paired">
+                  <ShieldCheck size={17} />
+                  已授权 {share.paired} 台设备 · 最长 8 小时
+                </p>
+              )}
+              {active && !qr && !share?.paired && <p className="muted">请生成新的配对码。</p>}
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="button-row">
+                {active && (
+                  <button disabled={busy} className="secondary" onClick={() => toggle(false)}>
+                    <Unplug size={16} />
+                    关闭访问
+                  </button>
+                )}
+                <button disabled={!ip || busy} className="primary" onClick={() => toggle(true)}>
+                  {qr ? <RefreshCw size={15} /> : <QrCode size={16} />}
+                  {!active
+                    ? '开启访问并生成二维码'
+                    : ip !== share?.ip
+                      ? '切换地址并重新配对'
+                      : qr
+                        ? '刷新配对码'
+                        : '配对新设备'}
+                </button>
               </div>
-              <button
-                className="copy-url"
-                onClick={async () => {
-                  const ok = await copyText(url)
-                  setCopied(ok)
-                  setTimeout(() => setCopied(false), 1800)
-                }}
-              >
-                {url}
-                {copied ? <Check size={15} /> : <Clipboard size={15} />}
-              </button>
-            </div>
+              <small className="notice">
+                <LockKeyhole size={14} />
+                配对设备可查看{initial.account ? '当前账号的' : '本机全部'}任务与图片。局域网 HTTP
+                未加密，仅限可信网络。关闭访问会撤销所有局域网配对。
+              </small>
+              <details className="help">
+                <summary>手机无法打开地址</summary>
+                <p>
+                  优先选择与手机同一网段的地址，检查两台设备是否在同一 Wi-Fi
+                  或局域网，路由器是否启用了访客隔离。若系统防火墙弹出提示，请只对可信的专用网络允许访问。二维码
+                  5 分钟内有效，使用一次即失效。
+                </p>
+              </details>
+            </>
           )}
-          {!!share?.paired && (
-            <p className="paired">
-              <ShieldCheck size={17} />
-              已授权 {share.paired} 台设备 · 最长 8 小时
-            </p>
-          )}
-          {active && !qr && !share?.paired && <p className="muted">请生成新的配对码。</p>}
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="button-row">
-            {active && (
-              <button disabled={busy} className="secondary" onClick={() => toggle(false)}>
-                <Unplug size={16} />
-                关闭访问
-              </button>
-            )}
-            <button disabled={!ip || busy} className="primary" onClick={() => toggle(true)}>
-              {qr ? <RefreshCw size={15} /> : <QrCode size={16} />}
-              {!active
-                ? '开启访问并生成二维码'
-                : ip !== share?.ip
-                  ? '切换地址并重新配对'
-                  : qr
-                    ? '刷新配对码'
-                    : '配对新设备'}
-            </button>
-          </div>
-          <small className="notice">
-            <LockKeyhole size={14} />
-            配对设备可查看本机全部任务与图片。局域网 HTTP 未加密，请勿在公共网络使用。关闭访问会撤销所有配对。
-          </small>
-          <details className="help">
-            <summary>手机无法打开地址</summary>
-            <p>
-              优先选择与手机同一网段的地址，检查两台设备是否在同一 Wi-Fi
-              或局域网，路由器是否启用了访客隔离。若系统防火墙弹出提示，请只对可信的专用网络允许访问。二维码 5
-              分钟内有效，使用一次即失效。
-            </p>
-          </details>
         </div>
       </div>
     </Modal>
@@ -276,6 +301,7 @@ export function Preferences({
   auto: boolean
   setAuto: (v: boolean) => void
 }) {
+  const { computer } = useFeed()
   const [confirm, ask] = useState(false)
   const [error, setError] = useState('')
   const local = info.role === 'local'
@@ -300,7 +326,17 @@ export function Preferences({
         <div className="popup-body preferences">
           <div className="data-info">
             <div>
-              <b>{local ? '本机 Codex' : '已配对的电脑'}</b>
+              <b>
+                {local
+                  ? computer
+                    ? '本机全部'
+                    : info.account
+                      ? '当前 Codex 账号'
+                      : '本机 Codex'
+                  : info.transport === 'tailnet'
+                    ? 'Tailscale 外出访问'
+                    : '已配对的电脑'}
+              </b>
               <span className="mono">v{info.version}</span>
             </div>
             <p>
@@ -351,8 +387,10 @@ export function Preferences({
           <div className="about-note">
             <InfoIcon size={16} />
             <p>
-              按本机 Codex
-              数据目录读取项目和历史，每轮用户请求计为一项任务。目录可能包含以前登录账号的记录。任务不上传，收藏只保存在当前浏览器中。
+              {info.view || (info.account && !computer)
+                ? '仅显示当前账号和工作区在这台电脑上的记录。'
+                : '查看本机全部记录，可能含有之前登录的其他账号。'}
+              每轮请求计为一项任务。收藏只保存在当前浏览器中。
             </p>
           </div>
           <details className="help">
@@ -369,7 +407,9 @@ export function Preferences({
               <p>
                 {local
                   ? '停止后，电脑和已配对手机均无法继续查看。再次启动程序即可恢复。'
-                  : '退出后需要在电脑上重新配对。'}
+                  : info.transport === 'tailnet'
+                    ? '退出后本次会话失效。请在电脑上管理或撤销设备授权。'
+                    : '退出后需要在电脑上重新配对。'}
               </p>
               <div className="button-row">
                 <button className="secondary" onClick={() => ask(false)}>

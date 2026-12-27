@@ -1,0 +1,528 @@
+/* Identity, device approval and the private mobile entrance. */
+.account-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 34px;
+  min-height: 36px;
+  font-size: 13px;
+  border-radius: 9px;
+  color: var(--teal);
+  font-weight: 560;
+  padding-inline: 6px;
+  flex-shrink: 0;
+}
+.account-btn:hover {
+  background: #e9ece1;
+}
+.account-btn.all {
+  color: #9d452c;
+}
+.account-btn svg:last-child {
+  color: var(--muted);
+}
+html[data-shield] #root,
+html[data-shield] dialog {
+  visibility: hidden;
+}
+html[data-shield] body::before {
+  content: '正在确认设备权限…';
+  display: grid;
+  place-content: center;
+  position: fixed;
+  inset: 0;
+  background: var(--paper);
+  color: var(--teal);
+}
+.gate-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 36px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 960px);
+  justify-content: center;
+  align-content: center;
+  background-image: radial-gradient(ellipse at top, #eedbb84d, transparent 65%);
+}
+.gate-panel {
+  display: grid;
+  grid-template-columns: 1.04fr 1fr;
+  overflow: hidden;
+  border-radius: 24px;
+  border: 1px solid #d5cfb9;
+  background: var(--card);
+  box-shadow:
+    0 30px 80px -36px #6c573940,
+    0 4px 12px -8px #5a4d3333;
+}
+.gate-art {
+  position: relative;
+  isolation: isolate;
+  min-height: 514px;
+  background: #f6efde url(/grain.svg);
+  background-size: 175px;
+  background-blend-mode: multiply;
+  border-right: 1px solid var(--line);
+  padding: 43px 40px;
+}
+.gate-art::after {
+  position: absolute;
+  inset: auto 0 0;
+  content: '';
+  height: 53%;
+  z-index: -1;
+  background: url(/orbit.webp) 96% bottom / auto 100% no-repeat;
+  mix-blend-mode: multiply;
+  mask-image: linear-gradient(transparent, black 11%);
+}
+.gate-art::before {
+  position: absolute;
+  z-index: -1;
+  content: '';
+  inset: 0;
+  opacity: 0.37;
+  background-image: radial-gradient(#85795360 0.65px, transparent 1px);
+  background-size: 16px 16px;
+  mask-image: linear-gradient(to bottom left, #000, transparent 67%);
+}
+.gate-caption {
+  margin-top: 55px;
+  max-width: 95%;
+}
+.gate-caption > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 500 11px var(--mono);
+  letter-spacing: 0.13em;
+  color: #9f502c;
+  margin-bottom: 14px;
+}
+.gate-caption i {
+  width: 28px;
+  height: 1px;
+  background: #b9714e;
+}
+.gate-caption strong {
+  display: block;
+  font-size: clamp(23px, 2.6vw, 30px);
+  line-height: 1.4;
+  letter-spacing: 0.035em;
+  color: #183e38;
+}
+.gate-caption p {
+  margin-top: 8px;
+  color: #5e6a60;
+  letter-spacing: 0.03em;
+}
+.gate-form {
+  display: grid;
+  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 46px clamp(28px, 4.2vw, 58px);
+}
+.gate-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-content: center;
+  background: #e2eee3;
+  color: var(--teal);
+  border-radius: 14px;
+}
+.gate-form h1 {
+  font-size: clamp(22px, 2.45vw, 26px);
+  line-height: 1.42;
+  letter-spacing: 0.015em;
+}
+.gate-form > p:not(.form-error),
+.device-policy > p {
+  font-size: 14px;
+  line-height: 1.85;
+  color: #5d6961;
+  overflow-wrap: anywhere;
+}
+.gate-form h1 + p {
+  margin-top: -6px;
+}
+.gate-actions {
+  margin-top: 6px;
+  display: grid;
+  gap: 11px;
+}
+.gate-form :is(.primary, .secondary) {
+  min-height: 47px;
+  width: 100%;
+  border-radius: 10px;
+  font-size: 14px;
+  gap: 9px;
+  text-decoration: none;
+  transition: background 0.2s;
+}
+.gate-form .text-link {
+  min-height: 36px;
+}
+.gate-privacy,
+.gate-timer {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.gate-minor {
+  margin-top: 5px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  white-space: normal;
+}
+.gate-timer .spin {
+  animation-duration: 2.8s;
+}
+.verification-code {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 15px;
+  color: var(--forest);
+  background: var(--surface);
+  border: 1px dashed #b8b8a1;
+  border-radius: 12px;
+  padding: 15px 10px;
+  user-select: text;
+}
+.verification-code b {
+  font: 500 22px var(--mono);
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+}
+.account-summary,
+.scope-list button,
+.remote-intro,
+.device-item,
+.outside-entry {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  min-width: 0;
+}
+.account-summary {
+  padding-block: 2px;
+}
+.account-summary > div,
+.device-item > div:not(.device-controls),
+.outside-entry > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.account-summary strong {
+  font-size: 16px;
+}
+.account-summary p {
+  color: var(--muted);
+  margin-top: 2px;
+}
+.account-summary > svg {
+  color: var(--green);
+}
+.scope-list {
+  display: grid;
+  gap: 10px;
+}
+.scope-list button {
+  text-align: left;
+  padding: 14px;
+  border-radius: 12px;
+  background: #faf8f0;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  transition:
+    background 0.18s,
+    border-color 0.18s;
+}
+.scope-list button:hover {
+  border-color: #9ba990;
+}
+.scope-list button.selected {
+  border-color: #8aad98;
+  background: #eff4e9;
+}
+.scope-list button svg {
+  color: var(--teal);
+}
+.scope-list button span {
+  flex: 1;
+}
+.scope-list strong {
+  font-size: 14px;
+}
+.scope-list small {
+  display: block;
+  font-size: 12.5px;
+  color: #58655d;
+  margin-top: 4px;
+  line-height: 1.7;
+}
+.outside-popup {
+  width: min(508px, calc(100% - 28px));
+}
+.transport-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.transport-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 35px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.transport-tabs button[aria-pressed='true'] {
+  font-weight: 600;
+  color: var(--forest);
+  background: var(--card);
+  box-shadow: 0 1px 5px #24281416;
+}
+.outside,
+.device-policy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 17px;
+}
+.remote-intro,
+.outside-entry {
+  background: #eef3e9;
+  border: 1px solid #d2decf;
+  padding: 16px;
+  border-radius: 12px;
+  color: var(--teal);
+}
+.remote-intro {
+  align-items: flex-start;
+}
+.remote-intro > svg {
+  margin-top: 3px;
+}
+.remote-intro strong,
+.outside-entry strong,
+.device-subhead strong {
+  font-size: 14px;
+}
+.remote-intro p,
+.outside-entry p,
+.device-item p,
+.device-subhead span {
+  color: #5e6a61;
+  font-size: 12px;
+  line-height: 1.68;
+  margin-top: 4px;
+}
+.remote-intro a {
+  margin-top: 9px;
+}
+.outside-entry {
+  padding: 13px;
+}
+.outside-entry img {
+  border-radius: 7px;
+  width: clamp(106px, 26%, 130px);
+  height: auto;
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+}
+.outside-entry strong,
+.device-policy h3 {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.outside-entry .copy-url {
+  margin-top: 9px;
+  background: #ffffffbd;
+  min-height: 32px;
+  border-radius: 6px;
+  font: 500 11px var(--mono);
+  color: var(--teal);
+  border: 1px solid #d5ddd0;
+  max-width: 100%;
+  width: max-content;
+  padding: 6px 9px;
+  word-break: break-all;
+  text-align: start;
+  white-space: normal;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.device-subhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+}
+.device-item {
+  padding-block: 12px;
+  gap: 10px;
+  border-bottom: 1px solid #e9e5d8;
+}
+.device-item b {
+  font-size: 13.5px;
+}
+.device-item p {
+  margin-top: 2px;
+}
+.peer-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  color: var(--teal);
+  border-radius: 10px;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+.peer-icon i {
+  position: absolute;
+  right: -1px;
+  bottom: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--card);
+  background: #acafa3;
+}
+.peer-icon.online i {
+  background: var(--green);
+}
+.device-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.device-controls .revoke {
+  color: #a54b2a;
+  min-height: 36px;
+}
+.device-policy > .text-link {
+  justify-self: start;
+}
+.device-policy h3 {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.device-policy > p {
+  font-size: 13px;
+}
+@media (max-width: 1140px) {
+  .account-btn span,
+  .account-btn svg:last-child {
+    display: none;
+  }
+  .account-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+@media (max-width: 780px) {
+  .gate-page {
+    padding: 22px 15px;
+    grid-template-columns: minmax(0, 435px);
+  }
+  .gate-panel {
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: 19px;
+  }
+  .gate-art {
+    padding: 23px 26px;
+    min-height: 158px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .gate-art::after {
+    height: 100%;
+    background-size: auto 100%;
+    background-position: 89% bottom;
+    mask-image: linear-gradient(to right, transparent 6%, black 50%);
+  }
+  .gate-caption {
+    display: none;
+  }
+  .gate-form {
+    padding: 28px clamp(23px, 7.5vw, 36px) 25px;
+  }
+  .gate-form .gate-icon {
+    display: none;
+  }
+  .gate-art .brand {
+    transform-origin: left top;
+    transform: scale(0.91);
+  }
+  .gate-form h1 {
+    font-size: 23px;
+  }
+}
+@media (max-width: 595px) {
+  .topbar.searching .account-btn {
+    display: none;
+  }
+  .topbar .account-btn {
+    padding: 0 5px;
+    margin-inline: -3px;
+  }
+  .gate-page {
+    padding-block: max(18px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 445px) {
+  .outside-entry {
+    flex-direction: column;
+    text-align: center;
+    gap: 10px;
+  }
+  .outside-entry strong {
+    justify-content: center;
+  }
+  .outside-entry img {
+    width: 133px;
+  }
+  .outside-entry .copy-url {
+    margin-inline: auto;
+  }
+}
+@media (max-width: 360px) {
+  .gate-art {
+    min-height: 128px;
+    padding: 19px;
+  }
+  .gate-art::after {
+    background-position: 85% bottom;
+  }
+  .gate-form {
+    padding: 21px 18px;
+  }
+  .gate-form > p:not(.form-error),
+  .gate-form :is(.primary, .secondary) {
+    font-size: 13px;
+  }
+  .gate-privacy {
+    font-size: 11px;
+  }
+  .device-item {
+    gap: 7px;
+  }
+  .device-controls {
+    gap: 4px;
+  }
+}

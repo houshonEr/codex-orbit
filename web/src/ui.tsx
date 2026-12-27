@@ -1,3 +1,4 @@
+import { useFeed } from './feed'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
@@ -40,7 +41,6 @@ import {
   type TaskActions,
   type Kind,
   states,
-  imageUrl,
   kinds,
   roles,
 } from './model'
@@ -229,6 +229,7 @@ export function Cover({
   compact?: boolean
   onImage?: () => void
 }) {
+  const { imageUrl } = useFeed()
   const [failed, setFailed] = useState('')
   const photo = task.cover?.id === failed ? null : task.cover
   return (

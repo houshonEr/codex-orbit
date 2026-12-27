@@ -1,3 +1,4 @@
+import { useFeed } from './feed'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
   ArrowLeftRight,
@@ -11,7 +12,7 @@ import {
   Plus,
   SplitSquareHorizontal,
 } from 'lucide-react'
-import { type Photo, fullDate, imageUrl, roles } from './model'
+import { type Photo, fullDate, roles } from './model'
 import { Close, Modal } from './ui'
 
 export function ImageStrip({
@@ -21,6 +22,7 @@ export function ImageStrip({
   images: Photo[]
   open: (index: number, compare?: boolean) => void
 }) {
+  const { imageUrl } = useFeed()
   if (!images.length) return null
   return (
     <section className="image-strip">
@@ -55,6 +57,7 @@ export function ImageStrip({
   )
 }
 function Frame({ photo }: { photo: Photo }) {
+  const { imageUrl } = useFeed()
   const [bad, fail] = useState('')
   if (bad === photo.id)
     return (
@@ -85,6 +88,7 @@ export default function Gallery({
   paired: boolean
   close: () => void
 }) {
+  const { imageUrl } = useFeed()
   const [index, go] = useState(start)
   const [other, setOther] = useState((start + 1) % images.length)
   const [second, editSecond] = useState(true)
