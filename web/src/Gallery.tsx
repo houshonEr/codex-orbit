@@ -41,7 +41,7 @@ export function ImageStrip({
       <div className={'image-tiles' + (images.length === 1 ? ' single' : '')}>
         {images.slice(0, 4).map((img, i) => (
           <button key={img.id} onClick={() => open(i)} aria-label={'打开图片 ' + img.name} title={img.name}>
-            <img src={imageUrl(img.id)} alt={img.name} loading="lazy" />
+            <img src={imageUrl(img.id, 'tile')} alt={img.name} loading="lazy" decoding="async" />
             <span>{roles[img.role]}</span>
             {i === 3 && images.length > 4 && <i>+{images.length - 4}</i>}
           </button>
@@ -70,7 +70,7 @@ function Frame({ photo }: { photo: Photo }) {
     <img
       key={photo.id}
       draggable={false}
-      src={imageUrl(photo.id, true)}
+      src={imageUrl(photo.id, 'large')}
       alt={photo.name}
       onError={() => fail(photo.id)}
     />
@@ -314,7 +314,7 @@ export default function Gallery({
           <div className="filmstrip" ref={strip}>
             {images.map((img, i) => (
               <button key={img.id} onClick={() => choose(i)} title={img.name} aria-pressed={active === i}>
-                <img src={imageUrl(img.id)} alt={img.name} loading="lazy" />
+                <img src={imageUrl(img.id, 'tile')} alt={img.name} loading="lazy" decoding="async" />
                 {compare && (i === index || i === other) && <b>{i === index ? 'A' : 'B'}</b>}
               </button>
             ))}

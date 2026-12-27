@@ -215,9 +215,16 @@ export function LayoutButtons({ layout, change }: { layout: Layout; change: (m: 
   )
 }
 
-export function Artwork({ kind }: { kind: Kind }) {
+export function Artwork({ kind, compact }: { kind: Kind; compact: boolean }) {
   return (
-    <img className="artwork" loading="lazy" src={'/' + kind + '.webp'} alt={kinds[kind] + '类任务示意图'} />
+    <img
+      className="artwork"
+      loading="lazy"
+      decoding="async"
+      fetchPriority={compact ? 'low' : 'auto'}
+      src={'/' + kind + '.webp' + (compact ? '?tile=1' : '?compact=1')}
+      alt={kinds[kind] + '类任务示意图'}
+    />
   )
 }
 export function Cover({
@@ -238,12 +245,14 @@ export function Cover({
         <img
           loading="lazy"
           className="photo-img"
-          src={imageUrl(photo.id)}
+          decoding="async"
+          fetchPriority={compact ? 'low' : 'auto'}
+          src={imageUrl(photo.id, compact ? 'tile' : 'cover')}
           alt={roles[photo.role] + ' · ' + photo.name}
           onError={() => setFailed(photo.id)}
         />
       ) : (
-        <Artwork kind={task.category} />
+        <Artwork kind={task.category} compact={compact} />
       )}
       {photo && !compact && onImage && (
         <button

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import re
 import socket
@@ -43,6 +45,33 @@ MIME = {
     ".ico": "image/x-icon",
 }
 ID = r"([a-f0-9]{24})"
+COMPRESSIBLE = frozenset({".js", ".css", ".svg", ".html"})
+
+
+def accepts_gzip(value: str) -> bool:
+    for item in value.lower().split(","):
+        encoding, _, args = item.strip().partition(";")
+        if encoding.strip() != "gzip":
+            continue
+        for arg in args.split(";"):
+            name, _, quality = arg.partition("=")
+            if name.strip() == "q":
+                try:
+                    return 0 < float(quality) <= 1
+                except ValueError:
+                    return False
+        return True
+    return False
+
+
+@lru_cache(maxsize=40)
+def public_asset(file: Path, revision: tuple[int, int], compressed: bool):
+    """Cache compiled, public frontend resources only. Never cache a task on disk."""
+    data = file.read_bytes()
+    if compressed:
+        data = gzip.compress(data, compresslevel=6, mtime=0)
+    tag = '"' + hashlib.sha256(data).hexdigest()[:24] + '"'
+    return data, tag
 
 
 class Server(ThreadingHTTPServer):
@@ -96,6 +125,8 @@ class App:
         remote: Remote | None = None,
     ):
         self.board = Board(home)
+        # Explicit desktop-only history and the linked view must not share projections.
+        self.computer = Board(home) if accounts else self.board
         self.awake = Awake(platform_driver())
         self.static = static.resolve()
         self.share = Pairing()
@@ -244,7 +275,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(name, value)
             self.send_header("Cache-Control", cache)
             self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(len(data)))
+            if status != 304:
+                self.send_header("Content-Length", str(len(data)))
             for name, value in (headers or {}).items():
                 self.send_header(name, value)
             self.end_headers()
@@ -259,16 +291,36 @@ class Handler(BaseHTTPRequestHandler):
     def error(self, message, status=400):
         return self.json({"error": message}, status)
 
-    def static(self, path):
+    def static(self, path, query):
         name = "index.html" if path == "/" else path.removeprefix("/")
         if not re.fullmatch(r"(?:assets/)?[\w.-]+", name, re.ASCII):
             return self.error("页面不存在", 404)
         base = self.server.app.static
+        if query in ("compact=1", "tile=1") and re.fullmatch("[a-z]+[.]webp", name):
+            variant = query.partition("=")[0] + "-" + name
+            if (base / variant).is_file():
+                name = variant
         f = (base / name).resolve()
         if not f.is_relative_to(base) or not f.is_file() or f.suffix not in MIME:
             return self.error("页面不存在", 404)
-        cache = "public, max-age=31536000, immutable" if name.startswith("assets/") else "no-cache"
-        return self.reply(200, f.read_bytes(), MIME[f.suffix], cache=cache)
+        cache = (
+            "public, max-age=31536000, immutable" if name.startswith("assets/") else "public, max-age=86400"
+        )
+        if f.suffix == ".html":
+            cache = "no-cache"
+        stat = f.stat()
+        compressed = (
+            f.suffix in COMPRESSIBLE
+            and stat.st_size > 950
+            and accepts_gzip(self.headers.get("Accept-Encoding", ""))
+        )
+        data, etag = public_asset(f, (stat.st_mtime_ns, stat.st_size), compressed)
+        headers = {"ETag": etag, "Vary": "Accept-Encoding"}
+        if compressed:
+            headers["Content-Encoding"] = "gzip"
+        if self.headers.get("If-None-Match") == etag:
+            return self.reply(304, mime=MIME[f.suffix], headers=headers, cache=cache)
+        return self.reply(200, data, MIME[f.suffix], headers=headers, cache=cache)
 
     def _account(self, path, body):
         app = self.server.app
@@ -389,7 +441,7 @@ class Handler(BaseHTTPRequestHandler):
                 app.accounts.request_check()
             snapshot = app.board.account(scope, force)
         else:
-            snapshot = app.board.get(force=force)
+            snapshot = app.computer.get(force=force)
 
         def current():
             if scope and app.accounts.current() != scope:
@@ -408,13 +460,20 @@ class Handler(BaseHTTPRequestHandler):
             headers = {"ETag": snapshot.etag, "Vary": "Accept-Encoding, X-Orbit-View"}
             if self.headers.get("If-None-Match") == snapshot.etag:
                 return self.reply(304, headers=headers)
-            if "gzip" in self.headers.get("Accept-Encoding", ""):
+            if accepts_gzip(self.headers.get("Accept-Encoding", "")):
                 return self.reply(200, snapshot.zipped, headers={**headers, "Content-Encoding": "gzip"})
             return self.reply(200, snapshot.encoded, headers=headers)
         detail = re.fullmatch("/api/task/" + ID, path)
         if detail:
             task = snapshot.details.get(detail[1])
-            return self.json(task) if task else self.error("找不到这条记录", 404)
+            if not task:
+                return self.error("找不到这条记录", 404)
+            content = encode_json(task)
+            headers = {"Vary": "Accept-Encoding, X-Orbit-View"}
+            if len(content) >= 1200 and accepts_gzip(self.headers.get("Accept-Encoding", "")):
+                content = gzip.compress(content, compresslevel=3, mtime=0)
+                headers["Content-Encoding"] = "gzip"
+            return self.reply(200, content, headers=headers)
         location = re.fullmatch("/api/location/" + ID, path)
         if local and location:
             target = snapshot.locations.get(location[1])
@@ -424,10 +483,12 @@ class Handler(BaseHTTPRequestHandler):
         image = re.fullmatch("/api/image/" + ID, path)
         if image:
             photo = snapshot.photos.get(image[1])
-            data = photo.read(query == "large=1") if photo else None
+            preview = {"tile=1": "tile", "cover=1": "cover"}.get(query, "")
+            data = photo.read(query == "large=1", preview) if photo else None
             if not current():
                 return self.error("访问权限已变化。", 401)
-            return self.reply(200, data, "image/jpeg") if data else self.error("图片已移动或不可读取", 404)
+            mime = "image/webp" if preview else "image/jpeg"
+            return self.reply(200, data, mime) if data else self.error("图片已移动或不可读取", 404)
         return self.error("接口不存在", 404)
 
     def handle_request(self, post):
@@ -463,7 +524,7 @@ class Handler(BaseHTTPRequestHandler):
             elif not local and (self.server is not app.lan or not app.lan_is_current()):
                 return self._untrusted(path)
             if not path.startswith("/api/"):
-                return self.error("接口不存在", 404) if post else self.static(path)
+                return self.error("接口不存在", 404) if post else self.static(path, url.query)
             body = {}
             if post:
                 if (

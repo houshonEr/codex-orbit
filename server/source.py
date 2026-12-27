@@ -15,7 +15,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime
 from pathlib import Path
 
-from .codex import account_key
+from .codex import Scope, account_key
 from .media import key, pathstr
 from .tasks import Turn, to_ms
 from .text import clean
@@ -323,7 +323,7 @@ class Reader:
         self.checked = time.monotonic()
         self.logs = logs
 
-    def load(self, force=False):
+    def load(self, force=False, scope: Scope | None = None):
         self.scan_files(force)
         state = db_file(self.home, "state")
         history = db_file(self.home, "thread_history")
@@ -389,7 +389,22 @@ class Reader:
             groups = []
             modes = set()
             for tid, thread in threads.items():
+                # Narrow the candidate set before reading messages, patches or image paths.
+                # The final snapshot independently enforces the same checks on all indexes.
+                if scope is not None and (
+                    not scope.principal
+                    or thread.get("owner") != scope.principal
+                    or key(tid) not in scope.threads
+                ):
+                    continue
                 assign(thread, projects, by_root, assignments, detached)
+                if (
+                    scope is not None
+                    and scope.projects is not None
+                    and thread["project"] != OTHER
+                    and thread["project"] not in scope.projects
+                ):
+                    continue
                 physical = {tid: None, **self.logs.get(tid, {})}
                 active_path = thread.get("rollout_path")
                 if active_path:

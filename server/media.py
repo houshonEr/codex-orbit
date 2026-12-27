@@ -122,11 +122,11 @@ class Photo:
         except (OSError, RuntimeError, ValueError):
             return None
 
-    def read(self, large: bool) -> bytes | None:
+    def read(self, large: bool, preview: str = "") -> bytes | None:
         # Invalidate even cached images after deletion, replacement or an escaped junction.
         if Photo.find(str(self.path), self.root) != self:
             return None
-        return encode(self, large)
+        return encode(self, large, preview)
 
 
 @lru_cache(maxsize=768)
@@ -169,7 +169,7 @@ def prioritize_cover(pictures: list[dict], photos: dict[str, Photo]):
 
 
 @lru_cache(maxsize=56)
-def encode(photo: Photo, large: bool) -> bytes | None:
+def encode(photo: Photo, large: bool, preview: str = "") -> bytes | None:
     with DECODERS:
         try:
             with (
@@ -178,13 +178,18 @@ def encode(photo: Photo, large: bool) -> bytes | None:
             ):
                 if picture.width * picture.height > MAX_PIXELS:
                     return None
-                edge = 2600 if large else 740
+                edge = 2600 if large else 272 if preview == "tile" else 740
+                if picture.format == "JPEG":
+                    picture.draft("RGB", (edge, edge))
                 picture.thumbnail((edge, edge), Image.Resampling.LANCZOS)
                 frame = ImageOps.exif_transpose(picture).convert("RGBA")
                 background = Image.new("RGB", frame.size, "#fffdf8")
                 background.paste(frame, mask=frame.getchannel("A"))
                 out = BytesIO()
-                background.save(out, "JPEG", quality=92 if large else 85, subsampling=0)
+                if preview:
+                    background.save(out, "WEBP", quality=76 if preview == "tile" else 82, method=3)
+                else:
+                    background.save(out, "JPEG", quality=92 if large else 85, subsampling=0)
                 return out.getvalue()
         except (OSError, ValueError, Image.DecompressionBombError, UnidentifiedImageError, SyntaxError):
             return None

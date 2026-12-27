@@ -581,3 +581,10 @@ html[data-shield] body::before {
     width: 100%;
   }
 }
+@media (max-width: 780px) {
+  .gate-art::after,
+  .hero-illustration,
+  .pair-panel .pair-art {
+    background-image: url(/orbit.webp?compact=1);
+  }
+}

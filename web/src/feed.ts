@@ -9,7 +9,8 @@ export function createFeed(computer: boolean, view: string) {
     view,
     computer,
     url,
-    imageUrl: (id: string, large = false) => url('image/' + id) + (large ? '?large=1' : ''),
+    imageUrl: (id: string, size: 'large' | 'cover' | 'tile' = 'cover') =>
+      url('image/' + id) + '?' + size + '=1',
     api: <T>(resource: string, body?: object, signal?: AbortSignal) =>
       api<T>(prefix + resource, body, signal, view),
   }

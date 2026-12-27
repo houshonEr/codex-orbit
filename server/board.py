@@ -83,14 +83,15 @@ class Board:
     def __init__(self, home: Path):
         self.reader = Reader(home)
         self.current = None
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.checked = -100
         self._cached = {}
         self._restricted = None
+        self._scope: Scope | None = None
 
     def account(self, scope: Scope, force=False) -> Snapshot:
-        full = self.get(force)
         with self.lock:
+            full = self._read(force, scope)
             cached = self._restricted
             if cached and cached[0] is full and cached[1] == scope:
                 return cached[2]
@@ -101,9 +102,23 @@ class Board:
     def forget_account(self):
         with self.lock:
             self._restricted = None
+            self._cached = {}
+            self.current = None
+            self.reader.cache = {}
+            self._scope = None
 
     def get(self, force=False) -> Snapshot:
+        return self._read(force, None)
+
+    def _read(self, force: bool, scope: Scope | None) -> Snapshot:
         with self.lock:
+            if self._scope != scope:
+                if not self._scope or not scope or self._scope.principal != scope.principal:
+                    self.forget_account()
+                # New or no-longer-visible sessions supersede the previous results immediately.
+                self._scope = scope
+                self.current = None
+                self._restricted = None
             now = time.monotonic()
             if self.current and now - self.checked < (0.5 if force else 2):
                 return self.current
@@ -134,7 +149,7 @@ class Board:
             return snapshot
 
     def _build(self, force):
-        projects, groups, mode = self.reader.load(force)
+        projects, groups, mode = self.reader.load(force, scope=self._scope)
         now = int(time.time() * 1000)
         tasks, details, photos, index, locations, owners = [], {}, {}, {}, {}, {}
         cache = {}

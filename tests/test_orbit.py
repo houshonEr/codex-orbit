@@ -1,3 +1,4 @@
+import gzip
 import http.client
 import json
 import sqlite3
@@ -5,8 +6,11 @@ import tempfile
 import threading
 import time
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
+
+from PIL import Image
 
 from server.board import Board
 from server.httpd import App
@@ -282,6 +286,49 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(Path(json.loads(raw)["path"]), (self.f.work / "验收清单.md").resolve())
         (self.f.work / "验收清单.md").unlink()
         self.assertEqual(self.request("/api/location/" + aid)[0], 404)
+
+    def test_small_screen_transfers_preserve_the_access_boundary(self):
+        zipped = {"Accept-Encoding": "br, gzip"}
+        status, raw, headers = self.request("/api/board", headers=zipped)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        board = json.loads(gzip.decompress(raw))
+        status, raw, headers = self.request("/api/board", headers={"Accept-Encoding": "gzip;q=0, br"})
+        self.assertNotIn("Content-Encoding", headers)
+        self.assertEqual(json.loads(raw), board)
+        item = next(t for t in board["tasks"] if t["cover"])
+        path = "/api/task/" + item["id"]
+        _, raw, headers = self.request(path, headers=zipped)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(gzip.decompress(raw), self.request(path)[1])
+        for variant, max_edge in (("tile", 272), ("cover", 740)):
+            request = "/api/image/" + item["cover"]["id"] + "?" + variant + "=1"
+            status, raw, headers = self.request(request)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(headers["Content-Type"], "image/webp")
+            with Image.open(BytesIO(raw)) as photo:
+                self.assertLessEqual(max(photo.size), max_edge)
+                self.assertFalse(photo.getexif())
+
+    def test_public_asset_variants_and_gzip(self):
+        builds = list((STATIC / "assets").glob("*.js"))
+        if not builds:
+            self.skipTest("requires npm run build")
+        script = max(builds, key=lambda path: path.stat().st_size)
+        path = "/assets/" + script.name
+        status, raw, headers = self.request(path, headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(status, 200)
+        self.assertEqual(gzip.decompress(raw), script.read_bytes())
+        self.assertIn("immutable", headers["Cache-Control"])
+        self.assertEqual(
+            self.request(path, headers={"Accept-Encoding": "gzip", "If-None-Match": headers["ETag"]})[0],
+            304,
+        )
+        self.assertEqual(self.request(path, headers={"If-None-Match": headers["ETag"]})[0], 200)
+        self.assertLess(len(self.request("/orbit.webp?compact=1")[1]), len(self.request("/orbit.webp")[1]))
+        self.assertEqual(self.request("/")[2]["Cache-Control"], "no-cache")
 
     def test_one_time_expiry_and_attempt_limit(self):
         q = Pairing()

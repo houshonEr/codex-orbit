@@ -18,6 +18,7 @@ from server.codex import CodexError, CodexProcess, Identity, Login, Scope, accou
 from server.media import key
 from server.native import locate
 from server.settings import Settings
+from server.source import projected
 from tests.accounts_fixture import ALICE, BOB, MockAccount
 from tests.fixture import Fixture
 
@@ -71,6 +72,20 @@ class AccountTests(unittest.TestCase):
         c.close()
         self.board.checked = -100
         self.assertFalse(self.board.account(a).photos)
+        self.assertEqual(len(self.board.get().details), 5)
+
+    def test_unrelated_messages_are_never_projected_for_a_linked_view(self):
+        with patch("server.source.projected", wraps=projected) as read:
+            guest = self.board.account(self.api.current())
+            self.assertEqual(len(guest.details), 2)
+            loaded = {call.args[1] for call in read.call_args_list}
+            self.assertIn(self.f.main, loaded)
+            self.assertNotIn(self.f.aux, loaded)
+        with patch.object(self.board.reader, "load", side_effect=sqlite3.OperationalError("busy")):
+            empty = self.board.account(Scope(BOB, self.mock.visible))
+            self.assertEqual(empty.manifest["warning"], "busy")
+            self.assertFalse(empty.details)
+            self.assertFalse(empty.photos)
         self.assertEqual(len(self.board.get().details), 5)
 
     def test_session_freshness_and_changed_credentials(self):

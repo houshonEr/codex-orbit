@@ -85,6 +85,14 @@ export default function Connection() {
       if (document.hidden) hide()
       else void refreshInfo()
     }
+    const disconnected = () => {
+      if (stopped.current || latest.current?.role !== 'mobile') return
+      request.current?.abort()
+      request.current = undefined
+      setInfo(undefined)
+      changeStatus('offline')
+      delete document.documentElement.dataset.shield
+    }
     const restore = (e: PageTransitionEvent) => {
       if (e.persisted) resume()
     }
@@ -92,6 +100,7 @@ export default function Connection() {
     window.addEventListener('pagehide', hide)
     window.addEventListener('pageshow', restore)
     window.addEventListener('online', resume)
+    window.addEventListener('offline', disconnected)
     return () => {
       request.current?.abort()
       request.current = undefined
@@ -99,6 +108,7 @@ export default function Connection() {
       window.removeEventListener('pagehide', hide)
       window.removeEventListener('pageshow', restore)
       window.removeEventListener('online', resume)
+      window.removeEventListener('offline', disconnected)
     }
   }, [refreshInfo])
   useEffect(() => {
