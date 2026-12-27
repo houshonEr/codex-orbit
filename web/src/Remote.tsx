@@ -39,13 +39,15 @@ const proofErrors = {
 
 export function MobileSignIn({
   verification,
+  resume,
   connected,
 }: {
   verification?: Verification
+  resume?: boolean
   connected: () => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
-  const [step, setStep] = useState<Reply>()
+  const [step, setStep] = useState<Reply | undefined>(() => (resume ? { state: 'starting' } : undefined))
   const [error, setError] = useState('')
   const running = useRef(false)
   const requiresProof = verification !== 'device'

@@ -189,7 +189,11 @@ export default function Connection() {
     )
   if (info.role === 'guest') {
     return info.transport === 'tailnet' ? (
-      <MobileSignIn verification={info.verification} connected={refreshInfo} />
+      <MobileSignIn
+        verification={info.verification}
+        resume={info.resumeVerification}
+        connected={refreshInfo}
+      />
     ) : (
       <Pair pairKey={pairing} connected={refreshInfo} />
     )

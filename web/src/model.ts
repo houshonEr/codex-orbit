@@ -138,6 +138,7 @@ export interface Info {
   account?: Account
   remoteEnabled?: boolean
   verification?: Verification
+  resumeVerification?: boolean
   view?: string
   role: 'local' | 'mobile' | 'guest'
   version: string

@@ -557,6 +557,8 @@ class Handler(BaseHTTPRequestHandler):
                         info["remoteEnabled"] = bool(app.outside)
                 elif grant:
                     info["verification"] = grant.mode
+                    if not paired and app.remote.has_pending(grant, raw):
+                        info["resumeVerification"] = True
                 if not local and paired and app.accounts:
                     scope = app.accounts.current()
                     if not scope:

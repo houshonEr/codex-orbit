@@ -280,6 +280,15 @@ class Remote:
             proof.start()
             return {"state": "starting"}, cookie(token, 360)
 
+    def has_pending(self, grant: Grant, raw_cookie: str | None) -> bool:
+        """A mobile browser can reclaim a tab while the user is on the login page."""
+        token = remote_token(raw_cookie)
+        with self._mutex:
+            if not self._valid(grant):
+                return False
+            pending = self._proofs.get(token)
+            return bool(pending and pending.grant == grant)
+
     def poll(self, grant: Grant, raw_cookie: str | None):
         token = remote_token(raw_cookie)
         with self._mutex:
@@ -287,7 +296,11 @@ class Remote:
                 raise RemoteDenied()
             pending = self._proofs.get(token)
             if not pending or pending.grant != grant:
-                return {"state": "expired"}, cookie("")
+                # Another tab may have just exchanged the pending cookie. A delayed
+                # response must not overwrite that new session in the shared cookie jar.
+                if self.authenticated(grant, raw_cookie):
+                    return {"state": "ready"}, None
+                return {"state": "expired"}, None
             result = pending.proof.status()
             if result.get("state") in ("starting", "waiting"):
                 return result, None

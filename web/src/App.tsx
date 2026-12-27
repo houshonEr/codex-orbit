@@ -216,6 +216,11 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     }
   }, [])
   useEffect(() => {
+    // Keep task and project names out of mobile browser history and tab previews.
+    if (isMobile) {
+      document.title = '星轨 · Codex 任务看板'
+      return
+    }
     document.title =
       (selected
         ? board.tasks.find((t) => t.id === selected)?.title
@@ -224,7 +229,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           : project
             ? projectFor(board.projects, project).name
             : navigation.find((it) => it[0] === view)?.[1]) + ' · 星轨 Codex'
-  }, [selected, board, view, project, query])
+  }, [selected, board, view, project, query, isMobile])
   const setLayout = (m: Layout) => {
     setLayoutState(m)
     pref('layout', m)
