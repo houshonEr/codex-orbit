@@ -145,6 +145,13 @@ def archives():
         "web/tsconfig.json",
         "docs/artwork.md",
         "docs/quickstart.txt",
+        "docs/privacy.md",
+        "docs/changes-0.2.0.md",
+        "docs/login.webp",
+        "docs/overview.webp",
+        "docs/phone.webp",
+        "docs/updates.webp",
+        "docs/reply.webp",
     ]
     for pattern in [
         "server/*.py",
