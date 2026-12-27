@@ -118,7 +118,7 @@ npm run build
 .\.venv\Scripts\python.exe -m unittest discover -v
 npm run build
 npm run test:ui
-npm run test:soak -- 15 30
+npm run test:soak -- 15 30 1500
 $env:ORBIT_STAGE = '1'
 .\.venv\Scripts\python.exe scripts\package.py
 .\.venv\Scripts\python.exe -m tests.portable
@@ -126,7 +126,7 @@ $env:ORBIT_STAGE = '1'
 
 - `test:ui` 使用合成账号和任务，默认通过 Playwright 运行本机 Edge。覆盖跨尺寸布局、浏览器登录、账号隔离、双图对照、配对、重连与撤销。局域网用例在存在私有 IPv4 地址时临时绑定该地址。
 - WebKit 测试可先运行 `node node_modules/playwright-core/cli.js install webkit`，设 `$env:ORBIT_BROWSER = 'webkit'` 后再运行 `npm run test:ui`。WebKit 模拟不能代替真机和移动运营商网络实测。
-- `test:soak` 使用 Edge 和模拟私网，两个参数分别为时长（分钟）和更新间隔（秒）。测试在有限带宽、断网、拒绝访问、会话过期和重新进入的条件下检查手机能否收到正确进展与最终结果。
+- `test:soak` 使用 Edge 和模拟私网。依次传入时长（分钟）、更新间隔（秒）和可选的额外历史轮数。测试在有限带宽、断网、拒绝访问、会话过期和重新进入的条件下检查手机能否收到正确进展与最终结果，同时记录完整和增量响应次数。
 - `ORBIT_TRAY_TEST=1` 额外测试 Windows 托盘。`ORBIT_NATIVE_LOGIN_TEST=1` 让便携版测试在空的独立目录请求官方登录网址，核对回调后取消，不会提交凭据。`ORBIT_PORTABLE_LAN_TEST=1` 可额外测试便携版的临时局域网配对。
 - 暂存构建写入 `build/orbit/candidate`。正式打包前退出同一输出路径中运行的程序，移除 `ORBIT_STAGE` 环境变量再运行打包命令。`release` 中包含便携包、源码包和 `SHA256SUMS.txt`。可用 `Get-FileHash -Algorithm SHA256 -LiteralPath <下载文件>` 核对文件。
 

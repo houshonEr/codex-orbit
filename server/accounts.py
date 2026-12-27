@@ -181,6 +181,10 @@ class Accounts:
     def current(self) -> Scope | None:
         with self._mutex:
             scope = self._scope
+            if scope and not self.settings.linked:
+                self._set("unlinked")
+                self._wake.set()
+                return None
             if scope and (
                 not self._client
                 or not self._client.alive
@@ -196,7 +200,9 @@ class Accounts:
     def interest(self):
         self._last_interest = time.monotonic()
         with self._mutex:
-            if self._last_interest - self._checked > CHECK_AGAIN and self._phase == "ready":
+            if (self._phase == "unlinked" and self.settings.linked) or (
+                self._last_interest - self._checked > CHECK_AGAIN and self._phase == "ready"
+            ):
                 self._wake.set()
 
     def info(self) -> dict:

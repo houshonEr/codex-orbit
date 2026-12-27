@@ -79,6 +79,7 @@ class Remote:
         self._last: dict[str, int] = {}
         self._attempt: dict[str, float] = {}
         self._principal = ""
+        self._generation = 0
 
     def _expire(self):
         now = time.monotonic()
@@ -118,11 +119,13 @@ class Remote:
 
     def _active(self, scope: Scope | None):
         principal = scope.principal if scope else ""
-        if self._principal != principal:
+        generation, policy = self.settings.policy(principal)
+        if self._principal != principal or self._generation != generation:
             self._reset()
             self._principal = principal
+            self._generation = generation
         self._expire()
-        return self.settings.devices(principal)
+        return policy
 
     def enabled(self) -> bool:
         with self._mutex:

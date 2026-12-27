@@ -1,5 +1,6 @@
 """A browser-test host with simulated identities and loopback-only private transport."""
 
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -9,7 +10,7 @@ from server.httpd import App, Server
 from server.power import Awake
 from server.remote import Remote
 from tests.accounts_fixture import ALICE, BOB, MockAccount
-from tests.fixture import STATIC, Fixture
+from tests.fixture import STATIC, Fixture, uid
 from tests.tail_fixture import DemoVerification, MockTailnet
 from tests.test_power import PowerFixture
 
@@ -24,8 +25,12 @@ class TestApp(App):
 
 
 class Linked:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, history: int = 0):
+        if not 0 <= history <= 10000:
+            raise ValueError("Invalid sample size")
         self.fixture = Fixture(root, 3)
+        if history:
+            self.add_history(history)
         self.identity = MockAccount(self.fixture, ALICE, path=root / "orbit" / "prefs.json")
         self.net = MockTailnet(loopback=True)
         self.remote = Remote(self.identity.api, self.net, DemoVerification)
@@ -33,6 +38,24 @@ class Linked:
         self.app.awake = Awake(PowerFixture())
         self.worker = threading.Thread(target=self.app.run, daemon=True)
         self.worker.start()
+
+    def add_history(self, count: int):
+        f = self.fixture
+        db = sqlite3.connect(f.history)
+        try:
+            with db:
+                for i in range(count):
+                    f._turn(
+                        db,
+                        f.main,
+                        uid(),
+                        i + 2,
+                        f.first - 3600 - i * 900,
+                        f"归档观测记录 {i + 1}",
+                        f"已核对第 {i + 1} 组样本在电脑与手机上的显示。",
+                    )
+        finally:
+            db.close()
 
     def change(self, command: str):
         if command in ("alice", "bob", "logout", "success", "failure"):
@@ -66,7 +89,7 @@ class Linked:
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="orbit-test-private-") as folder:
-        env = Linked(Path(folder))
+        env = Linked(Path(folder), int(sys.argv[1]) if len(sys.argv) > 1 else 0)
         try:
             print(f"http://127.0.0.1:{env.app.local.server_port}/", flush=True)
             for line in sys.stdin:

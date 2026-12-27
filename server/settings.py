@@ -15,6 +15,16 @@ ID = re.compile(r"^[0-9a-f]{24}$")
 REMOTE_MODES = frozenset({"device", "chatgpt"})
 
 
+def revision(path: Path):
+    try:
+        st = path.stat()
+        return st.st_ino, st.st_size, st.st_mtime_ns
+    except FileNotFoundError:
+        return ()
+    except OSError:
+        return None
+
+
 def settings_path(home: Path) -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
@@ -32,20 +42,34 @@ class Settings:
         self._linked = True
         self._owner = ""
         self._devices: dict[str, str] = {}
+        self._seen = ()
+        self._generation = 0
         self.failed = False
-        if path:
-            self._read()
+        self._refresh()
 
-    def _read(self):
+    def _refresh(self):
+        # Instances on different ports can share a profile. Observe revocation
+        # before every permission decision, including sessions already in use.
+        if not self.path:
+            return
+        current = revision(self.path)
+        if current is not None and current == self._seen:
+            return
+        self._seen = current
+        self._generation += 1
+        self._linked = False
+        self._owner = ""
+        self._devices = {}
+        self.failed = False
         try:
-            assert self.path
-            if self.path.stat().st_size > 16384:
+            if not current or current[1] > 16384:
                 raise ValueError
             data = json.loads(self.path.read_text(encoding="utf8"))
             if (
                 not isinstance(data, dict)
                 or data.get("format") != 1
                 or not isinstance(data.get("linked"), bool)
+                or revision(self.path) != current
             ):
                 raise ValueError
             self._linked = data["linked"]
@@ -67,8 +91,6 @@ class Settings:
                 raise ValueError
             self._owner = owner
             self._devices = devices
-        except FileNotFoundError:
-            pass
         except (ValueError, OSError, RecursionError, TypeError):
             # Never broaden permissions in response to a damaged settings file.
             self._linked = False
@@ -92,7 +114,12 @@ class Settings:
                     f.write(body)
                     f.flush()
                     os.fsync(f.fileno())
+                written = revision(tmp)
+                if not written or self._seen is None or revision(self.path) != self._seen:
+                    self._refresh()
+                    raise OSError("Changed device preferences")
                 os.replace(tmp, self.path)
+                self._seen = written
             finally:
                 if tmp and tmp.exists():
                     tmp.unlink(missing_ok=True)
@@ -102,29 +129,39 @@ class Settings:
     @property
     def linked(self) -> bool:
         with self._lock:
+            self._refresh()
             return self._linked
 
     def link(self, enabled: bool):
         with self._lock:
+            self._refresh()
             if self._linked != enabled or self.failed:
                 self._commit(enabled, "", {})
 
-    def devices(self, owner: str) -> dict[str, str]:
+    def policy(self, owner: str) -> tuple[int, dict[str, str]]:
         with self._lock:
-            return dict(self._devices) if self._linked and self._owner == owner and owner else {}
+            self._refresh()
+            valid = self._linked and owner and self._owner == owner
+            return self._generation, dict(self._devices) if valid else {}
+
+    def devices(self, owner: str) -> dict[str, str]:
+        return self.policy(owner)[1]
 
     def clear_devices(self):
         with self._lock:
+            self._refresh()
             if self._owner or self._devices:
                 self._commit(self._linked, "", {})
 
     def switch_owner(self, owner: str):
         with self._lock:
+            self._refresh()
             if self._owner and self._owner != owner:
                 self._commit(self._linked, "", {})
 
     def grant(self, owner: str, device: str, mode: str):
         with self._lock:
+            self._refresh()
             if (
                 not self._linked
                 or not ID.fullmatch(owner)
@@ -132,7 +169,7 @@ class Settings:
                 or mode not in REMOTE_MODES
             ):
                 raise ValueError("invalid device settings")
-            updated = self.devices(owner)
+            updated = self._devices.copy() if self._owner == owner else {}
             updated[device] = mode
             if len(updated) > 24:
                 raise ValueError("too many devices")
@@ -140,6 +177,7 @@ class Settings:
 
     def revoke(self, device: str):
         with self._lock:
+            self._refresh()
             if device in self._devices:
                 items = self._devices.copy()
                 items.pop(device)

@@ -11,6 +11,7 @@ from unittest.mock import patch
 from server.codex import CodexError, Login
 from server.proof import DeviceProof
 from server.remote import Remote, RemoteDenied, remote_token
+from server.settings import Settings
 from server.tailnet import Network, Tailnet, parse_status, tail_address, verified_identity
 from tests.accounts_fixture import ALICE, BOB, MockAccount
 from tests.fixture import Fixture
@@ -108,7 +109,7 @@ class RemoteTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
-        self.mock = MockAccount(Fixture(self.base, 1))
+        self.mock = MockAccount(Fixture(self.base, 1), path=self.base / "prefs.json")
         self.api = self.mock.api
         self.addCleanup(self.api.close)
         self.net = MockTailnet()
@@ -170,6 +171,43 @@ class RemoteTests(unittest.TestCase):
         self.assertFalse(self.remote.target())
         self.mock.who = ALICE
         self.api.check()
+        self.assertFalse(self.remote.enabled())
+
+    def test_another_running_instance_replaces_the_device_policy(self):
+        grant = self.allow(self.phone)
+        _, header = self.remote.begin(grant, "device", None)
+        second = Settings(self.base / "prefs.json")
+        self.assertTrue(self.remote.authenticated(grant, header))
+        second.revoke(self.phone.id)
+        self.assertFalse(self.remote.authenticated(grant, header))
+        self.assertIsNone(self.remote.target())
+        second.grant(ALICE.principal, self.phone.id, "device")
+        reapproved = self.remote.identify(self.phone.ip, 32801, self.net.network.ip)
+        self.assertTrue(reapproved)
+        self.assertNotEqual(grant, reapproved)
+        self.assertFalse(self.remote.authenticated(reapproved, header))
+        _, restored = self.remote.begin(reapproved, "device", None)
+        self.assertTrue(self.remote.authenticated(reapproved, restored))
+        # Revoking and then granting again in between requests must also end the old login.
+        second.revoke(self.phone.id)
+        second.grant(ALICE.principal, self.phone.id, "device")
+        self.assertFalse(self.remote.authenticated(reapproved, restored))
+        second.link(False)
+        self.assertIsNone(self.api.current())
+        self.assertIsNone(self.remote.target())
+        self.assertEqual(self.api.info()["state"], "unlinked")
+
+    def test_missing_permission_file_ends_existing_sessions(self):
+        grant = self.allow(self.phone)
+        _, token = self.remote.begin(grant, "device", None)
+        self.assertTrue(self.remote.authenticated(grant, token))
+        (self.base / "prefs.json").unlink()
+        self.assertFalse(self.remote.authenticated(grant, token))
+        self.assertFalse(self.remote.enabled())
+        self.assertIsNone(self.api.current())
+        self.api.connect(True)
+        self.api.check()
+        self.assertIsNotNone(self.api.current())
         self.assertFalse(self.remote.enabled())
 
     def test_logout_expiry_stop_and_restore(self):

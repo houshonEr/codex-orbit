@@ -8,12 +8,14 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 const minutes = Number(process.argv[2] || '2')
 const period = Number(process.argv[3] || '30')
+const history = Number(process.argv[4] || '0')
 assert.ok(Number.isFinite(minutes) && minutes > 0 && minutes <= 360, 'Pass 0–360 minutes')
 assert.ok(Number.isFinite(period) && period >= 8 && period <= 120, 'Pass a period of 8–120 seconds')
+assert.ok(Number.isInteger(history) && history >= 0 && history <= 10000, 'Pass 0–10000 previous turns')
 const win = process.platform === 'win32'
 const venv = win ? '.venv/Scripts/python.exe' : '.venv/bin/python'
 const python = process.env.PYTHON || (existsSync(venv) ? venv : 'python')
-const app = spawn(python, ['-u', '-m', 'tests.linked_fixture'], {
+const app = spawn(python, ['-u', '-m', 'tests.linked_fixture', String(history)], {
   windowsHide: true,
   stdio: ['pipe', 'pipe', 'inherit'],
 })
@@ -31,7 +33,7 @@ const browser = await chromium.launch({
 })
 const errors = []
 const readings = []
-const counts = { syncs: 0, losses: 0, denials: 0, renewals: 0, restores: 0 }
+const counts = { syncs: 0, losses: 0, denials: 0, renewals: 0, restores: 0, partial: 0, full: 0 }
 const summary = async (page, session, done) => {
   const mem = await session.send('Runtime.getHeapUsage')
   const sorted = [...readings].sort((a, b) => a - b)
@@ -39,6 +41,7 @@ const summary = async (page, session, done) => {
     JSON.stringify({
       time: new Date().toISOString(),
       done,
+      history,
       ...counts,
       p95: sorted[Math.floor(sorted.length * 0.95)],
       max: sorted.at(-1),
@@ -82,6 +85,11 @@ try {
   assert.match(remote, /^http:\/\/127\.0\.0\.1:\d+\/$/)
   assert.notEqual(origin, remote)
   const phone = await boot(remote, true)
+  phone.on('response', (response) => {
+    if (response.url() !== remote + 'api/board' || response.status() !== 200) return
+    if (response.headers()['x-orbit-delta'] === '1') counts.partial++
+    else counts.full++
+  })
   const session = await phone.context().newCDPSession(phone)
   await session.send('Network.enable')
   const setOffline = (offline) =>
@@ -145,8 +153,11 @@ try {
       await phone.locator('.live-section .task').waitFor()
       counts.restores++
     }
-    assert.equal(await phone.locator('.task').count(), 2)
-    assert.equal(await pc.locator('.task').count(), 2)
+    for (const page of [phone, pc]) {
+      assert.equal(await page.locator('.task').count(), 1 + Math.min(6, history + 1))
+      assert.equal(Number(await page.locator('.counters button:nth-child(2) b').innerText()), history + 1)
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+    }
     assert.ok(!/移动端进度样本|example\.test/.test(await phone.evaluate(() => JSON.stringify(localStorage))))
     assert.deepEqual(errors, [])
     await summary(phone, session, false)
@@ -160,6 +171,7 @@ try {
   await phone.locator('.update-item.unread .news-kind.done').waitFor()
   await phone.locator('.update-item.unread').first().click()
   await phone.locator('.reply').filter({ hasText: '验证完成' }).waitFor()
+  assert.ok(counts.partial > 0, 'Expected at least one real delta received by the phone')
   await change('bob')
   await phone.locator('dialog').waitFor({ state: 'detached' })
   await phone.locator('.task').first().waitFor({ state: 'detached' })
