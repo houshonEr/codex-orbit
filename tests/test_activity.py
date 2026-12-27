@@ -42,6 +42,15 @@ class Activity(unittest.TestCase):
         self.assertNotIn("已经", str(result))
         self.assertNotEqual(result["rev"], turn.news("failed", None, 52)["rev"])
 
+    def test_only_user_visible_messages_are_used(self):
+        turn = Turn("demo", "inProgress", 10, 0)
+        for phase in ("analysis", "reasoning", "hidden"):
+            turn.take({"type": "agentMessage", "phase": phase, "text": "not public"}, 20, "", True)
+        turn.take({"type": "agentMessage", "channel": "analysis", "text": "not public"}, 21, "")
+        self.assertEqual(turn.notes, [])
+        self.assertFalse(turn.result)
+        self.assertFalse(turn.candidates)
+
     def test_cover_prefers_recent_full_preview_and_keeps_results_first(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

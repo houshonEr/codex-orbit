@@ -72,6 +72,7 @@ class DeviceProof:
 
     def _run(self):
         result = "failed"
+        private = None
         try:
             # The temporary home is independent from every desktop profile.
             with tempfile.TemporaryDirectory(prefix="orbit-mobile-", ignore_cleanup_errors=True) as folder:
@@ -80,12 +81,20 @@ class DeviceProof:
                     result = self._prove(client)
                     if (private / "auth.json").exists():
                         result = "failed"
-            # On Windows a background scan might briefly hold the now empty directory.
-            with contextlib.suppress(OSError):
-                private.rmdir()
         except (OSError, CodexError, ValueError, TypeError, TimeoutError, RuntimeError):
             result = "failed"
         self._publish(result)
+        # A Windows file scanner may briefly hold the already-empty, private directory.
+        # rmdir cannot remove a nonempty directory. Never follow files after a grant ends.
+        if private is not None:
+            for delay in (0.03, 0.25, 0.8, 1.6):
+                try:
+                    private.rmdir()
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    time.sleep(delay)
 
     def status(self) -> dict:
         with self._mutex:

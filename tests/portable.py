@@ -1,5 +1,6 @@
 """Exercise the shipped executable in a separate folder and empty/synthetic Codex homes."""
 
+import contextlib
 import http.client
 import json
 import os
@@ -10,6 +11,7 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from PyInstaller.archive.readers import CArchiveReader
 
@@ -17,8 +19,8 @@ from scripts.package import BINARY, OUT, SOURCEZIP, WINZIP
 from tests.fixture import ROOT, STATIC, Fixture
 
 
-def request(port, path, body=None):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+def request(port, path, body=None, *, timeout=2):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     headers = {"X-Orbit": "1", "Content-Type": "application/json"}
     conn.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
     response = conn.getresponse()
@@ -26,6 +28,54 @@ def request(port, path, body=None):
     conn.close()
     assert response.status == 200, response.status
     return content
+
+
+def native_login(executable: Path, temp: Path):
+    """Optional smoke test: start and cancel the official browser flow in an empty home.
+
+    Never open the authorization URL, accept a credential or use the user's normal profile.
+    """
+    home = temp / "独立账号"
+    assert not home.exists() and home.is_relative_to(temp)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    args = [str(executable), "--no-browser", "--no-tray", "--home", str(home), "--port", str(port)]
+    env = {**os.environ, "CODEX_HOME": str(home), "LOCALAPPDATA": str(temp / "local-data")}
+    process = subprocess.Popen(
+        args, cwd=executable.parent, env=env, creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    running = False
+    try:
+        deadline = time.monotonic() + 30
+        while process.poll() is None and time.monotonic() < deadline:
+            try:
+                data = json.loads(request(port, "/api/info"))
+                if data["app"] == "codex-orbit" and data["account"]["state"] != "checking":
+                    running = True
+                    break
+            except (ConnectionError, TimeoutError):
+                pass
+            time.sleep(0.15)
+        assert running and data["account"]["state"] == "signedOut"
+        assert not data["remoteEnabled"]
+        login = json.loads(request(port, "/api/account/login", {"mode": "browser"}, timeout=50))
+        url = urlsplit(login["url"])
+        assert url.scheme == "https" and url.hostname == "auth.openai.com"
+        assert urlsplit(parse_qs(url.query)["redirect_uri"][0]).hostname in ("127.0.0.1", "localhost", "::1")
+        status = request(port, "/api/info")
+        assert login["url"].encode() not in status
+        assert json.loads(status)["account"]["state"] == "login"
+        request(port, "/api/account/cancel", {}, timeout=12)
+        assert not (home / "auth.json").exists()
+    finally:
+        if running:
+            request(port, "/api/stop", {})
+        else:
+            process.terminate()
+        process.wait(timeout=12)
+    assert process.returncode == 0
+    print("Verified isolated official login URL, loopback callback and cancellation.")
 
 
 def smoke(executable, home, records):
@@ -80,8 +130,27 @@ def smoke(executable, home, records):
         assert process.returncode == 0
 
 
+@contextlib.contextmanager
+def portable_workspace():
+    """Allow transient Windows handle release before failing the cleanup check."""
+    work = tempfile.TemporaryDirectory(prefix="Orbit portable ")
+    try:
+        yield work.name
+    finally:
+        for delay in (0.05, 0.15, 0.4, 0.9, 1.6, 2.0):
+            try:
+                work.cleanup()
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32):
+                    raise
+                time.sleep(delay)
+        else:
+            work.cleanup()
+
+
 def verify():
-    with tempfile.TemporaryDirectory(prefix="Orbit portable ") as temp:
+    with portable_workspace() as temp:
         target = Path(temp) / "独立目录"
         target.mkdir()
         if (OUT / WINZIP).exists():
@@ -118,6 +187,8 @@ def verify():
         smoke(exe, target / "没有历史记录", 0)
         fixture = Fixture(target, 2)
         smoke(exe, fixture.home, 4)
+        if os.environ.get("ORBIT_NATIVE_LOGIN_TEST") == "1":
+            native_login(exe, target.resolve())
 
 
 if __name__ == "__main__":

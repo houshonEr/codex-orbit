@@ -647,7 +647,13 @@
   .row .card-core h3 {
     font-size: 14px;
   }
-  .row .excerpt,
+  .row .excerpt {
+    display: block;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: #606c64;
+  }
   .tasks .row .card-tail .metric,
   .row .status.mini,
   .row .card-data svg {

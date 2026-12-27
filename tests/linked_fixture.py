@@ -50,6 +50,12 @@ class Linked:
                 pending.proof.state = command
         elif command in ("update", "finish"):
             self.fixture.update(command == "finish")
+        elif command.startswith("pulse-") and command[6:].isdigit():
+            self.fixture.update(message="移动端进度样本 " + command[6:] + " 已送达。")
+        elif command == "expire":
+            with self.remote._mutex:
+                for session in self.remote._sessions.values():
+                    session.deadline = 0
         elif command in ("trusted", "untrusted"):
             self.net.verified = command == "trusted"
 

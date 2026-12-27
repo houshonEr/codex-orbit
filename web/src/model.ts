@@ -28,6 +28,7 @@ export interface Task {
   title: string
   state: State
   summary: string
+  hasResult: boolean
   started: number
   updated: number
   end: number | null

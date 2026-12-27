@@ -196,6 +196,16 @@ export function SignIn({
               {state === 'unlinked' ? '关联本机 Codex' : '重新检测'}
             </button>
           )}
+          {(state === 'missing' || state === 'upgrade') && (
+            <a
+              href="https://learn.chatgpt.com/docs/app/windows"
+              className="text-link"
+              rel="noreferrer noopener"
+              target="_blank"
+            >
+              查看 Windows 官方安装说明 <ArrowUpRight size={15} />
+            </a>
+          )}
           {canLogin && (
             <small className="gate-privacy">
               <LockKeyhole size={13} />

@@ -134,7 +134,7 @@ export function Updates({
                     <div>
                       <div className="update-meta">
                         <span className={'news-kind ' + t.news.kind}>
-                          {t.news.kind === 'done' && !t.summary ? '已结束' : labels[t.news.kind]}
+                          {t.news.kind === 'done' && !t.hasResult ? '已结束' : labels[t.news.kind]}
                         </span>
                         <span>{projectFor(board.projects, t.project).name}</span>
                         <time>{relative(t.news.time, now)}</time>

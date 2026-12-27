@@ -302,7 +302,7 @@ class Fixture:
             ),
         )
 
-    def update(self, finish=False):
+    def update(self, finish=False, *, message=""):
         h = sqlite3.connect(self.history)
         sid = self.segment
         stamp = int(time.time())
@@ -313,7 +313,9 @@ class Fixture:
             stamp,
             "agentMessage",
             phase="final_answer" if finish else "commentary",
-            text="验证完成，桌面和手机均可查看结果。" if finish else "新进展已到达，开始最后一轮复核。",
+            text="验证完成，桌面和手机均可查看结果。"
+            if finish
+            else message or "新进展已到达，开始最后一轮复核。",
         )
         if finish:
             h.execute(

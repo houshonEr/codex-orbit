@@ -534,12 +534,21 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
             <Empty
               icon={HardDrive}
               title={board.mode === 'missing' ? '没有找到本机 Codex 记录' : '还没有可显示的任务'}
-              text="请在运行此服务的电脑上打开 Codex，登录并开始一项任务。使用自定义目录时，请检查 CODEX_HOME。"
+              text={
+                feed.view
+                  ? '暂时没有可核实归属于当前账号和工作区的记录。请在这台电脑上用 Codex 开始任务，或等待历史写入本机。'
+                  : '请在运行此服务的电脑上打开 Codex 并开始一项任务。使用自定义目录时，请检查 CODEX_HOME。'
+              }
             >
               <button className="primary" onClick={retry}>
                 <RefreshCw size={15} />
                 重新同步
               </button>
+              {feed.view && !isMobile && (
+                <button className="text-link" onClick={() => setModal('account')}>
+                  查看账号与同步范围
+                </button>
+              )}
             </Empty>
           ) : !keyword && view === 'home' ? (
             <Home {...common} />

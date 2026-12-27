@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { chromium } from 'playwright-core'
+import { launchBrowser } from './engine.mjs'
 import sharp from 'sharp'
 import jsQR from 'jsqr'
 
@@ -63,11 +63,7 @@ const close = async (p) => p.context().close()
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 try {
-  browser = await chromium.launch({
-    channel: process.env.ORBIT_BROWSER || (win ? 'msedge' : 'chrome'),
-    headless: true,
-    args: ['--no-proxy-server'],
-  })
+  browser = await launchBrowser()
   const p = await boot()
   await count(p, '.live-section .tile', 1)
   await checkWidth(p)
@@ -115,7 +111,7 @@ try {
   await click(p, '.tools .tool-btn')
   await count(p, '.task', 1)
   await click(p, '.media-tag')
-  await count(p, '.gallery', 1)
+  await count(p, '.gallery[open]', 1)
   await p.keyboard.press('ArrowRight')
   await p.locator('.gallery-title span').getByText('2 / 5').waitFor()
   await p.getByRole('button', { name: '放大', exact: true }).click()
@@ -128,6 +124,12 @@ try {
   await p.keyboard.press('Escape')
   await count(p, '.gallery', 0)
   await count(p, '.detail', 1)
+  await click(p, '.jump-reply')
+  assert.ok(
+    await p
+      .locator('.reply > .detail-heading h3')
+      .evaluate((e) => e.getBoundingClientRect().bottom < innerHeight),
+  )
   await click(p, '.deliverables summary')
   await p.locator('.delivery-files strong').getByText('验收清单.md').waitFor()
   await click(p, '.delivery-files button')

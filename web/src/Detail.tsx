@@ -4,6 +4,7 @@ import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
   Activity,
+  ArrowDown,
   ArrowUpRight,
   Check,
   ChevronRight,
@@ -399,7 +400,7 @@ function Result({
       {hasResult && (
         <section className="reply">
           <div className="detail-heading">
-            <h3>
+            <h3 tabIndex={-1}>
               <MessageSquareText size={16} />
               最终回复
             </h3>
@@ -512,8 +513,22 @@ export default function DetailPanel({
           <Close action={close} label="关闭任务详情" />
         </header>
         <div className="detail-lead">
-          <StateBadge state={task.state} />
-          {task.archived && <span className="archived">对话已归档</span>}
+          <div className="detail-status">
+            <StateBadge state={task.state} />
+            {task.archived && <span className="archived">对话已归档</span>}
+            {tab === 'result' && d?.result && (d.images.length > 0 || d.result.length > 180) && !failed && (
+              <button
+                className="text-link jump-reply"
+                onClick={() => {
+                  const reply = body.current?.querySelector<HTMLElement>('.reply > .detail-heading h3')
+                  reply?.focus({ preventScroll: true })
+                  reply?.scrollIntoView({ block: 'start', inline: 'nearest' })
+                }}
+              >
+                <ArrowDown size={14} /> 直达回复
+              </button>
+            )}
+          </div>
           <h2>{task.title}</h2>
           <div className="task-facts">
             <span title={fullDate(task.started)}>

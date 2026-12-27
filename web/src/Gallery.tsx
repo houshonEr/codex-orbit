@@ -1,5 +1,5 @@
 import { useFeed } from './feed'
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import {
   ArrowLeftRight,
   ChevronLeft,
@@ -133,9 +133,10 @@ export default function Gallery({
     if (compare && (next === index || next === other)) next = (next + d + images.length) % images.length
     choose(next)
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const cb = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return
+      if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.preventDefault()
       if (e.key === 'ArrowRight') step(1)
       if (e.key === 'ArrowLeft') step(-1)
       if (e.key === '+' && !compare) scale(zoom + 0.5)
@@ -258,7 +259,10 @@ export default function Gallery({
                 onPointerDown={down}
                 onPointerMove={drag}
                 onPointerUp={up}
-                onPointerCancel={up}
+                onPointerCancel={(e) => {
+                  pointers.current.delete(e.pointerId)
+                  pointer.current = null
+                }}
                 style={{ cursor: zoom > 1 ? 'grab' : 'zoom-in' }}
                 onDoubleClick={() => (zoom === 1 ? scale(2) : reset())}
                 onWheel={(e) => scale(zoom + (e.deltaY < 0 ? 0.25 : -0.25))}

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { chromium } from 'playwright-core'
+import { launchBrowser } from './engine.mjs'
 import sharp from 'sharp'
 import jsQR from 'jsqr'
 
@@ -79,11 +79,7 @@ const fastSync = async (p) => {
 const setSize = (p, width, height) => p.setViewportSize({ width, height })
 
 try {
-  browser = await chromium.launch({
-    channel: process.env.ORBIT_BROWSER || (win ? 'msedge' : 'chrome'),
-    headless: true,
-    args: ['--no-proxy-server'],
-  })
+  browser = await launchBrowser()
   const p = await boot()
   await waitCount(p, '.task', 2)
   await click(p, '.live-section .save')

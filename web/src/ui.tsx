@@ -1,5 +1,5 @@
 import { useFeed } from './feed'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
   Aperture,
@@ -58,7 +58,7 @@ export function Modal({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const pointer = useRef(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!
     el.showModal()
     return () => el.close()

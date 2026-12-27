@@ -105,6 +105,8 @@ class Turn:
                 if isinstance(part, dict) and part.get("type") in ("local_image", "localImage"):
                     self.candidates.append(("input", part.get("path", ""), stamp))
         elif kind == "agentmessage":
+            if item.get("phase") in ("analysis", "reasoning", "hidden") or item.get("channel") == "analysis":
+                return
             raw = item.get("text") or ""
             if not isinstance(raw, str):
                 return
@@ -242,6 +244,7 @@ class Turn:
             "state": state,
             "title": title,
             "summary": shorten(summary, 235),
+            "hasResult": bool(result),
             "started": self.start,
             "updated": updated,
             "news": self.news(state, step, updated),
