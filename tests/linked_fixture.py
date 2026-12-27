@@ -6,10 +6,12 @@ import threading
 from pathlib import Path
 
 from server.httpd import App, Server
+from server.power import Awake
 from server.remote import Remote
 from tests.accounts_fixture import ALICE, BOB, MockAccount
 from tests.fixture import STATIC, Fixture
 from tests.tail_fixture import DemoVerification, MockTailnet
+from tests.test_power import PowerFixture
 
 
 class TestPrivateServer(Server):
@@ -28,6 +30,7 @@ class Linked:
         self.net = MockTailnet(loopback=True)
         self.remote = Remote(self.identity.api, self.net, DemoVerification)
         self.app = TestApp(self.fixture.home, STATIC, 0, accounts=self.identity.api, remote=self.remote)
+        self.app.awake = Awake(PowerFixture())
         self.worker = threading.Thread(target=self.app.run, daemon=True)
         self.worker.start()
 

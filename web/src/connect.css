@@ -526,3 +526,58 @@ html[data-shield] body::before {
     gap: 4px;
   }
 }
+.power-control {
+  font-size: 12.5px;
+  color: var(--muted);
+  background: var(--surface);
+  border-radius: 9px;
+  border: 1px solid #e2decf;
+}
+.power-control.on {
+  background: #eef4ea;
+  border-color: #c9d8c8;
+}
+.power-control summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: 7px;
+  padding: 10px 12px;
+  color: var(--teal);
+}
+.power-control summary::-webkit-details-marker {
+  display: none;
+}
+.power-control summary span {
+  flex: 1;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+}
+.power-control.on summary span {
+  color: var(--green);
+}
+.power-control[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.power-control > div {
+  display: grid;
+  gap: 12px;
+  line-height: 1.75;
+  padding: 0 13px 13px;
+}
+.power-control .select-input {
+  min-width: 36%;
+  color: var(--ink);
+}
+.power-control .secondary {
+  color: var(--teal);
+}
+@media (max-width: 359px) {
+  .power-control .button-row {
+    flex-wrap: wrap;
+  }
+  .power-control .button-row > * {
+    width: 100%;
+  }
+}

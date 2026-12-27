@@ -14,8 +14,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "release"
 BUILD = ROOT / "build" / "orbit"
+# Exercise a candidate while the currently installed Orbit.exe is still running.
+OUT = BUILD / "candidate" if os.environ.get("ORBIT_STAGE") == "1" else ROOT / "release"
 sys.path.insert(0, str(ROOT))
 from server import VERSION  # noqa: E402 - make direct `python scripts/package.py` work
 

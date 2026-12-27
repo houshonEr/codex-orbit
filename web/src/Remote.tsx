@@ -21,11 +21,13 @@ import {
   relative,
   type AccessDevice,
   type Challenge,
+  type PowerStatus,
   type RemoteInfo,
   type Verification,
 } from './model'
 import { ChallengeStep, GateLayout } from './Account'
 import { Spinner } from './ui'
+import { PowerControl } from './Power'
 
 type Reply =
   { state: 'ready' | 'starting' | 'failed' | 'expired' | 'mismatch' } | ({ state: 'waiting' } & Challenge)
@@ -227,7 +229,7 @@ function DevicePolicy({
   )
 }
 
-export function RemoteDevices({ refresh }: { refresh: () => void }) {
+export function RemoteDevices({ refresh, awake }: { refresh: () => void; awake?: PowerStatus }) {
   const [info, setInfo] = useState<RemoteInfo>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -424,6 +426,7 @@ export function RemoteDevices({ refresh }: { refresh: () => void }) {
               </div>
             ) : (
               <>
+                {info.enabled && <PowerControl status={awake} />}
                 <small className="notice">
                   <LockKeyhole size={14} />
                   仅限已授权的设备。请保持电脑开机、联网、未休眠，并持续运行星轨和 Tailscale。

@@ -64,6 +64,12 @@ class LinkedAccessTests(unittest.TestCase):
         self.assertEqual(data["state"], "ready")
         return headers["Set-Cookie"]
 
+    def test_power_controls(self):
+        self.assertEqual(self.request("/api/awake", data={"hours": True})[0], 400)
+        self.assertTrue(self.ok("/api/awake", data={"hours": 4})["until"])
+        self.assertTrue(self.ok("/api/info")["awake"]["until"])
+        self.assertFalse(self.ok("/api/awake", data={"hours": 0})["until"])
+
     def test_desktop_account_and_all_history(self):
         self.assertIsNone(self.app.outside)
         info = self.ok("/api/info")
@@ -147,6 +153,7 @@ class LinkedAccessTests(unittest.TestCase):
         info = self.ok("/api/info", **m)
         self.assertEqual(info["role"], "mobile")
         self.assertNotIn("account", info)
+        self.assertNotIn("awake", info)
         tasks = self.ok("/api/board", **m)["tasks"]
         self.assertEqual(len(tasks), 2)
         task = next(t for t in tasks if t["cover"])
@@ -160,6 +167,7 @@ class LinkedAccessTests(unittest.TestCase):
             "account/detach",
             "account/login",
             "stop",
+            "awake",
             "share",
             "share/end",
             "remote/disable",

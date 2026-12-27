@@ -86,7 +86,10 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const [drawer, showDrawer] = useState(false)
   const [search, showSearch] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
-  const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | ''>('')
+  const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | ''>(() => {
+    if (isMobile) return ''
+    return location.hash === '#phone' ? 'phone' : location.hash === '#settings' ? 'settings' : ''
+  })
   const [selected, select] = useState(taskInHash)
   const [tab, setTab] = useState<Tab>('result')
   const [showImage, setShowImage] = useState(false)
@@ -174,6 +177,10 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       window.removeEventListener('online', poll)
     }
   }, [auto, sync])
+  useEffect(() => {
+    if (!isMobile && ['#phone', '#settings'].includes(location.hash))
+      history.replaceState(null, '', location.pathname)
+  }, [isMobile])
   useEffect(() => {
     const hashChange = () => {
       select(taskInHash())

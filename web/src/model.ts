@@ -125,7 +125,14 @@ export interface RemoteInfo {
   qr?: string
   error?: string
 }
+export interface PowerStatus {
+  supported: boolean
+  power: boolean
+  until: number
+  error: string
+}
 export interface Info {
+  awake?: PowerStatus
   transport: 'local' | 'lan' | 'tailnet'
   account?: Account
   remoteEnabled?: boolean

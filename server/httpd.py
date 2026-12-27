@@ -17,6 +17,7 @@ from .board import Board, encode_json
 from .codex import CodexError
 from .media import project_file
 from .pairing import COOKIE, SESSION_TTL, Pairing, addresses, allowed, qr_url
+from .power import Awake, platform_driver
 from .remote import Remote, RemoteDenied
 from .remote import cookie as remote_cookie
 from .tailnet import tail_address
@@ -95,6 +96,7 @@ class App:
         remote: Remote | None = None,
     ):
         self.board = Board(home)
+        self.awake = Awake(platform_driver())
         self.static = static.resolve()
         self.share = Pairing()
         self.guard = threading.RLock()
@@ -208,6 +210,7 @@ class App:
             self.local.serve_forever(0.2)
         finally:
             self.stopping.set()
+            self.awake.close()
             self.disable()
             with self.remote_guard:
                 self._close_outside()
@@ -487,6 +490,7 @@ class Handler(BaseHTTPRequestHandler):
                 }
                 if local:
                     info.update(addresses=addresses(), share=app.share.info())
+                    info["awake"] = app.awake.info()
                     if app.accounts:
                         info["account"] = app.accounts.info()
                         info["remoteEnabled"] = bool(app.outside)
@@ -517,6 +521,8 @@ class Handler(BaseHTTPRequestHandler):
             if local and path.startswith("/api/remote/"):
                 return self._remote_admin(path, body, post)
             if local and post:
+                if path == "/api/awake":
+                    return self.json(app.awake.set(body.get("hours")))
                 if path.startswith("/api/account/"):
                     return self._account(path, body)
                 if path == "/api/share":

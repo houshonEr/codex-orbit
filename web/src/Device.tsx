@@ -20,6 +20,7 @@ import {
 import { api, copyText, type Board, type Info, type Share, pad, when } from './model'
 import { Brand, Close, Modal } from './ui'
 import { RemoteDevices } from './Remote'
+import { PowerControl } from './Power'
 import { useFeed } from './feed'
 
 export function Pair({ pairKey, connected }: { pairKey: string; connected: () => void }) {
@@ -166,7 +167,7 @@ export function Phone({
           {initial.account && initial.account.state !== 'ready' ? (
             <p className="muted">请先在「账号与同步范围」中关联 Codex，再启用手机访问。</p>
           ) : outside ? (
-            <RemoteDevices refresh={refresh} />
+            <RemoteDevices refresh={refresh} awake={initial.awake} />
           ) : (
             <>
               {!active && (
@@ -366,6 +367,7 @@ export function Preferences({
               <i />
             </button>
           </div>
+          {local && <PowerControl status={info.awake} />}
           <div className="button-row">
             <button
               className="secondary"

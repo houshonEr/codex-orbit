@@ -48,7 +48,8 @@ export default function Connection() {
       latest.current = data
       setInfo(data)
       changeStatus('connected')
-      delete document.documentElement.dataset.shield
+      if (document.hidden && data.role === 'mobile') document.documentElement.dataset.shield = 'on'
+      else delete document.documentElement.dataset.shield
     } catch (error) {
       if (request.current !== controller || stopped.current) return
       setInfo(undefined)
@@ -60,6 +61,7 @@ export default function Connection() {
     }
   }, [])
   const stop = () => {
+    delete document.documentElement.dataset.shield
     stopped.current = true
     request.current?.abort()
     request.current = undefined
@@ -76,7 +78,8 @@ export default function Connection() {
   useEffect(() => {
     void refreshInfo()
     const hide = () => {
-      if (latest.current?.role === 'mobile') document.documentElement.dataset.shield = 'on'
+      if (!stopped.current && latest.current?.role === 'mobile')
+        document.documentElement.dataset.shield = 'on'
     }
     const resume = () => {
       if (document.hidden) hide()
