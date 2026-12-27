@@ -1,0 +1,205 @@
+/* User-visible progress and returns since this browser last read each task. */
+.news-btn {
+  position: relative;
+}
+.news-btn b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: 0;
+  right: -2px;
+  color: #fffdf6;
+  background: #b4572e;
+  height: 17px;
+  min-width: 17px;
+  padding-inline: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--paper);
+  font: 500 10px/1 var(--mono);
+}
+.unread-mark,
+.update-item.unread .news-kind::before {
+  display: inline-block;
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ce602f;
+  margin: 0 7px 2px 1px;
+  vertical-align: middle;
+}
+.detail-tabs .unread-mark {
+  margin: 0 0 0 3px;
+}
+.updates-popup {
+  width: min(530px, calc(100% - 28px));
+  overflow: hidden;
+}
+.updates-popup .popup-inside {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  max-height: min(730px, calc(100dvh - 52px));
+  grid-template-columns: minmax(0, 1fr);
+}
+.updates-summary,
+.news-earlier,
+.updates-note {
+  padding: 10px 24px;
+  background: #f5f2e7;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.updates-summary,
+.updates-summary > span,
+.update-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.updates-summary {
+  min-height: 45px;
+  justify-content: space-between;
+}
+.updates-summary button {
+  font-size: 12.5px;
+  min-height: 26px;
+}
+.updates-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.update-item {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  grid-template-columns: 80px minmax(0, 1fr) 16px;
+  gap: 13px;
+  padding: 16px 21px 16px 24px;
+  border-bottom: 1px solid #e4e1d4;
+}
+.update-item > svg {
+  color: var(--muted);
+}
+.update-item .cover {
+  width: 100%;
+  aspect-ratio: 1.12;
+  border-radius: 9px;
+  border: 1px solid #d2d0bd;
+}
+.update-item:hover,
+.update-item:focus-visible {
+  background: #f2f1e6;
+}
+.update-item:focus-visible {
+  outline-offset: -3px;
+}
+.update-item.unread {
+  background: #f0f4eb;
+}
+.update-item.unread:hover {
+  background: #e6eee1;
+}
+.update-item strong,
+.update-meta > span:nth-child(2),
+.update-item p {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.update-item strong {
+  font-size: 14px;
+  margin-block: 4px 2px;
+}
+.update-item p {
+  font-size: 12.5px;
+  color: #5d695f;
+}
+.update-meta {
+  gap: 10px;
+  color: #6b7468;
+  font-size: 11.5px;
+}
+.update-meta .news-kind {
+  color: #2b6453;
+  font-weight: 580;
+  flex: none;
+}
+.update-meta .news-kind:is(.failed, .question, .interrupted) {
+  color: #a14d2a;
+}
+.update-meta time {
+  margin-left: auto;
+  flex: none;
+}
+.updates-note {
+  border: 0;
+  background: var(--card);
+  font-size: 11.5px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.news-more {
+  display: flex;
+  min-height: 48px;
+  width: 100%;
+}
+@media (max-width: 675px) {
+  .updates-summary,
+  .news-earlier,
+  .updates-note {
+    padding-inline: 17px;
+  }
+  .update-item {
+    grid-template-columns: 55px minmax(0, 1fr);
+    padding: 15px 17px;
+    gap: 11px;
+  }
+  .update-item > svg {
+    display: none;
+  }
+  .update-item .cover {
+    aspect-ratio: 0.84;
+  }
+  .update-item p {
+    white-space: normal;
+    display: -webkit-box;
+    line-height: 1.5;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .update-meta {
+    gap: 7px;
+  }
+}
+@media (max-width: 595px) {
+  .topbar.searching .news-btn {
+    display: none;
+  }
+  .topbar .news-btn {
+    margin-left: -3px;
+  }
+}
+@media (max-width: 359px) {
+  .topbar:not(.searching):has(.account-btn) .refresh {
+    display: none;
+  }
+  .updates-summary {
+    font-size: 11px;
+  }
+  .updates-summary button {
+    font-size: 11px;
+  }
+  .update-item {
+    padding: 13px 15px;
+    gap: 8px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .update-item .cover {
+    display: none;
+  }
+}

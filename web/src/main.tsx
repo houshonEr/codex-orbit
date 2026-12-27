@@ -7,5 +7,6 @@ import './board.css'
 import './detail.css'
 import './mobile.css'
 import './connect.css'
+import './updates.css'
 
 createRoot(document.getElementById('root')!).render(<Connection />)

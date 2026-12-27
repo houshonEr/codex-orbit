@@ -14,7 +14,13 @@ export interface Photo {
   role: 'result' | 'review' | 'input'
   time: number
 }
+export interface News {
+  kind: 'started' | 'progress' | 'question' | 'done' | 'interrupted' | 'failed' | 'unknown'
+  rev: string
+  time: number
+}
 export interface Task {
+  news: News
   id: string
   thread: string
   number: number
@@ -131,6 +137,8 @@ export interface Info {
   share?: Share
 }
 export interface TaskActions {
+  unread: Set<string>
+  read: (task: Task) => void
   open: (task: Task, tab?: Tab, image?: boolean) => void
   save: (id: string) => void
   saved: Set<string>

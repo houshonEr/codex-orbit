@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from .media import Photo, key, pathstr, project_file
+from .media import Photo, key, pathstr, prioritize_cover, project_file
 from .text import (
     ATTACHMENT,
     FILE,
@@ -81,6 +81,7 @@ class Turn:
     changes: dict = field(default_factory=dict)
     candidates: list = field(default_factory=list)
     steps: list = field(default_factory=list)
+    step_time: int = 0
     commands: int = 0
     events: list[tuple[int, str]] = field(default_factory=list)
 
@@ -146,9 +147,28 @@ class Turn:
                     for i in entries
                     if isinstance(i, dict) and i.get("step")
                 ][:40]
+                self.step_time = stamp
         elif kind == "commandexecution":
             self.commands += 1
             self.events.append((stamp, "commands"))
+
+    def news(self, state: str, step: str | None, updated: int):
+        """A visible change distinct from command counts, time ticks and image reloads."""
+        latest = self.notes[-1] if self.notes else {}
+        request = self.requests[-1] if self.requests else {}
+        if state != "running":
+            when = self.end or updated
+            kind = state
+            text = self.result or latest.get("text", "")
+        elif latest and latest["time"] >= request.get("time", 0):
+            kind = "question" if latest.get("kind") == "question" else "progress"
+            when = max(latest["time"], self.step_time)
+            text = latest["text"]
+        else:
+            kind = "progress" if step or len(self.requests) > 1 else "started"
+            when = max(request.get("time", self.start), self.step_time)
+            text = request.get("text", "")
+        return {"kind": kind, "time": when, "rev": key(kind, str(when), text, step or "")}
 
     def project(
         self,
@@ -200,6 +220,7 @@ class Turn:
             pictures.append(
                 {"id": photo.token, "name": clean(photo.path.name), "role": role, "time": timestamp}
             )
+        prioritize_cover(pictures, photos)
         thread_name = clean(thread["name"])
         request = self.requests[0]["text"] if self.requests else ""
         result = self.result
@@ -223,6 +244,7 @@ class Turn:
             "summary": shorten(summary, 235),
             "started": self.start,
             "updated": updated,
+            "news": self.news(state, step, updated),
             "end": self.end or None,
             "duration": self.duration or max(0, self.end - self.start),
             "cover": pictures[0] if pictures else None,

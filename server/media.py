@@ -106,7 +106,7 @@ class Photo:
         if not FILE.search(unquote(raw).rstrip("> ")):
             return None
         actual = project_file(raw, root, workspace)
-        if not actual or not FILE.search(actual.name):
+        if root is None or not actual or not FILE.search(actual.name):
             return None
         try:
             st = actual.stat()
@@ -114,7 +114,7 @@ class Photo:
                 return None
             return cls(
                 actual,
-                root,
+                root.resolve(strict=True),
                 st.st_mtime_ns,
                 st.st_size,
                 key(str(actual), str(st.st_mtime_ns), str(st.st_size)),
@@ -127,6 +127,45 @@ class Photo:
         if Photo.find(str(self.path), self.root) != self:
             return None
         return encode(self, large)
+
+
+@lru_cache(maxsize=768)
+def _cover_score(photo: Photo) -> int:
+    """Prefer a readable landscape preview. Never decode a full image for ranking."""
+    if Photo.find(str(photo.path), photo.root) != photo:
+        return -1000
+    try:
+        with photo.path.open("rb") as stream:
+            header = stream.read(65_536)
+        with Image.open(BytesIO(header), formats=("PNG", "JPEG", "GIF", "BMP", "WEBP")) as im:
+            width, height = im.size
+        if width * height > MAX_PIXELS or min(width, height) < 100:
+            return -200
+        if min(width, height) < 230:
+            return -45
+        if 1.15 <= width / height <= 2.45 and width >= 510:
+            return 48
+        return 15 if 0.8 <= width / height <= 3 else 0
+    except (OSError, ValueError, Image.DecompressionBombError, SyntaxError, OverflowError):
+        # A truncated WebP or a JPEG with long metadata can still be a good image.
+        return -80 if photo.size < 2048 else 5
+
+
+def prioritize_cover(pictures: list[dict], photos: dict[str, Photo]):
+    """Keep the cover and gallery in agreement and leave other images in their original order."""
+    if len(pictures) < 2:
+        return
+    best, winner = -2000, 0
+    roles = {"result": 80, "review": 20, "input": 0}
+    for i, item in enumerate(pictures[:12]):
+        weight = roles[item["role"]]
+        if best >= weight + 48:
+            break
+        score = weight + _cover_score(photos[item["id"]]) - i * 3
+        if score > best:
+            best, winner = score, i
+    if winner:
+        pictures.insert(0, pictures.pop(winner))
 
 
 @lru_cache(maxsize=56)

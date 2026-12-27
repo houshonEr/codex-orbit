@@ -81,6 +81,7 @@ function TaskCard({
         </div>
         <h3>
           <button className="stretch" onClick={() => actions.open(task)} title={task.title}>
+            {actions.unread.has(task.id) && <i className="unread-mark" aria-label="有未读更新" />}
             {task.title}
           </button>
         </h3>

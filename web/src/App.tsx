@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Bell,
   Bookmark,
   CalendarDays,
   ChevronDown,
@@ -42,6 +43,7 @@ import { Home, Projects, Records } from './Board'
 import { Phone, Preferences } from './Device'
 import { AccountDialog } from './Account'
 import { useFeed } from './feed'
+import { Updates, useUpdates } from './Updates'
 import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import DetailPanel from './Detail'
 
@@ -84,7 +86,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const [drawer, showDrawer] = useState(false)
   const [search, showSearch] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
-  const [modal, setModal] = useState<'settings' | 'phone' | 'account' | ''>('')
+  const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | ''>('')
   const [selected, select] = useState(taskInHash)
   const [tab, setTab] = useState<Tab>('result')
   const [showImage, setShowImage] = useState(false)
@@ -248,7 +250,10 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     setShowImage(false)
     setTab('result')
   }
+  const { unread, read, all } = useUpdates(board)
   const actions: TaskActions = {
+    unread,
+    read,
     open,
     projects: board.projects,
     saved,
@@ -455,6 +460,15 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           >
             <RefreshCw size={17} className={busy ? 'spin' : ''} />
           </button>
+          <button
+            className="icon-btn news-btn"
+            aria-label="最近更新"
+            onClick={() => setModal('news')}
+            title={unread.size ? unread.size + ' 项任务有更新' : '最近更新'}
+          >
+            <Bell size={18} />
+            {unread.size > 0 && <b aria-live="polite">{unread.size > 99 ? '99+' : unread.size}</b>}
+          </button>
           <div className="top-rule" />
           {info.account && (
             <button
@@ -552,6 +566,18 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           ))}
         </nav>
       </div>
+      {modal === 'news' && (
+        <Updates
+          board={board}
+          actions={actions}
+          now={now}
+          last={last}
+          auto={auto}
+          offline={offline || !!board.warning}
+          all={all}
+          close={() => setModal('')}
+        />
+      )}
       {info.account && modal === 'account' && (
         <AccountDialog
           account={info.account}

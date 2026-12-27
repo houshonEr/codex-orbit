@@ -112,6 +112,16 @@ def shorten(s: str, n: int) -> str:
 # and final response stay accessible in the detail view.
 def topic_title(text: str) -> str:
     """Compact recurring request types without depending on a particular folder or id."""
+    if re.search("登录|登陆|关联账号|绑定账号", text) and re.search("同步|历史任务|历史记录", text):
+        product = re.search(r"codex|github|notion|gitlab|jira|linear", text, re.I)
+        name = ""
+        if product:
+            name = {"codex": "Codex", "github": "GitHub", "gitlab": "GitLab"}.get(
+                product[0].lower(), product[0]
+            ) + " "
+        if re.search("手机|远程|外出|异地", text):
+            return name + "账号同步与远程访问"
+        return name + "账号登录与历史同步"
     view = re.search(r"任务|进度|数据|监控|日志|项目|成本|资源", text)
     if (
         view
@@ -187,7 +197,7 @@ def title_for(prompt: str, reply: str, thread_name: str, first: bool) -> str:
         return shorten(name or flat(reply) or "未命名任务", 28)
     request = (
         re.sub(
-            r"^(?:好的?|那么?|继续吧|现在|首先|然后|麻烦|请你?|再|帮我|我希望|我想要?|我需要|你可以|能否|能不能|给我|来|，|,| )+",
+            r"^(?:好的?|那么?|继续吧|现在|下一步|首先|然后|麻烦|请你?|再|帮我|我希望|我想要?|我需要|我的(?:诉求|要求|需求)(?:就)?是|你可以|能否|能不能|给我|来|，|,| )+",
             "",
             request,
         )

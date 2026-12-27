@@ -461,6 +461,7 @@ export default function DetailPanel({
     const controller = new AbortController()
     api<Detail>('task/' + task.id, undefined, controller.signal)
       .then((d) => {
+        if (controller.signal.aborted) return
         setDetail(d)
         setFailed(false)
         if (initial.current && d.images.length) {
@@ -476,6 +477,22 @@ export default function DetailPanel({
   useEffect(() => {
     if (body.current) body.current.scrollTop = 0
   }, [tab])
+  const mark = actions.read
+  useEffect(() => {
+    if (
+      !detail ||
+      failed ||
+      gallery ||
+      (tab !== 'result' && !(tab === 'progress' && detail.state === 'running'))
+    )
+      return
+    const view = () => {
+      if (!document.hidden && !document.documentElement.dataset.shield) mark(detail)
+    }
+    view()
+    document.addEventListener('visibilitychange', view)
+    return () => document.removeEventListener('visibilitychange', view)
+  }, [detail, tab, failed, gallery, mark])
   const thread = tasks.filter((t) => t.thread === task.thread).sort((a, b) => b.number - a.number)
   const d = detail
   const tabs: [Tab, string, number?][] = [
@@ -523,6 +540,9 @@ export default function DetailPanel({
           {tabs.map(([id, name, count]) => (
             <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}>
               {name}
+              {id === 'result' && actions.unread.has(task.id) && (
+                <i className="unread-mark" aria-label="有未读更新" />
+              )}
               {count !== undefined && <span>{count}</span>}
             </button>
           ))}
