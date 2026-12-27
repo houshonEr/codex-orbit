@@ -1,0 +1,646 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Bookmark,
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  Clock3,
+  FolderKanban,
+  HardDrive,
+  LayoutDashboard,
+  Menu,
+  PanelLeft,
+  PanelLeftClose,
+  Radio,
+  RefreshCw,
+  Search,
+  Settings2,
+  Smartphone,
+  WifiOff,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import {
+  api,
+  date,
+  empty,
+  getPref,
+  pref,
+  projectFor,
+  when,
+  type Board,
+  type Filter,
+  type Info,
+  type Layout,
+  type Tab,
+  type Task,
+  type TaskActions,
+  type View,
+} from './model'
+import { Home, Projects, Records } from './Board'
+import { Pair, Phone, Preferences } from './Device'
+import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
+import DetailPanel from './Detail'
+
+const navigation: [View, string, string, LucideIcon][] = [
+  ['home', '任务总览', '总览', LayoutDashboard],
+  ['projects', '项目一览', '项目', FolderKanban],
+  ['history', '任务记录', '记录', Clock3],
+  ['saved', '我的收藏', '收藏', Bookmark],
+]
+const pairing = location.hash.match(/^#pair=([\w-]{24,64})$/)?.[1] || ''
+if (pairing) history.replaceState(null, '', location.pathname)
+const taskInHash = () => location.hash.match(/^#task=([0-9a-f]{24})$/)?.[1] || ''
+const days = '日一二三四五六'
+
+export default function App() {
+  const [info, setInfo] = useState<Info>()
+  const [offline, setOffline] = useState(false)
+  const [stopped, setStopped] = useState(false)
+  const [board, setBoard] = useState<Board>(empty)
+  const etag = useRef('')
+  const working = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [last, setLast] = useState(0)
+  const [now, setNow] = useState(Date.now())
+  const [auto, setAutoState] = useState(() => getPref('auto', true))
+  const [layout, setLayoutState] = useState<Layout>(() => getPref('layout', 'grid'))
+  const [saved, setSaved] = useState(() => new Set(getPref<string[]>('saved', [])))
+  const [view, setView] = useState<View>('home')
+  const [project, setProject] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [collapsed, toggle] = useState(() => getPref('sidebar', false))
+  const [folders, setFolders] = useState(true)
+  const [drawer, showDrawer] = useState(false)
+  const [search, showSearch] = useState(false)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const [modal, setModal] = useState<'settings' | 'phone' | ''>('')
+  const [selected, select] = useState(taskInHash)
+  const [tab, setTab] = useState<Tab>('result')
+  const [showImage, setShowImage] = useState(false)
+  const [toast, showToast] = useState('')
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mobileSession = useRef(false)
+  const [epoch, bump] = useState(0)
+  const content = useRef<HTMLElement>(null)
+  const notify = (message: string) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+    showToast(message)
+    toastTimer.current = setTimeout(() => showToast(''), 2250)
+  }
+  const refreshInfo = useCallback(async () => {
+    try {
+      const data = await api<Info>('info')
+      mobileSession.current = data.role === 'mobile'
+      setInfo(data)
+      setOffline(false)
+      if (data.role === 'guest') {
+        setBoard(empty)
+        etag.current = ''
+        select('')
+        setModal('')
+      }
+    } catch {
+      setOffline(true)
+      if (mobileSession.current) {
+        setBoard(empty)
+        etag.current = ''
+        select('')
+        setModal('')
+      }
+    }
+  }, [])
+  const sync = useCallback(
+    async (manual = false) => {
+      if (working.current || stopped) return
+      working.current = true
+      if (manual) setBusy(true)
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 20000)
+      try {
+        const r = await fetch('/api/board' + (manual ? '?refresh=1' : ''), {
+          headers: etag.current ? { 'If-None-Match': etag.current } : {},
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        if (r.status === 401) {
+          await refreshInfo()
+          return
+        }
+        if (r.status !== 304) {
+          if (!r.ok) throw new Error()
+          const data: Board = await r.json()
+          setBoard(data)
+          etag.current = r.headers.get('ETag') || ''
+          if (manual)
+            notify(
+              data.warning
+                ? '暂时读取失败，正在重试'
+                : data.mode === 'missing'
+                  ? '未找到本地 Codex 数据'
+                  : '已同步 ' + data.tasks.length + ' 轮任务',
+            )
+        } else if (manual) notify('已是最新记录')
+        setLast(Date.now())
+        setOffline(false)
+        setNow(Date.now())
+      } catch {
+        setOffline(true)
+        if (mobileSession.current) {
+          setBoard(empty)
+          etag.current = ''
+          select('')
+          setModal('')
+        }
+        if (manual) notify('无法连接本地服务')
+      } finally {
+        clearTimeout(timeout)
+        working.current = false
+        if (manual) setTimeout(() => setBusy(false), 380)
+      }
+    },
+    [refreshInfo, stopped],
+  )
+  useEffect(() => {
+    void refreshInfo()
+  }, [refreshInfo])
+  const ready = !!info && info.role !== 'guest'
+  useEffect(() => {
+    if (stopped) return
+    if (ready) void sync()
+    const poll = () => {
+      if (document.hidden) return
+      if (!info) void refreshInfo()
+      else if (ready && (auto || !etag.current)) void sync()
+      else if (mobileSession.current) void refreshInfo()
+    }
+    const timer = setInterval(poll, 4000)
+    const tick = setInterval(() => setNow(Date.now()), 10000)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      clearInterval(timer)
+      clearInterval(tick)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [auto, ready, stopped, !!info, sync, refreshInfo])
+  useEffect(() => {
+    if (!info?.share?.ip || stopped) return
+    const timer = setInterval(() => {
+      if (!document.hidden) void refreshInfo()
+    }, 10000)
+    return () => clearInterval(timer)
+  }, [info?.share?.ip, refreshInfo, stopped])
+  useEffect(() => {
+    const hashChange = () => {
+      select(taskInHash())
+      setTab('result')
+      setShowImage(false)
+    }
+    const hotkey = (e: KeyboardEvent) => {
+      if (!ready || document.querySelector('dialog[open]')) return
+      if (
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') ||
+        (e.key === '/' && document.activeElement?.tagName !== 'INPUT')
+      ) {
+        e.preventDefault()
+        showSearch(true)
+        const focus = () => {
+          searchInput.current?.focus()
+          searchInput.current?.select()
+        }
+        if (searchInput.current?.offsetWidth) focus()
+        else requestAnimationFrame(focus)
+      }
+      if (e.key === 'Escape') {
+        setQuery('')
+        showSearch(false)
+        searchInput.current?.blur()
+      }
+    }
+    window.addEventListener('hashchange', hashChange)
+    window.addEventListener('keydown', hotkey)
+    return () => {
+      window.removeEventListener('hashchange', hashChange)
+      window.removeEventListener('keydown', hotkey)
+    }
+  }, [ready])
+  useEffect(() => {
+    document.title =
+      (selected
+        ? board.tasks.find((t) => t.id === selected)?.title
+        : query
+          ? '搜索结果'
+          : project
+            ? projectFor(board.projects, project).name
+            : navigation.find((it) => it[0] === view)?.[1]) + ' · 星轨 Codex'
+  }, [selected, board, view, project, query])
+  const setLayout = (m: Layout) => {
+    setLayoutState(m)
+    pref('layout', m)
+  }
+  const setAuto = (m: boolean) => {
+    setAutoState(m)
+    pref('auto', m)
+  }
+  const navigate = (to: View, p = '', f: Filter = 'all') => {
+    setView(to)
+    setProject(p)
+    setFilter(f)
+    showDrawer(false)
+    setQuery('')
+    showSearch(false)
+    bump((x) => x + 1)
+    window.scrollTo(0, 0)
+  }
+  const open = (task: Task, initial: Tab = 'result', image = false) => {
+    if (!selected) history.pushState({ orbit: true }, '', '#task=' + task.id)
+    else history.replaceState(history.state, '', '#task=' + task.id)
+    setTab(initial)
+    select(task.id)
+    setShowImage(image)
+  }
+  const closeDetail = () => {
+    if (history.state?.orbit) history.back()
+    else history.replaceState(null, '', location.pathname)
+    select('')
+    setShowImage(false)
+    setTab('result')
+  }
+  const actions: TaskActions = {
+    open,
+    projects: board.projects,
+    saved,
+    save: (id) => {
+      const copy = new Set(saved)
+      if (copy.has(id)) {
+        copy.delete(id)
+        notify('已取消收藏')
+      } else {
+        copy.add(id)
+        notify('已收藏到当前浏览器')
+      }
+      setSaved(copy)
+      pref('saved', [...copy])
+    },
+  }
+  const common = { board, layout, setLayout, actions, now, navigate }
+  const isMobile = info?.role === 'mobile'
+  const err = offline || board.warning || board.mode === 'missing'
+  const current = board.tasks.find((t) => t.id === selected)
+  const keyword = query.trim()
+  const retry = () => {
+    if (!info) void refreshInfo()
+    else void sync(true)
+  }
+  const clearQuery = () => {
+    setQuery('')
+    showSearch(false)
+    setFilter('all')
+  }
+  const sidebar = (small: boolean) => (
+    <aside className={'sidebar' + (small ? ' small-side' : '')} aria-label="侧栏">
+      <header className="side-head">
+        <button onClick={() => navigate('home')} title="任务总览">
+          <Brand />
+        </button>
+        {small ? (
+          <Close action={() => showDrawer(false)} />
+        ) : (
+          <button
+            className="icon-btn collapse-btn"
+            aria-label="收起侧栏"
+            title="收起侧栏"
+            onClick={() => {
+              toggle(true)
+              pref('sidebar', true)
+            }}
+          >
+            <PanelLeftClose size={17} />
+          </button>
+        )}
+      </header>
+      <nav className="main-nav" aria-label="主导航">
+        {navigation.map(([id, label, , Icon]) => (
+          <button
+            key={id}
+            onClick={() => navigate(id)}
+            aria-current={!keyword && view === id ? 'page' : undefined}
+          >
+            <Icon size={18} />
+            <span>{label}</span>
+            {id === 'saved' && !!saved.size && (
+              <small>{board.tasks.filter((t) => saved.has(t.id)).length}</small>
+            )}
+          </button>
+        ))}
+      </nav>
+      <div className="project-nav">
+        <button className="side-title" aria-expanded={folders} onClick={() => setFolders((v) => !v)}>
+          <span>我的项目</span>
+          <small>{board.projects.filter((p) => p.id !== 'unassigned').length}</small>
+          {folders ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        </button>
+        {folders && (
+          <nav className="folders" aria-label="我的项目">
+            {board.projects.map((p) => {
+              const own = board.tasks.filter((t) => t.project === p.id)
+              const live = own.some((t) => t.state === 'running')
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => navigate('project', p.id)}
+                  title={p.name}
+                  aria-current={!keyword && project === p.id ? 'page' : undefined}
+                >
+                  <ProjectMark project={p} />
+                  <span>{p.name}</span>
+                  {live && <i className="project-live" title="有进行中的任务" />}
+                  <small>{own.length}</small>
+                </button>
+              )
+            })}
+          </nav>
+        )}
+      </div>
+      <footer className="side-foot">
+        <button
+          className={'sync-state' + (err ? ' bad' : '') + (!auto ? ' paused' : '')}
+          onClick={() => {
+            showDrawer(false)
+            setModal('settings')
+          }}
+          title="同步设置"
+        >
+          <span className="host-icon">
+            {offline ? <WifiOff size={20} /> : isMobile ? <Radio size={19} /> : <HardDrive size={20} />}
+            <i />
+          </span>
+          <span>
+            <strong>{isMobile ? '已连接电脑' : '本机 Codex'}</strong>
+            <small>
+              {offline
+                ? '连接中断'
+                : board.mode === 'missing'
+                  ? '等待数据'
+                  : board.warning
+                    ? '读取异常'
+                    : !auto
+                      ? '同步已暂停'
+                      : last
+                        ? '已同步 · ' + when(last, true)
+                        : '正在连接'}
+            </small>
+          </span>
+          <Settings2 size={17} />
+        </button>
+      </footer>
+    </aside>
+  )
+
+  if (stopped)
+    return (
+      <main className="center-page">
+        <Brand />
+        <Empty
+          title={isMobile ? '已退出当前设备' : '本地服务已停止'}
+          text={isMobile ? '请在电脑上重新生成二维码。' : '需要查看任务时，重新打开星轨即可。'}
+        />
+      </main>
+    )
+  if (info?.role === 'guest')
+    return (
+      <Pair
+        pairKey={pairing}
+        connected={() => {
+          void refreshInfo()
+        }}
+      />
+    )
+  if (!info && !offline)
+    return (
+      <main className="center-page">
+        <Brand />
+        <Spinner />
+      </main>
+    )
+  return (
+    <div className={'app' + (collapsed ? ' collapsed' : '')}>
+      {!collapsed && sidebar(false)}
+      {drawer && (
+        <Modal className="drawer" label="导航" close={() => showDrawer(false)}>
+          {sidebar(true)}
+        </Modal>
+      )}
+      <div className="workspace">
+        <header className={'topbar' + (search || keyword ? ' searching' : '')}>
+          <button className="icon-btn mobile-menu" aria-label="打开侧栏" onClick={() => showDrawer(true)}>
+            <Menu size={21} />
+          </button>
+          {collapsed && (
+            <button
+              className="icon-btn expand-btn"
+              onClick={() => {
+                toggle(false)
+                pref('sidebar', false)
+              }}
+              aria-label="展开侧栏"
+            >
+              <PanelLeft size={18} />
+            </button>
+          )}
+          <div className="mobile-brand">
+            <Brand />
+          </div>
+          <div className="date">
+            <CalendarDays size={16} />
+            {date(now, true)}
+            <span>星期{days[new Date(now).getDay()]}</span>
+          </div>
+          <div className="search-input">
+            <Search size={16} />
+            <input
+              ref={searchInput}
+              value={query}
+              type="search"
+              autoComplete="off"
+              maxLength={240}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setFilter('all')
+                window.scrollTo(0, 0)
+              }}
+              aria-label="搜索任务"
+              placeholder="搜索任务、文件或结果"
+            />
+            {query || search ? (
+              <button aria-label="清空搜索" onClick={clearQuery}>
+                <X size={16} />
+              </button>
+            ) : (
+              <kbd>Ctrl K</kbd>
+            )}
+          </div>
+          <button
+            className="icon-btn search-open"
+            aria-label="打开搜索"
+            onClick={() => {
+              showSearch(true)
+              requestAnimationFrame(() => searchInput.current?.focus())
+            }}
+          >
+            <Search size={19} />
+          </button>
+          <button
+            className="icon-btn refresh"
+            title="立即同步"
+            aria-label="立即同步"
+            disabled={busy}
+            onClick={retry}
+          >
+            <RefreshCw size={17} className={busy ? 'spin' : ''} />
+          </button>
+          <div className="top-rule" />
+          {isMobile ? (
+            <button className="device-btn" onClick={() => setModal('settings')}>
+              <Settings2 size={17} />
+              同步设置
+            </button>
+          ) : (
+            <button className="device-btn" onClick={() => setModal('phone')} aria-label="手机访问">
+              <Smartphone size={16} />
+              <span>手机访问</span>
+              {!!info?.share?.ip && <i className="project-live" title="手机访问已开启" />}
+            </button>
+          )}
+        </header>
+        <main ref={content}>
+          {(offline || board.warning || !auto) && (
+            <div className="warn">
+              <CircleAlert size={16} />
+              <span>
+                {offline
+                  ? isMobile
+                    ? '与电脑的连接已断开，请检查网络或重新配对。'
+                    : '无法连接本地服务，请检查星轨是否仍在运行。'
+                  : board.warning
+                    ? 'Codex 数据暂时不可读，正在重试。'
+                    : '已暂停自动同步。'}
+              </span>
+              {!auto ? (
+                <button onClick={() => setAuto(true)}>恢复同步</button>
+              ) : (
+                <button onClick={retry}>重试</button>
+              )}
+            </div>
+          )}
+          {board.mode === 'loading' ? (
+            offline ? (
+              <Empty title="服务连接中断" text="请检查电脑上星轨是否正在运行。" icon={WifiOff} />
+            ) : (
+              <Spinner />
+            )
+          ) : !board.tasks.length ? (
+            <Empty
+              icon={HardDrive}
+              title={board.mode === 'missing' ? '没有找到本机 Codex 记录' : '还没有可显示的任务'}
+              text="请在运行此服务的电脑上打开 Codex，登录并开始一项任务。使用自定义目录时，请检查 CODEX_HOME。"
+            >
+              <button className="primary" onClick={retry}>
+                <RefreshCw size={15} />
+                重新同步
+              </button>
+            </Empty>
+          ) : !keyword && view === 'home' ? (
+            <Home {...common} />
+          ) : !keyword && view === 'projects' ? (
+            <Projects {...common} />
+          ) : (
+            <Records
+              key={String(epoch) + (keyword ? 'search' : 'records')}
+              {...common}
+              view={view}
+              filter={filter}
+              setFilter={setFilter}
+              project={!keyword && project ? projectFor(board.projects, project) : undefined}
+              query={keyword}
+              clearQuery={clearQuery}
+            />
+          )}
+        </main>
+        <nav className="mobile-nav" aria-label="底部导航">
+          {navigation.map(([id, , label, Icon]) => (
+            <button
+              key={id}
+              aria-current={
+                !keyword && (id === view || (id === 'projects' && view === 'project')) ? 'page' : undefined
+              }
+              onClick={() => navigate(id)}
+            >
+              <Icon size={20} />
+              {label}
+            </button>
+          ))}
+        </nav>
+      </div>
+      {info && modal === 'phone' && !isMobile && (
+        <Phone
+          initial={info}
+          close={() => {
+            setModal('')
+            void refreshInfo()
+          }}
+          refresh={refreshInfo}
+        />
+      )}
+      {info && modal === 'settings' && (
+        <Preferences
+          last={last}
+          info={info}
+          board={board}
+          auto={auto}
+          setAuto={setAuto}
+          close={() => setModal('')}
+          refresh={retry}
+          phone={() => setModal('phone')}
+          stop={() => {
+            setBoard(empty)
+            setStopped(true)
+          }}
+        />
+      )}
+      {current && (
+        <DetailPanel
+          key={current.id}
+          task={current}
+          actions={actions}
+          tasks={board.tasks}
+          local={!isMobile}
+          tab={tab}
+          setTab={setTab}
+          now={now}
+          initialImage={showImage}
+          close={closeDetail}
+          toast={toast}
+        />
+      )}
+      {selected && !current && last > 0 && (
+        <Modal label="找不到任务" className="popup" close={closeDetail}>
+          <div className="popup-inside">
+            <Empty title="这条任务已不在本机记录中">
+              <button className="primary" onClick={closeDetail}>
+                返回看板
+              </button>
+            </Empty>
+          </div>
+        </Modal>
+      )}
+      {toast && !selected && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  )
+}

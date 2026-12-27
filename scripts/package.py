@@ -1,0 +1,178 @@
+"""Build a Windows portable app and two explicit-allowlist archives. No session data."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.metadata
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "release"
+BUILD = ROOT / "build" / "orbit"
+sys.path.insert(0, str(ROOT))
+from server import VERSION  # noqa: E402 - make direct `python scripts/package.py` work
+
+BINARY = "Orbit.exe"
+TITLE = "星轨-Codex-Orbit"
+WINZIP = f"{TITLE}-{VERSION}-windows-x64.zip"
+SOURCEZIP = f"{TITLE}-{VERSION}-source.zip"
+
+
+def run(*args):
+    subprocess.run(list(map(str, args)), cwd=ROOT, check=True)
+
+
+def licenses():
+    texts = []
+
+    def add(title, path):
+        body = Path(path).read_text(encoding="utf-8", errors="replace")
+        texts.append("=" * 72 + "\n" + title + "\n" + "=" * 72 + "\n" + body.strip() + "\n")
+
+    add("Python " + sys.version.split()[0], Path(sys.base_prefix) / "LICENSE.txt")
+    for name in ("pillow", "qrcode", "colorama", "pyinstaller"):
+        dist = importlib.metadata.distribution(name)
+        for part in dist.files or []:
+            if "/licenses/" in part.as_posix() and part.name.lower().startswith(("license", "copying")):
+                add(name + " " + dist.version, dist.locate_file(part))
+    deps = json.loads((ROOT / "package-lock.json").read_text(encoding="utf8"))["packages"]
+    for path, item in deps.items():
+        if not path or item.get("dev") or item.get("devOptional"):
+            continue
+        folder = ROOT / path
+        if not folder.resolve().is_relative_to((ROOT / "node_modules").resolve()):
+            raise ValueError("Unexpected dependency location")
+        for f in sorted(folder.iterdir()):
+            if f.is_file() and f.name.lower().startswith(("license", "licence", "copying")):
+                add(path.split("node_modules/")[-1] + " " + item["version"], f)
+    (OUT / "THIRD_PARTY_NOTICES.txt").write_text("\n".join(texts), encoding="utf8")
+
+
+def build():
+    if sys.platform != "win32" or sys.maxsize <= 2**32:
+        raise SystemExit("Use 64-bit Python for Windows.")
+    run(shutil.which("npm.cmd") or "npm.cmd", "run", "build")
+    run("node", "scripts/icon.mjs")
+    app_ver = tuple(int(n) for n in VERSION.split(".")) + (0,)
+    version_file = BUILD / "version.txt"
+    version_file.write_text(
+        f"""VSVersionInfo(
+      ffi=FixedFileInfo(filevers={app_ver}, prodvers={app_ver}, mask=0x3f, flags=0x0,
+                        OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+      kids=[StringFileInfo([StringTable('080404B0', [
+        StringStruct('FileDescription', '星轨 · Codex 本地任务看板'),
+        StringStruct('ProductName', '星轨 Orbit'),
+        StringStruct('FileVersion', '{VERSION}'),
+        StringStruct('InternalName', 'Orbit'),
+        StringStruct('OriginalFilename', 'Orbit.exe'),
+        StringStruct('ProductVersion', '{VERSION}')])]),
+      VarFileInfo([VarStruct('Translation', [2052, 1200])])])""",
+        encoding="utf8",
+    )
+    run(
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--onefile",
+        "--windowed",
+        "--noupx",
+        "--name",
+        "Orbit",
+        "--icon",
+        BUILD / "orbit.ico",
+        "--version-file",
+        version_file,
+        "--workpath",
+        BUILD / "temp",
+        "--distpath",
+        OUT,
+        "--specpath",
+        BUILD,
+        "--add-data",
+        str(ROOT / "web" / "dist") + os.pathsep + "web/dist",
+        "--log-level",
+        "WARN",
+        ROOT / "orbit.py",
+    )
+
+
+def pack(name, mapping):
+    target = OUT / name
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=7) as archive:
+        for dest, src in sorted(mapping.items()):
+            if (
+                not src.resolve().is_relative_to(ROOT)
+                or not src.is_file()
+                or set(src.parts) & {".local", ".venv", ".codex", "node_modules", ".git", "__pycache__"}
+            ):
+                raise RuntimeError("Invalid distribution path: " + str(src))
+            archive.write(src, "Codex-Orbit/" + dest)
+    with zipfile.ZipFile(target, "r") as archive:
+        assert archive.testzip() is None
+        assert sorted(archive.namelist()) == sorted("Codex-Orbit/" + n for n in mapping)
+    print(f"{name}  {len(mapping)} files  {target.stat().st_size / 1024 / 1024:.2f} MiB")
+
+
+def archives():
+    licenses()
+    notes = OUT / "使用说明.txt"
+    notes.write_text((ROOT / "docs" / "quickstart.txt").read_text(encoding="utf8"), encoding="utf-8-sig")
+    pack(
+        WINZIP,
+        {BINARY: OUT / BINARY, notes.name: notes, "THIRD_PARTY_NOTICES.txt": OUT / "THIRD_PARTY_NOTICES.txt"},
+    )
+    sources = [
+        ".gitignore",
+        "README.md",
+        "requirements.txt",
+        "requirements-build.txt",
+        "package.json",
+        "package-lock.json",
+        "pyproject.toml",
+        "orbit.py",
+        "web/index.html",
+        "web/vite.config.ts",
+        "web/tsconfig.json",
+        "docs/artwork.md",
+        "docs/quickstart.txt",
+    ]
+    for pattern in [
+        "server/*.py",
+        "tests/*.py",
+        "tests/*.mjs",
+        "web/src/*.tsx",
+        "web/src/*.ts",
+        "web/src/*.css",
+        "web/public/*.webp",
+        "web/public/*.svg",
+        "scripts/*.py",
+        "scripts/*.mjs",
+    ]:
+        sources.extend(f.relative_to(ROOT).as_posix() for f in ROOT.glob(pattern))
+    pack(SOURCEZIP, {name: ROOT / name for name in sources})
+    checksums = []
+    for name in [BINARY, WINZIP, SOURCEZIP]:
+        with (OUT / name).open("rb") as f:
+            checksums.append(f"{hashlib.file_digest(f, 'sha256').hexdigest()}  {name}")
+    (OUT / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--archives-only", action="store_true")
+    parser.add_argument("--exe-only", action="store_true")
+    opts = parser.parse_args()
+    BUILD.mkdir(parents=True, exist_ok=True)
+    OUT.mkdir(exist_ok=True)
+    if not opts.archives_only:
+        build()
+    if not opts.exe_only:
+        archives()
