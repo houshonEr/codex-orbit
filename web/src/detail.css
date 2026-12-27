@@ -36,6 +36,54 @@
 .panel-bar .save {
   margin-left: auto;
 }
+.panel-bar .task-link-btn {
+  color: var(--teal);
+  flex-shrink: 0;
+}
+.task-link-popup .popup-inside {
+  padding-bottom: 23px;
+  text-align: center;
+}
+.task-link-popup p {
+  margin: 16px auto;
+  padding-inline: 25px;
+  line-height: 1.75;
+  max-width: 344px;
+  font-size: 14px;
+  text-wrap: pretty;
+}
+.task-link-popup .link-subject {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.link-subject span {
+  margin-right: 10px;
+  color: var(--green);
+  font-size: 12px;
+}
+.link-qr {
+  display: block;
+  max-width: 75%;
+  height: auto;
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 5px 12px #2725130c;
+  image-rendering: pixelated;
+}
+.task-link-popup .primary {
+  justify-content: center;
+  width: min(248px, 80%);
+}
+.task-link-popup small {
+  display: block;
+  margin-top: 12px;
+  padding-inline: 22px;
+  color: var(--muted);
+  line-height: 1.65;
+}
 .detail-lead {
   padding: 24px var(--inset) 19px;
 }

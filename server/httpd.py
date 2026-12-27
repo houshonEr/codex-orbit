@@ -473,6 +473,18 @@ class Handler(BaseHTTPRequestHandler):
             if accepts_gzip(self.headers.get("Accept-Encoding", "")):
                 return self.reply(200, payload.zipped, headers={**headers, "Content-Encoding": "gzip"})
             return self.reply(200, payload.encoded, headers=headers)
+        mobile_link = re.fullmatch("/api/mobile-link/" + ID, path)
+        if mobile_link and local and scope and not machine:
+            task = mobile_link[1]
+            if self.headers.get("X-Orbit-View") != scope.stamp or task not in snapshot.details:
+                return self.error("这条任务不在当前账号的记录中。", 404)
+            private = app.remote_info()
+            if not private.get("url") or private.get("account") != scope.stamp or not current():
+                return self.error("请先在手机访问中检查外出设备和 Tailscale 连接。", 409)
+            # The fragment selects a task after login. It grants no access and
+            # contains no pairing secret, account, task title or filesystem path.
+            url = private["url"] + "#task=" + task
+            return self.json({"url": url, "qr": qr_url(url)})
         detail = re.fullmatch("/api/task/" + ID, path)
         if detail:
             task = snapshot.details.get(detail[1])

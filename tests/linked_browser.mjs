@@ -60,7 +60,7 @@ const boot = async (url = base, width = 1380, height = 900) => {
   })
   await ctx.route('**/*', (route) => {
     const href = route.request().url()
-    if (href.startsWith(url)) return route.continue()
+    if (href.startsWith(new URL(url).origin + '/')) return route.continue()
     if (href === 'https://auth.openai.com/authorize?state=example')
       return route.fulfill({ contentType: 'text/html', body: '<title>example</title>' })
     errors.push('unexpected remote request')
@@ -77,6 +77,14 @@ const fastSync = async (p) => {
   await buttons(p, '立即同步').first().click()
 }
 const setSize = (p, width, height) => p.setViewportSize({ width, height })
+const readQR = async (locator) => {
+  const qr = await locator.getAttribute('src')
+  const { data, info } = await sharp(Buffer.from(qr.split(',')[1], 'base64'))
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  return jsQR(new Uint8ClampedArray(data), info.width, info.height)?.data
+}
 
 try {
   browser = await launchBrowser()
@@ -178,12 +186,7 @@ try {
   await buttons(p, '结束保持唤醒').click()
   await text(p, '开启保持唤醒')
   await click(p, '.power-control summary')
-  const qr = await p.locator('.outside-entry img').getAttribute('src')
-  const { data, info: dim } = await sharp(Buffer.from(qr.split(',')[1], 'base64'))
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true })
-  const url = jsQR(new Uint8ClampedArray(data), dim.width, dim.height)?.data
+  const url = await readQR(p.locator('.outside-entry img'))
   assert.ok(url?.match(/^http:\/\/127\.0\.0\.1:\d+\/$/))
   assert.notEqual(url, base)
   for (const [width, height] of [
@@ -196,12 +199,32 @@ try {
     await snap(p, 'private-access-' + width)
   }
   await setSize(p, 1380, 900)
-  const phone = await boot(url, 390, 844)
+  await click(p, '.phone-popup .close')
+  await click(p, '.live-section .task .stretch')
+  await buttons(p, '在手机上查看这轮任务').click()
+  const link = await readQR(p.locator('.task-link-popup img'))
+  assert.equal(link, url + new URL(p.url()).hash)
+  assert.match(link, /#task=[a-f0-9]{24}$/)
+  await snap(p, 'private-task-link')
+  await setSize(p, 320, 685)
+  await snap(p, 'private-task-link-320')
+  await setSize(p, 1380, 900)
+  await buttons(p, '关闭任务二维码').click()
+  await buttons(p, '关闭任务详情').click()
+  await buttons(p, '手机访问').click()
+  const phone = await boot(link, 390, 844)
   await text(phone, '已识别这台设备')
   await snap(phone, 'private-guest')
   assert.equal((await phone.request.get(url + 'api/board')).status(), 401)
   await buttons(phone, '进入任务看板').click()
   await waitCount(phone, '.task', 2)
+  await waitCount(phone, '.detail .live-update', 1)
+  assert.equal(phone.url(), link)
+  assert.equal(await phone.locator('.task-link-btn').count(), 0)
+  await buttons(phone, '关闭任务详情').click()
+  await waitCount(phone, '.detail', 0)
+  assert.equal(phone.url(), url)
+  console.log('✓ private task QR opens the chosen turn only after mobile sign-in')
   assert.equal((await phone.request.get(url + 'api/computer/board')).status(), 404)
   assert.equal((await phone.request.get(url + 'api/remote/info')).status(), 404)
   assert.equal(await phone.locator('.account-btn').count(), 0)

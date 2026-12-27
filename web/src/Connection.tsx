@@ -42,7 +42,12 @@ export default function Connection() {
       const prev = latest.current
       if (prev && (stampOf(prev) !== stampOf(data) || prev.role !== data.role)) {
         setLibrary(undefined)
-        clearTask()
+        const entering =
+          prev.role === 'guest' &&
+          data.role === 'mobile' &&
+          prev.transport === 'tailnet' &&
+          data.transport === 'tailnet'
+        if (!entering) clearTask()
       }
       if (data.account?.state === 'login') setSwitching(false)
       latest.current = data

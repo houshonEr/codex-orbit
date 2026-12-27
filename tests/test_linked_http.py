@@ -71,6 +71,31 @@ class LinkedAccessTests(unittest.TestCase):
         self.assertTrue(self.ok("/api/info")["awake"]["until"])
         self.assertFalse(self.ok("/api/awake", data={"hours": 0})["until"])
 
+    def test_local_private_link_is_scoped_and_grants_nothing(self):
+        board = self.ok("/api/board")
+        task = board["tasks"][0]
+        path = "/api/mobile-link/" + task["id"]
+        view = {"X-Orbit-View": board["view"]}
+        self.assertEqual(self.request(path, headers=view)[0], 409)
+        token = self.login_phone()
+        target = self.ok("/api/remote/info")["url"] + "#task=" + task["id"]
+        status, body, headers = self.request(path, headers=view)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["url"], target)
+        self.assertTrue(body["qr"].startswith("data:image/png;base64,"))
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertEqual(self.request(path, headers=view, phone=True, token=token)[0], 404)
+        self.assertEqual(self.request(path)[0], 404)
+        self.assertEqual(self.request(path, headers={"X-Orbit-View": "unrelated"})[0], 409)
+        self.assertEqual(self.request("/api/computer" + path[4:], headers=view)[0], 404)
+        self.assertEqual(self.request("/api/task/" + task["id"], phone=True)[0], 401)
+        owner = {t["id"] for t in board["tasks"]}
+        hidden = next(t["id"] for t in self.ok("/api/computer/board")["tasks"] if t["id"] not in owner)
+        self.assertEqual(self.request("/api/mobile-link/" + hidden, headers=view)[0], 404)
+        self.ok("/api/remote/revoke", data={"device": self.peer.id})
+        self.assertEqual(self.request(path, headers=view)[0], 409)
+
     def test_mobile_delta_requires_a_current_matching_view_and_browser(self):
         token = self.login_phone()
         mobile = {"phone": True, "token": token}

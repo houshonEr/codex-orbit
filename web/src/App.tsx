@@ -634,6 +634,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           actions={actions}
           tasks={board.tasks}
           local={!isMobile}
+          canLink={!!info.remoteEnabled && !!feed.view && !feed.computer && !isMobile}
           tab={tab}
           setTab={setTab}
           now={now}

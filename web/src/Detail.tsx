@@ -19,6 +19,7 @@ import {
   MessagesSquare,
   Radio,
   ScrollText,
+  Smartphone,
   Terminal,
   Timer,
   UserRound,
@@ -40,6 +41,7 @@ import {
   type TaskActions,
 } from './model'
 import { Close, Empty, Modal, ProjectLabel, SaveButton, Spinner, StateBadge, StateGlyph } from './ui'
+import TaskLink from './TaskLink'
 import Gallery, { ImageStrip } from './Gallery'
 import Trace, { ActivityOverview } from './Trace'
 
@@ -438,6 +440,7 @@ interface Props {
   close: () => void
   toast: string
   local: boolean
+  canLink: boolean
 }
 export default function DetailPanel({
   task,
@@ -450,11 +453,13 @@ export default function DetailPanel({
   close,
   toast,
   local,
+  canLink,
 }: Props) {
   const { api } = useFeed()
   const [detail, setDetail] = useState<Detail>()
   const [failed, setFailed] = useState(false)
   const [nonce, again] = useState(0)
+  const [link, setLink] = useState(false)
   const initial = useRef(initialImage)
   const [gallery, show] = useState<{ images: Photo[]; start: number; paired: boolean } | null>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -484,6 +489,7 @@ export default function DetailPanel({
       !detail ||
       failed ||
       gallery ||
+      link ||
       (tab !== 'result' && !(tab === 'progress' && detail.state === 'running'))
     )
       return
@@ -493,7 +499,10 @@ export default function DetailPanel({
     view()
     document.addEventListener('visibilitychange', view)
     return () => document.removeEventListener('visibilitychange', view)
-  }, [detail, tab, failed, gallery, mark])
+  }, [detail, tab, failed, gallery, link, mark])
+  useEffect(() => {
+    if (!canLink) setLink(false)
+  }, [canLink])
   const thread = tasks.filter((t) => t.thread === task.thread).sort((a, b) => b.number - a.number)
   const d = detail
   const tabs: [Tab, string, number?][] = [
@@ -510,6 +519,16 @@ export default function DetailPanel({
           <ChevronRight size={13} />
           <span>第 {task.number} 轮</span>
           <SaveButton task={task} actions={actions} />
+          {canLink && (
+            <button
+              className="icon-btn task-link-btn"
+              aria-label="在手机上查看这轮任务"
+              title="在手机上查看这轮任务"
+              onClick={() => setLink(true)}
+            >
+              <Smartphone size={18} />
+            </button>
+          )}
           <Close action={close} label="关闭任务详情" />
         </header>
         <div className="detail-lead">
@@ -632,6 +651,7 @@ export default function DetailPanel({
           </div>
         )}
         {gallery && <Gallery {...gallery} close={() => show(null)} />}
+        {link && canLink && <TaskLink task={task} close={() => setLink(false)} />}
       </div>
     </Modal>
   )
