@@ -1,18 +1,25 @@
-"""Local HTTP service. Static frontend, read-only snapshots, optional LAN guest."""
+"""Three explicit listeners: local controls, paired LAN guests, approved Tailscale devices."""
 
 from __future__ import annotations
 
 import json
 import re
+import socket
 import threading
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import VERSION
+from .accounts import Accounts
 from .board import Board, encode_json
+from .codex import CodexError
 from .media import project_file
-from .pairing import COOKIE, SESSION_TTL, Pairing, addresses, allowed
+from .pairing import COOKIE, SESSION_TTL, Pairing, addresses, allowed, qr_url
+from .remote import Remote, RemoteDenied
+from .remote import cookie as remote_cookie
+from .tailnet import tail_address
 
 WEB_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -42,13 +49,19 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = False
     request_queue_size = 48
 
-    def __init__(self, app, ip, port, local):
+    def __init__(self, app, ip, port, local, tailnet=False):
         self.app = app
         self.local = local
+        self.tailnet = tailnet
         super().__init__((ip, port), Handler)
         self.hosts = {f"{ip}:{self.server_port}"}
         if local:
             self.hosts.add(f"localhost:{self.server_port}")
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def get_request(self):
         sock, address = super().get_request()
@@ -56,24 +69,56 @@ class Server(ThreadingHTTPServer):
         return sock, address
 
     def verify_request(self, request, client_address):
-        return client_address[0] == "127.0.0.1" if self.local else allowed(client_address[0])
+        if self.local:
+            return client_address[0] == "127.0.0.1"
+        if self.tailnet:
+            return tail_address(client_address[0])
+        return allowed(client_address[0])
+
+
+@lru_cache(maxsize=2)
+def remote_qr(url):
+    # Only a private URL, never a password or a bearer token.
+    return qr_url(url)
 
 
 class App:
-    def __init__(self, home: Path, static: Path, port=43127):
+    outside_server = Server
+
+    def __init__(
+        self,
+        home: Path,
+        static: Path,
+        port=43127,
+        *,
+        accounts: Accounts | None = None,
+        remote: Remote | None = None,
+    ):
         self.board = Board(home)
         self.static = static.resolve()
         self.share = Pairing()
         self.guard = threading.RLock()
         self.lan = None
+        self.lan_owner = ""
+        self.accounts = accounts
+        self.remote = remote if remote else (Remote(accounts) if accounts else None)
+        self.outside: Server | None = None
+        self.remote_error = ""
+        self.remote_guard = threading.RLock()
         self.local = Server(self, "127.0.0.1", port, True)
         self.stopping = threading.Event()
 
     def enable(self, ip):
         if ip not in addresses():
             raise ValueError("请在可用的网络列表中选择本机地址")
+        scope = self.accounts.current() if self.accounts else None
+        if self.accounts and not scope:
+            raise RemoteDenied("account")
+        owner = scope.principal if scope else ""
         with self.guard:
-            if self.lan and self.lan.server_address[0] != ip:
+            if self.stopping.is_set():
+                raise ValueError
+            if self.lan and (self.lan.server_address[0] != ip or self.lan_owner != owner):
                 self.disable()
             if not self.lan:
                 try:
@@ -81,32 +126,94 @@ class App:
                 except OSError:
                     self.lan = Server(self, ip, 0, False)
                 threading.Thread(target=self.lan.serve_forever, args=(0.2,), daemon=True).start()
+            self.lan_owner = owner
             return self.share.begin(ip, self.lan.server_port)
 
     def disable(self):
         with self.guard:
             self.share.clear()
+            self.lan_owner = ""
             if self.lan:
                 self.lan.shutdown()
                 self.lan.server_close()
                 self.lan = None
 
+    def lan_is_current(self):
+        if not self.accounts:
+            return True
+        scope = self.accounts.current()
+        return bool(scope and scope.principal == self.lan_owner)
+
+    def _close_outside(self):
+        if self.remote:
+            self.remote.suspend()
+        if self.outside:
+            self.outside.shutdown()
+            self.outside.server_close()
+            self.outside = None
+
+    def sync_remote(self):
+        if not self.remote:
+            return
+        with self.remote_guard:
+            target = None if self.stopping.is_set() else self.remote.target()
+            self.remote_error = ""
+            if self.outside and (not target or self.outside.server_address[0] != target.ip):
+                self._close_outside()
+            if not target or self.outside or self.stopping.is_set():
+                return
+            try:
+                try:
+                    server = self.outside_server(self, target.ip, self.local.server_port, False, tailnet=True)
+                except OSError:
+                    server = self.outside_server(self, target.ip, 0, False, tailnet=True)
+            except OSError:
+                self.remote_error = "bind"
+                return
+            if target.dns:
+                server.hosts.add(f"{target.dns}:{server.server_port}")
+            self.outside = server
+            threading.Thread(
+                target=server.serve_forever, args=(0.2,), name="orbit-tailnet", daemon=True
+            ).start()
+
+    def remote_info(self):
+        if not self.remote:
+            return {"state": "disabled", "devices": [], "approved": 0, "enabled": False}
+        self.sync_remote()
+        info = self.remote.info()
+        with self.remote_guard:
+            if self.outside and info["enabled"]:
+                ip, port = self.outside.server_address
+                url = f"http://{ip}:{port}/"
+                info.update(url=url, qr=remote_qr(url))
+            if self.remote_error:
+                info["error"] = self.remote_error
+        return info
+
     def reaper(self):
-        while not self.stopping.wait(6):
+        while not self.stopping.wait(2):
             with self.guard:
                 if self.lan:
                     status = self.share.info()
-                    if not status["pin"] and not status["paired"]:
+                    if (not status["pin"] and not status["paired"]) or not self.lan_is_current():
                         self.disable()
+            self.sync_remote()
 
     def run(self):
-        threading.Thread(target=self.reaper, daemon=True).start()
+        if self.accounts:
+            self.accounts.start()
+        threading.Thread(target=self.reaper, name="orbit-access", daemon=True).start()
         try:
             self.local.serve_forever(0.2)
         finally:
             self.stopping.set()
             self.disable()
+            with self.remote_guard:
+                self._close_outside()
             self.local.server_close()
+            if self.accounts:
+                self.accounts.close()
 
     def stop(self):
         self.stopping.set()
@@ -160,32 +267,207 @@ class Handler(BaseHTTPRequestHandler):
         cache = "public, max-age=31536000, immutable" if name.startswith("assets/") else "no-cache"
         return self.reply(200, f.read_bytes(), MIME[f.suffix], cache=cache)
 
+    def _account(self, path, body):
+        app = self.server.app
+        manager = app.accounts
+        if manager is None:
+            return self.error("本地模式未启用账号功能", 404)
+        try:
+            if path == "/api/account/login":
+                mode = body.get("mode", "browser")
+                if mode not in ("browser", "device"):
+                    return self.error("登录方式不可用")
+                response = manager.begin(mode == "device", replace=body.get("replace") is True)
+                app.disable()
+                app.sync_remote()
+                app.board.forget_account()
+                return self.json(response)
+            if path == "/api/account/cancel":
+                manager.cancel()
+            elif path == "/api/account/recheck":
+                manager.request_check()
+            elif path == "/api/account/attach":
+                manager.connect(True)
+            elif path == "/api/account/detach":
+                if body.get("confirm") is not True:
+                    return self.error("请先确认解除关联")
+                manager.connect(False)
+                app.disable()
+                app.sync_remote()
+                app.board.forget_account()
+            else:
+                return self.error("接口不存在", 404)
+            return self.json({"ok": True})
+        except CodexError as exc:
+            message = {
+                "missing": "未找到 Codex。请安装或更新 Codex 后重试。",
+                "upgrade": "当前 Codex 版本不支持此登录方式，请更新后重试。",
+                "busy": "当前登录还未结束，请稍候或先取消。",
+                "confirmation": "本机已有登录信息，请先确认是否切换账号。",
+                "timeout": "连接 Codex 超时，请重试。",
+            }.get(exc.code, "未能启动官方登录。请检查本机 Codex 和网络，或尝试另一种登录方式。")
+            return self.error(message, 409)
+
+    def _remote_admin(self, path, body, post):
+        app = self.server.app
+        remote = app.remote
+        if not remote:
+            return self.error("本地模式未启用外出访问", 404)
+        if path == "/api/remote/info" and not post:
+            return self.json(app.remote_info())
+        if not post:
+            return self.error("接口不存在", 404)
+        if path == "/api/remote/approve":
+            remote.approve(body.get("device"), body.get("mode"), body.get("account"))
+        elif path == "/api/remote/revoke":
+            remote.revoke(body.get("device"))
+        elif path == "/api/remote/disable":
+            remote.disable()
+        else:
+            return self.error("接口不存在", 404)
+        return self.json(app.remote_info())
+
+    def _remote_login(self, grant, path, body, raw):
+        remote = self.server.app.remote
+        if not remote:
+            raise RemoteDenied()
+        if path == "/api/remote/connect":
+            result, cookie = remote.begin(grant, body.get("method"), raw)
+        elif path == "/api/remote/poll":
+            result, cookie = remote.poll(grant, raw)
+        elif path in ("/api/remote/cancel", "/api/logout"):
+            remote.logout(grant, raw)
+            result, cookie = {"ok": True}, remote_cookie("")
+        else:
+            return self.error("接口不存在", 404)
+        return self.json(result, headers={"Set-Cookie": cookie} if cookie else None)
+
+    def _untrusted(self, path):
+        if path == "/":
+            page = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1"><title>星轨 · 无法访问</title>
+            <style>body{margin:13vh auto;padding:28px;max-width:440px;background:#f7f3e7;color:#22453d;font:16px/1.8 system-ui}
+            h1{font-size:26px}a{color:#1e6454}small{letter-spacing:.2em;color:#a54b28}</style>
+            <small>星轨　CODEX ORBIT</small><h1>此设备尚未获得访问权限</h1>
+            <p>请在电脑看板的「手机访问」中检查账号和设备授权，并确认两端的 Tailscale 已连接。</p>
+            <a href="/">重新检查</a></html>"""
+            return self.reply(403, page.encode("utf8"), "text/html; charset=utf-8")
+        return self.error("此设备未获授权或已断开。请在电脑上检查外出访问设置。", 403)
+
+    def _read_data(self, path, query, post, body, grant, raw):
+        app = self.server.app
+        local = self.server.local
+        machine = path.startswith("/api/computer/")
+        if machine:
+            if not local:
+                return self.error("接口不存在", 404)
+            path = "/api/" + path[len("/api/computer/") :]
+        if post and path != "/api/search":
+            return self.error("接口不存在", 404)
+        if path == "/api/search":
+            term = body.get("q")
+            if not post or not isinstance(term, str) or len(term) > 240:
+                return self.error("请输入不超过 240 个字符的搜索词")
+        force = local and path == "/api/board" and query == "refresh=1"
+        scope = None
+        if app.accounts and not machine:
+            app.accounts.interest()
+            scope = app.accounts.current()
+            if (
+                not scope
+                or (grant and grant.principal != scope.principal)
+                or (not local and not grant and app.lan_owner != scope.principal)
+            ):
+                return self.error("账号已断开或正在切换，请重新连接。", 401)
+            claimed = self.headers.get("X-Orbit-View")
+            if claimed and claimed != scope.stamp:
+                return self.error("账号已更改，请刷新。", 409)
+            if force:
+                app.accounts.request_check()
+            snapshot = app.board.account(scope, force)
+        else:
+            snapshot = app.board.get(force=force)
+
+        def current():
+            if scope and app.accounts.current() != scope:
+                return False
+            if grant:
+                return app.remote.authenticated(grant, raw)
+            return local or (app.lan_is_current() and app.share.check(raw))
+
+        if not current():
+            return self.error("访问权限已变化，请重新连接。", 401)
+        if not local and snapshot.manifest.get("warning"):
+            return self.error("暂时无法读取电脑上的记录。", 503)
+        if post:
+            return self.json(snapshot.search(term))
+        if path == "/api/board":
+            headers = {"ETag": snapshot.etag, "Vary": "Accept-Encoding, X-Orbit-View"}
+            if self.headers.get("If-None-Match") == snapshot.etag:
+                return self.reply(304, headers=headers)
+            if "gzip" in self.headers.get("Accept-Encoding", ""):
+                return self.reply(200, snapshot.zipped, headers={**headers, "Content-Encoding": "gzip"})
+            return self.reply(200, snapshot.encoded, headers=headers)
+        detail = re.fullmatch("/api/task/" + ID, path)
+        if detail:
+            task = snapshot.details.get(detail[1])
+            return self.json(task) if task else self.error("找不到这条记录", 404)
+        location = re.fullmatch("/api/location/" + ID, path)
+        if local and location:
+            target = snapshot.locations.get(location[1])
+            if target and project_file(str(target[0]), target[1]) == target[0]:
+                return self.json({"path": str(target[0])})
+            return self.error("文件已移动或不可访问", 404)
+        image = re.fullmatch("/api/image/" + ID, path)
+        if image:
+            photo = snapshot.photos.get(image[1])
+            data = photo.read(query == "large=1") if photo else None
+            if not current():
+                return self.error("访问权限已变化。", 401)
+            return self.reply(200, data, "image/jpeg") if data else self.error("图片已移动或不可读取", 404)
+        return self.error("接口不存在", 404)
+
     def handle_request(self, post):
         try:
+            app = self.server.app
+            local = self.server.local
             host = self.headers.get("Host", "").lower()
-            if host not in self.server.hosts:
+            if len(self.headers.get_all("Host", [])) != 1 or host not in self.server.hosts:
                 return self.error("地址无效", 403)
             origin = self.headers.get("Origin")
             if (
-                (origin and origin != "http://" + host)
-                or self.headers.get("Sec-Fetch-Site") == "cross-site"
-                and post
+                len(self.headers.get_all("Origin", [])) > 1
+                or (origin and origin != "http://" + host)
+                or post
+                and self.headers.get("Sec-Fetch-Site") == "cross-site"
             ):
                 return self.error("请求来源无效", 403)
             url = urlsplit(self.path)
-            if url.netloc or url.scheme or not url.path.startswith("/"):
+            path = url.path
+            if url.netloc or url.scheme or not path.startswith("/") or "\\" in path:
                 return self.error("请求无效")
-            if not url.path.startswith("/api/"):
-                return self.error("接口不存在", 404) if post else self.static(url.path)
-            app = self.server.app
-            local = self.server.local
-            paired = local or app.share.check(self.headers.get("Cookie"))
+            grant = None
+            if self.server.tailnet:
+                if not app.remote or self.server is not app.outside:
+                    return self._untrusted(path)
+                grant = app.remote.identify(
+                    *self.client_address,
+                    self.server.server_address[0],
+                    fresh=post and path in ("/api/remote/connect", "/api/remote/poll"),
+                )
+                if not grant:
+                    return self._untrusted(path)
+            elif not local and (self.server is not app.lan or not app.lan_is_current()):
+                return self._untrusted(path)
+            if not path.startswith("/api/"):
+                return self.error("接口不存在", 404) if post else self.static(path)
             body = {}
             if post:
                 if (
                     self.headers.get("X-Orbit") != "1"
                     or self.headers.get_content_type() != "application/json"
                     or self.headers.get("Transfer-Encoding")
+                    or len(self.headers.get_all("Content-Length", [])) != 1
                 ):
                     return self.error("请求无效", 403)
                 length = int(self.headers.get("Content-Length", "0"))
@@ -194,31 +476,49 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
                     return self.error("请求无效")
-            path = url.path
+            raw = self.headers.get("Cookie")
+            paired = app.remote.authenticated(grant, raw) if grant else local or app.share.check(raw)
             if path == "/api/info" and not post:
                 info = {
                     "app": "codex-orbit",
                     "version": VERSION,
                     "role": "local" if local else "mobile" if paired else "guest",
+                    "transport": "local" if local else "tailnet" if grant else "lan",
                 }
                 if local:
                     info.update(addresses=addresses(), share=app.share.info())
+                    if app.accounts:
+                        info["account"] = app.accounts.info()
+                        info["remoteEnabled"] = bool(app.outside)
+                elif grant:
+                    info["verification"] = grant.mode
+                if not local and paired and app.accounts:
+                    scope = app.accounts.current()
+                    if not scope:
+                        return self.error("账号暂不可用。", 401)
+                    info["view"] = scope.stamp
                 return self.json(info)
-            if path == "/api/pair" and post and not local:
+            if grant and post and (path.startswith("/api/remote/") or path == "/api/logout"):
+                return self._remote_login(grant, path, body, raw)
+            if path == "/api/pair" and post and not local and not grant:
                 token = app.share.grant(body.get("code"))
                 if not token:
                     return self.error("配对码有误、已使用或已过期，请在电脑上重新生成。", 401)
                 cookie = f"{COOKIE}={token}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; SameSite=Strict"
                 return self.json({"ok": True}, headers={"Set-Cookie": cookie})
             if not paired:
-                return self.error("请先在电脑上配对", 401)
+                return self.error("需要先验证此设备。", 401)
             if path == "/api/logout" and post and not local:
-                app.share.revoke(self.headers.get("Cookie"))
+                app.share.revoke(raw)
                 return self.json(
                     {"ok": True},
                     headers={"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"},
                 )
+            if local and path.startswith("/api/remote/"):
+                return self._remote_admin(path, body, post)
             if local and post:
+                if path.startswith("/api/account/"):
+                    return self._account(path, body)
                 if path == "/api/share":
                     try:
                         return self.json(app.enable(body.get("ip")))
@@ -231,40 +531,17 @@ class Handler(BaseHTTPRequestHandler):
                     self.json({"ok": True})
                     threading.Thread(target=app.stop, daemon=True).start()
                     return
-            if path == "/api/search" and post:
-                term = body.get("q")
-                if not isinstance(term, str) or len(term) > 240:
-                    return self.error("请输入不超过 240 个字符的搜索词")
-                return self.json(app.board.get().search(term))
-            if post:
-                return self.error("接口不存在", 404)
-            if path == "/api/board":
-                snapshot = app.board.get(force=local and url.query == "refresh=1")
-                headers = {"ETag": snapshot.etag, "Vary": "Accept-Encoding"}
-                if self.headers.get("If-None-Match") == snapshot.etag:
-                    return self.reply(304, headers=headers)
-                if "gzip" in self.headers.get("Accept-Encoding", ""):
-                    return self.reply(200, snapshot.zipped, headers={**headers, "Content-Encoding": "gzip"})
-                return self.reply(200, snapshot.encoded, headers=headers)
-            detail = re.fullmatch("/api/task/" + ID, path)
-            if detail:
-                task = app.board.get().details.get(detail[1])
-                return self.json(task) if task else self.error("找不到这条记录", 404)
-            location = re.fullmatch("/api/location/" + ID, path)
-            if local and location:
-                target = app.board.get().locations.get(location[1])
-                if target and project_file(str(target[0]), target[1]) == target[0]:
-                    return self.json({"path": str(target[0])})
-                return self.error("文件已移动或不可访问", 404)
-            image = re.fullmatch("/api/image/" + ID, path)
-            if image:
-                photo = app.board.get().photos.get(image[1])
-                data = photo.read(url.query == "large=1") if photo else None
-                return (
-                    self.reply(200, data, "image/jpeg") if data else self.error("图片已移动或不可读取", 404)
-                )
-            return self.error("接口不存在", 404)
-        except (ValueError, TypeError):
+            return self._read_data(path, url.query, post, body, grant, raw)
+        except RemoteDenied as exc:
+            message = {
+                "account": "请先在电脑看板关联当前 Codex 账号。",
+                "missing": "未找到这台设备，请检查 Tailscale 状态。",
+                "busy": "正在验证这台设备，请稍候再试。",
+                "proof": "这台设备需要通过 ChatGPT 账号验证。",
+                "invalid": "无法识别设备或验证方式。",
+            }.get(exc.code, "设备授权已变化，请重新连接。")
+            return self.error(message, 403 if exc.code in ("denied", "proof") else 409)
+        except (ValueError, TypeError, RecursionError):
             return self.error("请求格式无效")
         except (TimeoutError, OSError):
             return self.error("读取超时，请重试", 503)

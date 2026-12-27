@@ -1,0 +1,307 @@
+"""Explicitly approved devices on the owner's private Tailscale network."""
+
+from __future__ import annotations
+
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from http.cookies import CookieError, SimpleCookie
+
+from .accounts import Accounts
+from .codex import Scope
+from .pairing import SESSION_TTL
+from .proof import DeviceProof
+from .settings import ID, REMOTE_MODES
+from .tailnet import Network, Peer, Tailnet
+
+COOKIE = "orbit_remote"
+MAX_PROOFS = 3
+
+
+class RemoteDenied(Exception):
+    def __init__(self, code="denied"):
+        super().__init__(code)
+        self.code = code
+
+
+def remote_token(raw: str | None) -> str:
+    try:
+        jar = SimpleCookie()
+        jar.load(raw or "")
+        return jar[COOKIE].value if COOKIE in jar else ""
+    except (CookieError, KeyError, ValueError):
+        return ""
+
+
+def cookie(token: str, seconds: int = SESSION_TTL) -> str:
+    return f"{COOKIE}={token}; Path=/; Max-Age={seconds if token else 0}; HttpOnly; SameSite=Strict"
+
+
+@dataclass(frozen=True)
+class Grant:
+    """All fields are bound to every website session, including pending device grants."""
+
+    principal: str = field(repr=False)
+    device: str
+    mode: str
+    version: int
+
+
+@dataclass
+class Session:
+    grant: Grant
+    deadline: float
+
+
+@dataclass
+class Pending:
+    grant: Grant
+    proof: DeviceProof
+
+
+class Remote:
+    def __init__(
+        self,
+        accounts: Accounts,
+        net: Tailnet | None = None,
+        proof_factory: Callable[[str], DeviceProof] = DeviceProof,
+    ):
+        self.accounts = accounts
+        self.settings = accounts.settings
+        self.net = net or Tailnet()
+        self._create = proof_factory
+        self._mutex = threading.RLock()
+        self._sessions: dict[str, Session] = {}
+        self._proofs: dict[str, Pending] = {}
+        self._versions: dict[str, int] = {}
+        self._last: dict[str, int] = {}
+        self._attempt: dict[str, float] = {}
+        self._principal = ""
+
+    def _expire(self):
+        now = time.monotonic()
+        self._sessions = {t: s for t, s in self._sessions.items() if s.deadline > now}
+        for token, pending in list(self._proofs.items()):
+            if pending.proof.deadline <= now:
+                self._proofs.pop(token).proof.close()
+
+    def _remove(self, device: str):
+        self._versions[device] = self._versions.get(device, 0) + 1
+        self._sessions = {t: s for t, s in self._sessions.items() if s.grant.device != device}
+        for token, pending in list(self._proofs.items()):
+            if pending.grant.device == device:
+                self._proofs.pop(token).proof.close()
+        self._last.pop(device, None)
+        self._attempt.pop(device, None)
+
+    def _reset(self):
+        for p in self._proofs.values():
+            p.proof.close()
+        self._proofs.clear()
+        self._sessions.clear()
+        self._last.clear()
+        self._attempt.clear()
+        for device in self._versions:
+            self._versions[device] += 1
+
+    def suspend(self):
+        with self._mutex:
+            self._reset()
+            self._principal = ""
+
+    def disable(self):
+        with self._mutex:
+            self.settings.clear_devices()
+            self._reset()
+
+    def _active(self, scope: Scope | None):
+        principal = scope.principal if scope else ""
+        if self._principal != principal:
+            self._reset()
+            self._principal = principal
+        self._expire()
+        return self.settings.devices(principal)
+
+    def enabled(self) -> bool:
+        with self._mutex:
+            return bool(self._active(self.accounts.current()))
+
+    def target(self) -> Network | None:
+        """Called on startup, when preferences change, and while a device is enabled."""
+        with self._mutex:
+            devices = self._active(self.accounts.current())
+        if not devices:
+            return None
+        network = self.net.status()
+        if network.state != "ready" or not any(p.id in devices for p in network.peers):
+            return None
+        return network
+
+    def info(self) -> dict:
+        network = self.net.status()
+        scope = self.accounts.current()
+        with self._mutex:
+            approved = self._active(scope)
+            items = []
+            for p in network.peers:
+                mode = approved.get(p.id)
+                items.append(
+                    {
+                        **p.public(),
+                        "approved": bool(mode),
+                        "mode": mode,
+                        "lastUsed": self._last.get(p.id),
+                        "sessions": sum(s.grant.device == p.id for s in self._sessions.values()),
+                    }
+                )
+            for pid in sorted(set(approved) - {p.id for p in network.peers}):
+                items.append(
+                    {
+                        "id": pid,
+                        "name": "此前授权的设备",
+                        "os": "暂时不可用",
+                        "phone": False,
+                        "approved": True,
+                        "mode": approved[pid],
+                        "unavailable": True,
+                        "online": False,
+                        "sessions": 0,
+                    }
+                )
+            return {
+                "state": network.state,
+                "devices": items,
+                "enabled": bool(approved),
+                "account": scope.stamp if scope else "",
+                "approved": len(approved),
+            }
+
+    def approve(self, device: str, mode: str, view: str):
+        if (
+            not isinstance(device, str)
+            or not ID.fullmatch(device)
+            or not isinstance(mode, str)
+            or mode not in REMOTE_MODES
+        ):
+            raise RemoteDenied("invalid")
+        network = self.net.status(force=True)
+        if network.state != "ready" or not network.by_id(device):
+            raise RemoteDenied("missing")
+        with self._mutex:
+            scope = self.accounts.current()
+            self._active(scope)
+            if not scope or scope.stamp != view:
+                raise RemoteDenied("account")
+            self.settings.grant(scope.principal, device, mode)
+            self._remove(device)
+
+    def revoke(self, device: str):
+        if not isinstance(device, str) or not ID.fullmatch(device):
+            raise RemoteDenied("invalid")
+        with self._mutex:
+            self.settings.revoke(device)
+            self._remove(device)
+
+    def _grant(self, peer: Peer) -> Grant | None:
+        scope = self.accounts.current()
+        mode = self._active(scope).get(peer.id)
+        if not scope or not mode:
+            return None
+        return Grant(scope.principal, peer.id, mode, self._versions.setdefault(peer.id, 0))
+
+    def identify(self, ip: str, port: int, listener_ip: str, *, fresh=False) -> Grant | None:
+        """Use the real socket address only, never a cookie or a forwarding header as identity."""
+        network = self.net.status()
+        if network.state != "ready" or network.ip != listener_ip:
+            return None
+        peer = network.by_ip(ip)
+        if not peer:
+            return None
+        with self._mutex:
+            grant = self._grant(peer)
+        if not grant or not self.net.verify(peer, port, force=fresh):
+            return None
+        with self._mutex:
+            return grant if self._grant(peer) == grant else None
+
+    def _valid(self, grant: Grant) -> bool:
+        scope = self.accounts.current()
+        mode = self._active(scope).get(grant.device)
+        return bool(
+            scope
+            and scope.principal == grant.principal
+            and mode == grant.mode
+            and self._versions.get(grant.device) == grant.version
+        )
+
+    def authenticated(self, grant: Grant, raw_cookie: str | None) -> bool:
+        token = remote_token(raw_cookie)
+        with self._mutex:
+            if not self._valid(grant):
+                return False
+            session = self._sessions.get(token)
+            if session and session.grant == grant:
+                self._last[grant.device] = int(time.time() * 1000)
+                return True
+            return False
+
+    def _login(self, grant: Grant):
+        # Bound the number of open sessions per device, evict the oldest first.
+        same = [t for t, s in self._sessions.items() if s.grant.device == grant.device]
+        for token in same[:-5]:
+            self._sessions.pop(token)
+        token = secrets.token_urlsafe(32)
+        self._sessions[token] = Session(grant, time.monotonic() + SESSION_TTL)
+        self._last[grant.device] = int(time.time() * 1000)
+        return {"state": "ready"}, cookie(token)
+
+    def begin(self, grant: Grant, method: str, raw_cookie: str | None):
+        with self._mutex:
+            if not self._valid(grant) or method not in ("device", "chatgpt"):
+                raise RemoteDenied()
+            if method == "device" and grant.mode != "device":
+                raise RemoteDenied("proof")
+            self.logout(grant, raw_cookie)
+            if method == "device":
+                return self._login(grant)
+            if (
+                len(self._proofs) >= MAX_PROOFS
+                or time.monotonic() - self._attempt.get(grant.device, -100) < 8
+            ):
+                raise RemoteDenied("busy")
+            if any(p.grant.device == grant.device for p in self._proofs.values()):
+                raise RemoteDenied("busy")
+            self._attempt[grant.device] = time.monotonic()
+            proof = self._create(grant.principal)
+            token = secrets.token_urlsafe(32)
+            self._proofs[token] = Pending(grant, proof)
+            proof.start()
+            return {"state": "starting"}, cookie(token, 360)
+
+    def poll(self, grant: Grant, raw_cookie: str | None):
+        token = remote_token(raw_cookie)
+        with self._mutex:
+            if not self._valid(grant):
+                raise RemoteDenied()
+            pending = self._proofs.get(token)
+            if not pending or pending.grant != grant:
+                return {"state": "expired"}, cookie("")
+            result = pending.proof.status()
+            if result.get("state") in ("starting", "waiting"):
+                return result, None
+            self._proofs.pop(token).proof.close()
+            if result.get("state") == "verified" and self._valid(grant):
+                return self._login(grant)
+            return {"state": "mismatch" if result.get("state") == "mismatch" else "failed"}, cookie("")
+
+    def logout(self, grant: Grant, raw_cookie: str | None):
+        token = remote_token(raw_cookie)
+        with self._mutex:
+            pending = self._proofs.get(token)
+            if pending and pending.grant == grant:
+                self._proofs.pop(token).proof.close()
+            session = self._sessions.get(token)
+            if session and session.grant == grant:
+                self._sessions.pop(token)

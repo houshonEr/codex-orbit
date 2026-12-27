@@ -32,7 +32,7 @@ def smoke(executable, home, records):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    command = [str(executable), "--no-browser", "--port", str(port)]
+    command = [str(executable), "--local-only", "--no-browser", "--port", str(port)]
     env = {**os.environ, "CODEX_HOME": str(home)}
     options = {"cwd": executable.parent, "env": env, "creationflags": subprocess.CREATE_NO_WINDOW}
     process = subprocess.Popen(command, **options)

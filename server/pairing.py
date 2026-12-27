@@ -19,7 +19,6 @@ PRIVATE = tuple(
         "10.0.0.0/8",
         "172.16.0.0/12",
         "192.168.0.0/16",
-        "100.64.0.0/10",
     )
 )
 PIN_TTL = 300
@@ -47,11 +46,7 @@ def addresses() -> list[str]:
 
     def priority(addr):
         return next(
-            (
-                idx
-                for idx, prefix in enumerate(("192.168.", "10.", "172.", "100."))
-                if addr.startswith(prefix)
-            ),
+            (idx for idx, prefix in enumerate(("192.168.", "10.", "172.")) if addr.startswith(prefix)),
             4,
         ), addr
 
