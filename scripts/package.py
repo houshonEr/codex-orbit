@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "orbit"
@@ -105,16 +105,28 @@ def build():
     )
 
 
+def distribution_path(src: Path, dest: str) -> bool:
+    """Limit both paths to the project tree even if an ancestor has a reserved name."""
+    banned = {".local", ".venv", ".codex", "node_modules", ".git", "__pycache__", ".."}
+    member = PureWindowsPath(dest)
+    if member.anchor or member.as_posix() != dest or ":" in dest or not member.parts:
+        return False
+    try:
+        relative = src.relative_to(ROOT)
+        if not src.is_file() or src.resolve(strict=True) != src:
+            return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return not any(p.casefold() in banned for p in (*relative.parts, *member.parts))
+
+
 def pack(name, mapping):
+    for dest, src in mapping.items():
+        if not distribution_path(src, dest):
+            raise RuntimeError("Invalid distribution path: " + str(src))
     target = OUT / name
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=7) as archive:
         for dest, src in sorted(mapping.items()):
-            if (
-                not src.resolve().is_relative_to(ROOT)
-                or not src.is_file()
-                or set(src.parts) & {".local", ".venv", ".codex", "node_modules", ".git", "__pycache__"}
-            ):
-                raise RuntimeError("Invalid distribution path: " + str(src))
             archive.write(src, "Codex-Orbit/" + dest)
     with zipfile.ZipFile(target, "r") as archive:
         assert archive.testzip() is None
