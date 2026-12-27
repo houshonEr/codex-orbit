@@ -17,6 +17,15 @@ def encode_json(value) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
 
 
+@dataclass(frozen=True)
+class Delta:
+    """A single transition, containing only current data and references to unchanged positions."""
+
+    base: str
+    encoded: bytes = field(repr=False)
+    zipped: bytes = field(repr=False)
+
+
 @dataclass
 class Snapshot:
     manifest: dict
@@ -28,11 +37,48 @@ class Snapshot:
     encoded: bytes = field(init=False, repr=False)
     zipped: bytes = field(init=False, repr=False)
     etag: str = field(init=False)
+    patch: Delta | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self):
         self.encoded = encode_json(self.manifest)
         self.zipped = gzip.compress(self.encoded, compresslevel=4)
         self.etag = '"' + key(self.encoded.decode()) + '"'
+
+    def compare_to(self, previous: Snapshot | None):
+        """Only diff two completed, already authorized views. Keep no old card data."""
+        if (
+            not previous
+            or self is previous
+            or self.etag == previous.etag
+            or self.manifest.get("view") != previous.manifest.get("view")
+            or self.manifest.get("warning")
+            or previous.manifest.get("warning")
+            or len(self.encoded) < 1024
+        ):
+            return
+        before = previous.manifest["tasks"]
+        after = self.manifest["tasks"]
+        positions = {item["id"]: i for i, item in enumerate(before)}
+        if len(positions) != len(before):
+            return
+        # Consecutive unchanged rows become one [start, count] slice. New or
+        # changed rows are sent in full. This also handles arbitrary reorderings.
+        pieces: list = []
+        for item in after:
+            index = positions.get(item["id"])
+            if index is None or before[index] != item:
+                pieces.append(item)
+            elif pieces and isinstance(pieces[-1], list) and pieces[-1][0] + pieces[-1][1] == index:
+                pieces[-1][1] += 1
+            else:
+                pieces.append([index, 1])
+        fields = {k: v for k, v in self.manifest.items() if k != "tasks"}
+        data = encode_json({"base": previous.etag, "size": len(after), "fields": fields, "pieces": pieces})
+        if len(data) >= len(self.encoded) * 0.9:
+            return
+        compressed = gzip.compress(data, compresslevel=4)
+        if len(compressed) < len(self.zipped) * 0.9:
+            self.patch = Delta(previous.etag, data, compressed)
 
     def search(self, query: str):
         parts = query.casefold().split()
@@ -91,11 +137,14 @@ class Board:
 
     def account(self, scope: Scope, force=False) -> Snapshot:
         with self.lock:
+            previous = self._restricted
             full = self._read(force, scope)
             cached = self._restricted
             if cached and cached[0] is full and cached[1] == scope:
                 return cached[2]
             selection = full.restricted(scope)
+            if previous and previous[1] == scope:
+                selection.compare_to(previous[2])
             self._restricted = (full, scope, selection)
             return selection
 
@@ -144,6 +193,8 @@ class Board:
                         {},
                         {},
                     )
+            if scope is None:
+                snapshot.compare_to(self.current)
             self.current = snapshot
             self.checked = time.monotonic()
             return snapshot

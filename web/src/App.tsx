@@ -27,6 +27,7 @@ import {
   date,
   empty,
   getPref,
+  HttpError,
   pref,
   projectFor,
   when,
@@ -43,6 +44,7 @@ import { Home, Projects, Records } from './Board'
 import { Phone, Preferences } from './Device'
 import { AccountDialog } from './Account'
 import { useFeed } from './feed'
+import { readBoard, type BoardVersion } from './boardSync'
 import { Updates, useUpdates } from './Updates'
 import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import DetailPanel from './Detail'
@@ -69,7 +71,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const isMobile = info.role === 'mobile'
   const [offline, setOffline] = useState(false)
   const [board, setBoard] = useState<Board>(empty)
-  const etag = useRef('')
+  const previous = useRef<BoardVersion | null>(null)
   const working = useRef(false)
   const [busy, setBusy] = useState(false)
   const [last, setLast] = useState(0)
@@ -110,28 +112,16 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 20000)
       try {
-        const r = await fetch(feed.url('board') + (manual ? '?refresh=1' : ''), {
-          headers: {
-            ...(etag.current ? { 'If-None-Match': etag.current } : {}),
-            ...(feed.view ? { 'X-Orbit-View': feed.view } : {}),
-          },
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-        if ([401, 403, 409].includes(r.status)) {
-          setBoard(empty)
-          etag.current = ''
-          select('')
-          setModal('')
-          await refreshInfo()
-          return
-        }
-        if (r.status !== 304) {
-          if (!r.ok) throw new Error()
-          const data: Board = await r.json()
-          if ((data.view || '') !== feed.view) throw new Error('账号已更改')
+        const next = await readBoard(
+          feed.url('board') + (manual ? '?refresh=1' : ''),
+          feed.view,
+          previous.current,
+          controller.signal,
+        )
+        if (next) {
+          const { data } = next
+          previous.current = next
           setBoard(data)
-          etag.current = r.headers.get('ETag') || ''
           if (manual)
             notify(
               data.warning
@@ -144,14 +134,19 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
         setLast(Date.now())
         setOffline(false)
         setNow(Date.now())
-      } catch {
-        setOffline(true)
-        if (isMobile) {
+      } catch (error) {
+        const unauthorized = error instanceof HttpError && [401, 403, 409].includes(error.status)
+        if (isMobile || unauthorized) {
           setBoard(empty)
-          etag.current = ''
+          previous.current = null
           select('')
           setModal('')
         }
+        if (unauthorized) {
+          await refreshInfo()
+          return
+        }
+        setOffline(true)
         if (manual) notify('无法连接电脑上的星轨服务')
       } finally {
         clearTimeout(timeout)
@@ -164,7 +159,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   useEffect(() => {
     void sync()
     const poll = () => {
-      if (!document.hidden && (auto || !etag.current)) void sync()
+      if (!document.hidden && (auto || !previous.current?.tag)) void sync()
     }
     const timer = setInterval(poll, 4000)
     const tick = setInterval(() => setNow(Date.now()), 10000)

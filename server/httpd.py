@@ -457,12 +457,22 @@ class Handler(BaseHTTPRequestHandler):
         if post:
             return self.json(snapshot.search(term))
         if path == "/api/board":
-            headers = {"ETag": snapshot.etag, "Vary": "Accept-Encoding, X-Orbit-View"}
-            if self.headers.get("If-None-Match") == snapshot.etag:
+            headers = {"ETag": snapshot.etag, "Vary": "Accept-Encoding, X-Orbit-View, X-Orbit-Delta"}
+            previous = self.headers.get("If-None-Match")
+            if previous == snapshot.etag:
                 return self.reply(304, headers=headers)
+            payload = snapshot
+            if (
+                snapshot.patch
+                and previous == snapshot.patch.base
+                and self.headers.get("X-Orbit-Delta") == "1"
+                and (not scope or self.headers.get("X-Orbit-View") == scope.stamp)
+            ):
+                payload = snapshot.patch
+                headers["X-Orbit-Delta"] = "1"
             if accepts_gzip(self.headers.get("Accept-Encoding", "")):
-                return self.reply(200, snapshot.zipped, headers={**headers, "Content-Encoding": "gzip"})
-            return self.reply(200, snapshot.encoded, headers=headers)
+                return self.reply(200, payload.zipped, headers={**headers, "Content-Encoding": "gzip"})
+            return self.reply(200, payload.encoded, headers=headers)
         detail = re.fullmatch("/api/task/" + ID, path)
         if detail:
             task = snapshot.details.get(detail[1])

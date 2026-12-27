@@ -94,10 +94,36 @@ try {
   await click(p, '.dir-filter button')
   await count(p, '.changes li', 6)
   await click(p, '.detail-tabs button:first-child')
+  const firstPatch = p.waitForResponse(
+    (r) => r.url().includes('/api/board') && r.headers()['x-orbit-delta'] === '1',
+    { timeout: 12000 },
+  )
   await change('update')
   await p.getByText('新进展已到达', { exact: false }).last().waitFor({ timeout: 10000 })
+  const delta = await (await firstPatch).json()
+  assert.equal(delta.size, 26)
+  assert.ok(delta.pieces.some(Array.isArray))
+  assert.equal(delta.pieces.filter((item) => !Array.isArray(item)).length, 1)
+  let sentStale = false
+  let recovered = false
+  await p.route('**/api/board*', async (route) => {
+    if (sentStale) {
+      recovered = !route.request().headers()['if-none-match']
+      return route.continue()
+    }
+    const result = await route.fetch()
+    if (result.headers()['x-orbit-delta'] !== '1') return route.fulfill({ response: result })
+    sentStale = true
+    return route.fulfill({
+      headers: { 'X-Orbit-Delta': '1', ETag: result.headers().etag },
+      json: { ...(await result.json()), base: 'obsolete' },
+    })
+  })
   await change('finish')
   await p.locator('.detail .reply').getByText('验证完成', { exact: false }).waitFor({ timeout: 10000 })
+  assert.ok(sentStale && recovered)
+  await p.unroute('**/api/board*')
+  console.log('✓ partial history updates, invalid baseline and automatic full-snapshot recovery')
   await count(p, '.live-section .task', 0)
   assert.equal(await p.locator('.counters button:nth-child(2) b').innerText(), '26')
   await p.goBack()

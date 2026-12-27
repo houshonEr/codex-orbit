@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from tests.linked_fixture import Linked
+from tests.test_delta import apply
 
 
 class LinkedAccessTests(unittest.TestCase):
@@ -69,6 +70,41 @@ class LinkedAccessTests(unittest.TestCase):
         self.assertTrue(self.ok("/api/awake", data={"hours": 4})["until"])
         self.assertTrue(self.ok("/api/info")["awake"]["until"])
         self.assertFalse(self.ok("/api/awake", data={"hours": 0})["until"])
+
+    def test_mobile_delta_requires_a_current_matching_view_and_browser(self):
+        token = self.login_phone()
+        mobile = {"phone": True, "token": token}
+        status, original, headers = self.request("/api/board", **mobile)
+        self.assertEqual(status, 200)
+        tag = headers["ETag"]
+        view = original["view"]
+        self.env.change("update")
+        self.app.board.checked = -100
+        known = {"If-None-Match": tag, "X-Orbit-Delta": "1", "X-Orbit-View": view}
+        status, patch, reply = self.request("/api/board", headers=known, **mobile)
+        self.assertEqual(status, 200)
+        self.assertEqual(reply.get("X-Orbit-Delta"), "1")
+        self.assertEqual(reply["Cache-Control"], "no-store")
+        self.assertEqual(patch["base"], tag)
+        self.assertNotIn("DO_NOT_EXPORT", str(patch))
+        self.assertEqual(apply(original, patch), self.ok("/api/board", **mobile))
+        for condition in (
+            {"If-None-Match": tag},
+            {"If-None-Match": tag, "X-Orbit-Delta": "1"},
+            {**known, "If-None-Match": "unrelated"},
+        ):
+            code, data, result = self.request("/api/board", headers=condition, **mobile)
+            self.assertEqual(code, 200)
+            self.assertNotIn("X-Orbit-Delta", result)
+            self.assertEqual(data, apply(original, patch))
+        fresh = {**known, "If-None-Match": reply["ETag"]}
+        self.assertEqual(self.request("/api/board", headers=fresh, **mobile)[0], 304)
+        self.assertEqual(self.request("/api/board", headers=known, phone=True)[0], 401)
+        self.env.change("bob")
+        self.assertEqual(self.request("/api/board", headers=known)[0], 409)
+        other = self.ok("/api/board", headers={"If-None-Match": tag, "X-Orbit-Delta": "1"})
+        self.assertNotEqual(other["view"], view)
+        self.assertNotIn("pieces", other)
 
     def test_desktop_account_and_all_history(self):
         self.assertIsNone(self.app.outside)
