@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .codex import Scope
 from .media import key, safe_root
 from .source import OTHER, Reader
 
@@ -23,6 +24,7 @@ class Snapshot:
     photos: dict
     index: dict
     locations: dict = field(default_factory=dict)
+    owners: dict = field(default_factory=dict, repr=False)
     encoded: bytes = field(init=False, repr=False)
     zipped: bytes = field(init=False, repr=False)
     etag: str = field(init=False)
@@ -36,6 +38,44 @@ class Snapshot:
         parts = query.casefold().split()
         return [id for id, content in self.index.items() if all(part in content for part in parts)]
 
+    def restricted(self, scope: Scope) -> Snapshot:
+        """Public cards and every secondary index must have the same visibility.
+
+        Codex may show legacy/portable threads in currentAccountOnly lists even
+        when their creator is different. Do not export those from this computer.
+        """
+        owner = scope.principal
+        allowed = {
+            tid
+            for tid, principal in self.owners.items()
+            if owner and principal == owner and tid in scope.threads
+        }
+        tasks = [
+            t
+            for t in self.manifest["tasks"]
+            if t["thread"] in allowed
+            and (scope.projects is None or t["project"] == OTHER or t["project"] in scope.projects)
+        ]
+        used_projects = {t["project"] for t in tasks}
+        projects = [p for p in self.manifest["projects"] if p["id"] in used_projects]
+        ids = {t["id"] for t in tasks}
+        detail = {tid: d for tid, d in self.details.items() if tid in ids}
+        pictures = {im["id"] for d in detail.values() for im in d["images"]}
+        files = {f["id"] for d in detail.values() for f in d["artifacts"]}
+        return Snapshot(
+            {
+                **self.manifest,
+                "projects": projects,
+                "tasks": tasks,
+                "threads": len({t["thread"] for t in tasks}),
+                "view": scope.stamp,
+            },
+            detail,
+            {key: self.photos[key] for key in pictures},
+            {tid: self.index[tid] for tid in ids},
+            {key: self.locations[key] for key in files},
+        )
+
 
 class Board:
     """Keep only the latest snapshot in memory, reuse unchanged projections."""
@@ -46,6 +86,21 @@ class Board:
         self.lock = threading.Lock()
         self.checked = -100
         self._cached = {}
+        self._restricted = None
+
+    def account(self, scope: Scope, force=False) -> Snapshot:
+        full = self.get(force)
+        with self.lock:
+            cached = self._restricted
+            if cached and cached[0] is full and cached[1] == scope:
+                return cached[2]
+            selection = full.restricted(scope)
+            self._restricted = (full, scope, selection)
+            return selection
+
+    def forget_account(self):
+        with self.lock:
+            self._restricted = None
 
     def get(self, force=False) -> Snapshot:
         with self.lock:
@@ -65,6 +120,7 @@ class Board:
                         last.photos,
                         last.index,
                         last.locations,
+                        last.owners,
                     )
                 else:
                     snapshot = Snapshot(
@@ -80,10 +136,11 @@ class Board:
     def _build(self, force):
         projects, groups, mode = self.reader.load(force)
         now = int(time.time() * 1000)
-        tasks, details, photos, index, locations = [], {}, {}, {}, {}
+        tasks, details, photos, index, locations, owners = [], {}, {}, {}, {}, {}
         cache = {}
         for thread, turns in groups:
             label = thread["label"]
+            owners[key(thread["id"])] = thread.get("owner", "")
             root = None
             needs_root = True
             attrs = (
@@ -137,6 +194,7 @@ class Board:
         if any(task["project"] == OTHER for task in tasks):
             projects.append({"id": OTHER, "name": "未归类"})
         manifest = {"projects": projects, "tasks": tasks, "mode": mode, "threads": len(groups)}
-        if self.current and manifest == self.current.manifest:
+        if self.current and manifest == self.current.manifest and owners == self.current.owners:
             return self.current
-        return Snapshot(manifest, details, photos, index, locations)
+        self._restricted = None
+        return Snapshot(manifest, details, photos, index, locations, owners)

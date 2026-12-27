@@ -1,3 +1,3 @@
 """Orbit. A private, read-only visual notebook for Codex on this machine."""
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"

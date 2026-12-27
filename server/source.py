@@ -15,6 +15,7 @@ from contextlib import ExitStack, closing
 from datetime import datetime
 from pathlib import Path
 
+from .codex import account_key
 from .media import key, pathstr
 from .tasks import Turn, to_ms
 from .text import clean
@@ -100,7 +101,7 @@ def metadata(db, home: Path):
             db,
             "threads",
             "id name title cwd source thread_source archived model project_id rollout_path "
-            "attached_thread_parent_id agent_role agent_path updated_at",
+            "attached_thread_parent_id agent_role agent_path updated_at creator_user_id creator_account_id",
         )
         if db
         else []
@@ -119,6 +120,7 @@ def metadata(db, home: Path):
         r["name"] = r["name"] or r["title"] or ""
         r["cwd"] = r["cwd"] or ""
         r["archived"] = bool(r["archived"])
+        r["owner"] = account_key(r.pop("creator_user_id"), r.pop("creator_account_id"))
         threads[r["id"]] = r
     return projects, by_root, assigns, detached, threads
 
@@ -207,7 +209,12 @@ def session_header(path):
         if info.get("thread_source") in ("subagent", "chatgpt_handoff", "automation"):
             return None
         return dict(
-            id=info["id"], cwd=info.get("cwd", ""), name="", archived=False, model=info.get("model", "")
+            id=info["id"],
+            cwd=info.get("cwd", ""),
+            name="",
+            archived=False,
+            model=info.get("model", ""),
+            owner=account_key(info.get("creator_user_id"), info.get("creator_account_id")),
         )
     except (ValueError, TypeError, OSError, KeyError):
         return None

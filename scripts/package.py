@@ -131,6 +131,7 @@ def archives():
     )
     sources = [
         ".gitignore",
+        ".gitattributes",
         "README.md",
         "requirements.txt",
         "requirements-build.txt",

@@ -1,0 +1,131 @@
+"""Find the user's native clients without executing shell shims or project files."""
+
+from __future__ import annotations
+
+import os
+import platform
+import subprocess
+import sys
+from pathlib import Path
+from typing import Literal
+
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _binary(path: Path) -> Path | None:
+    try:
+        if not path.is_absolute() or (os.name == "nt" and path.suffix.casefold() != ".exe"):
+            return None
+        resolved = path.resolve(strict=True)
+        if resolved.is_file() and os.access(resolved, os.X_OK):
+            return resolved
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
+def _desktop_package() -> Path | None:
+    # Explorer may not inherit the PATH injected by the desktop developer terminal.
+    shell = (
+        Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    try:
+        result = subprocess.run(
+            [
+                str(shell),
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OutputEncoding=[Text.UTF8Encoding]::new();"
+                "Get-AppxPackage -Name OpenAI.Codex | Select-Object -ExpandProperty InstallLocation",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+            creationflags=HIDDEN,
+            check=True,
+        )
+        for line in result.stdout.decode("utf8", errors="replace").splitlines():
+            base = Path(line.strip())
+            if base.is_absolute() and base.name.casefold().startswith("openai.codex_"):
+                path = _binary(base / "app/resources/codex.exe")
+                if path:
+                    return path
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def locate(name: Literal["codex", "tailscale"]) -> Path | None:
+    """No client-provided paths. A local administrator can pin a trusted executable."""
+    if name not in ("codex", "tailscale"):
+        raise ValueError("unknown native application")
+    override = os.environ.get("ORBIT_" + name.upper() + "_PATH")
+    if override:
+        return _binary(Path(override).expanduser())
+    windows = os.name == "nt"
+    filename = name + (".exe" if windows else "")
+    if name == "tailscale" and windows:
+        binary = _binary(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / filename)
+        if binary:
+            return binary
+    if sys.platform == "darwin":
+        resource = (
+            "/Applications/Codex.app/Contents/Resources/codex"
+            if name == "codex"
+            else "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        )
+        binary = _binary(Path(resource))
+        if binary:
+            return binary
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        folder = Path(entry.strip('" '))
+        if (
+            not folder.is_absolute()
+            or folder == Path.cwd()
+            or folder == Path(sys.executable).parent
+            and getattr(sys, "frozen", False)
+        ):
+            continue
+        if windows and str(folder).startswith("\\\\"):
+            continue
+        binary = _binary(folder / filename)
+        if binary:
+            return binary
+    if name == "codex" and windows:
+        package = _desktop_package()
+        if package:
+            return package
+        arch = "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+        vendor = Path("vendor") / f"{arch}-pc-windows-msvc" / "codex/codex.exe"
+        npm = Path(os.environ.get("APPDATA", "")) / "npm/node_modules/@openai/codex"
+        for folder in (
+            npm,
+            npm / "node_modules/@openai/codex-win32-x64",
+            npm / "node_modules/@openai/codex-win32-arm64",
+        ):
+            binary = _binary(folder / vendor)
+            if binary:
+                return binary
+    return None
+
+
+def child_environment() -> dict[str, str]:
+    """Do not pass API keys, git credentials or other agents' ids into a login helper."""
+    skip = {
+        "CODEX_THREAD_ID",
+        "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+        "CODEX_ACCESS_TOKEN",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "OPENAI_CLIENT_SECRET",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "TS_AUTHKEY",
+        "TAILSCALE_AUTHKEY",
+        "RUST_LOG",
+        "CODEX_LOG_LEVEL",
+    }
+    return {k: v for k, v in os.environ.items() if k.upper() not in skip}
