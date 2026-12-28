@@ -355,7 +355,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True})
         except CodexError as exc:
             message = {
-                "missing": "未找到 Codex。请安装或更新 Codex 后重试。",
+                "missing": "未找到 Codex。请完整解压星轨完整版，或安装本机 Codex。",
+                "invalidRuntime": "登录组件校验失败。请重新下载完整版并解压到新文件夹。",
                 "upgrade": "当前 Codex 版本不支持此登录方式，请更新后重试。",
                 "busy": "当前登录还未结束，请稍候或先取消。",
                 "confirmation": "本机已有登录信息，请先确认是否切换账号。",

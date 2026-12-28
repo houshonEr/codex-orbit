@@ -21,9 +21,11 @@ sys.path.insert(0, str(ROOT))
 from server import VERSION  # noqa: E402 - make direct `python scripts/package.py` work
 
 BINARY = "Orbit.exe"
-TITLE = "星轨-Codex-Orbit"
-WINZIP = f"{TITLE}-{VERSION}-windows-x64.zip"
+TITLE = "Codex-Orbit"
+WINZIP = f"{TITLE}-{VERSION}-windows-x64-lite.zip"
+FULLZIP = f"{TITLE}-{VERSION}-windows-x64.zip"
 SOURCEZIP = f"{TITLE}-{VERSION}-source.zip"
+GUIDE = "图文教程.html"
 
 
 def run(*args):
@@ -134,14 +136,17 @@ def pack(name, mapping):
     print(f"{name}  {len(mapping)} files  {target.stat().st_size / 1024 / 1024:.2f} MiB")
 
 
-def archives():
+def archives(with_codex=False):
     licenses()
     notes = OUT / "使用说明.txt"
     notes.write_text((ROOT / "docs" / "quickstart.txt").read_text(encoding="utf8"), encoding="utf-8-sig")
-    pack(
-        WINZIP,
-        {BINARY: OUT / BINARY, notes.name: notes, "THIRD_PARTY_NOTICES.txt": OUT / "THIRD_PARTY_NOTICES.txt"},
-    )
+    run("node", "scripts/guide.mjs", OUT / GUIDE)
+    portable = {n: OUT / n for n in (BINARY, notes.name, GUIDE, "THIRD_PARTY_NOTICES.txt")}
+    pack(WINZIP, portable)
+    if with_codex:
+        from scripts.runtime import prepare
+
+        pack(FULLZIP, {**portable, **prepare(BUILD)})
     sources = [
         ".gitignore",
         ".gitattributes",
@@ -159,6 +164,11 @@ def archives():
         "docs/quickstart.txt",
         "docs/privacy.md",
         "docs/changes-0.2.0.md",
+        "docs/changes-0.2.1.md",
+        "docs/guide.md",
+        "docs/development.md",
+        "docs/account.webp",
+        "docs/approval.webp",
         "docs/login.webp",
         "docs/overview.webp",
         "docs/phone.webp",
@@ -180,7 +190,7 @@ def archives():
         sources.extend(f.relative_to(ROOT).as_posix() for f in ROOT.glob(pattern))
     pack(SOURCEZIP, {name: ROOT / name for name in sources})
     checksums = []
-    for name in [BINARY, WINZIP, SOURCEZIP]:
+    for name in ([FULLZIP] if with_codex else []) + [WINZIP, SOURCEZIP]:
         with (OUT / name).open("rb") as f:
             checksums.append(f"{hashlib.file_digest(f, 'sha256').hexdigest()}  {name}")
     (OUT / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="utf-8")
@@ -190,10 +200,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--archives-only", action="store_true")
     parser.add_argument("--exe-only", action="store_true")
+    parser.add_argument("--with-codex", action="store_true", help="Also build the standalone Windows ZIP")
     opts = parser.parse_args()
     BUILD.mkdir(parents=True, exist_ok=True)
     OUT.mkdir(exist_ok=True)
     if not opts.archives_only:
         build()
     if not opts.exe_only:
-        archives()
+        archives(opts.with_codex)

@@ -6,6 +6,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from server.codex import Identity, account_key
 from server.httpd import App, Server
 from server.power import Awake
 from server.remote import Remote
@@ -58,6 +59,13 @@ class Linked:
             db.close()
 
     def change(self, command: str):
+        if command in ("invalidRuntime", "missing", "empty", "alice"):
+            self.identity.error = command if command in ("invalidRuntime", "missing") else ""
+            if command == "empty":
+                self.identity.who = Identity(account_key("new", "empty"), "新用户", "plus", "示例工作区")
+            if command != "alice":
+                self.identity.api.check()
+                return
         if command in ("alice", "bob", "logout", "success", "failure"):
             self.identity.who = {
                 "alice": ALICE,

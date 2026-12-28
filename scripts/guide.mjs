@@ -1,0 +1,81 @@
+// The same user guide ships on GitHub and in the portable ZIP. No network or JS at reading time.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { createElement as el } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import Markdown from 'react-markdown'
+import gfm from 'remark-gfm'
+
+const read = (file) => readFileSync(new URL('../' + file, import.meta.url))
+const { version } = JSON.parse(read('package.json'))
+const repo = 'https://github.com/houshonEr/codex-orbit'
+const docs = repo + '/blob/v' + version + '/docs/'
+const images = new Set(
+  ['account', 'approval', 'login', 'overview', 'phone', 'updates', 'reply'].map((n) => n + '.webp'),
+)
+const targets = new Set()
+const anchors = new Set()
+const components = {
+  h2: ({ children }) => {
+    if (typeof children !== 'string' || anchors.has(children)) throw new Error('Invalid section heading')
+    anchors.add(children)
+    return el('h2', { id: children }, children)
+  },
+  a: ({ href, children }) => {
+    if (href.startsWith('#')) {
+      targets.add(decodeURIComponent(href.slice(1)))
+      return el('a', { href }, children)
+    }
+    if (['privacy.md', 'development.md'].includes(href)) href = docs + href
+    if (!href.startsWith('https://') && href !== 'http://127.0.0.1:43127/') throw new Error('Unexpected link')
+    return el('a', { href, target: '_blank', rel: 'noreferrer noopener' }, children)
+  },
+  img: ({ src, alt }) => {
+    if (!images.delete(src)) throw new Error('Unrecognized or duplicate guide image')
+    const data = 'data:image/webp;base64,' + read('docs/' + src).toString('base64')
+    return el('img', { src: data, alt })
+  },
+}
+const html = renderToStaticMarkup(
+  el(Markdown, { components, remarkPlugins: [gfm] }, read('docs/guide.md').toString('utf8')),
+)
+if (images.size || [...targets].some((id) => !anchors.has(id))) throw new Error('Incomplete guide')
+const css = `
+*{box-sizing:border-box}
+body{margin:0;background:#f1eedf;color:#273f39;font:16px/1.85 "Segoe UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+main,header,footer{width:min(900px,94%);margin:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:24px 6px;flex-wrap:wrap}
+header span{font:600 13px/1.6 ui-monospace,monospace;letter-spacing:.13em}
+header a{background:#18574e;border-radius:10px;color:white;text-decoration:none;padding:9px 16px;font-size:14px}
+main{border:1px solid #d8d1bc;border-radius:20px;padding:clamp(20px,5vw,56px);background:#fffcf3;box-shadow:0 12px 42px #574c3411}
+h1,h2,h3{line-height:1.45;color:#163f38;letter-spacing:.025em}
+h1{font-size:clamp(26px,4vw,36px);margin:0 0 8px}
+h2{scroll-margin-top:12px;margin:38px 0 13px;border-top:1px solid #ddd5c1;padding-top:27px;font-size:23px}
+h3{font-size:18px;margin:28px 0 6px}
+p,ul,ol,blockquote,pre{margin:12px 0}
+ul,ol{padding-left:1.5em}
+li{padding-left:4px;margin-bottom:9px}
+li::marker,h3{color:#8f4826;font-weight:650}
+a{color:#116354;text-underline-offset:4px}
+img{display:block;max-width:100%;height:auto;margin:16px auto;border:1px solid #e2dac7;border-radius:12px}
+td img{width:100%;margin:0;min-width:0;border:0;border-radius:5px}
+blockquote{margin:16px 0;padding:4px 18px;border-left:3px solid #b67244;background:#f5ecdc}
+code{font: .91em/1.65 ui-monospace,Consolas,monospace;background:#eeeade;border-radius:5px;padding:2px 4px}
+pre{overflow:auto;background:#eeeade;border-radius:9px;padding:10px}
+table{border-collapse:collapse;table-layout:fixed;width:100%;margin:16px 0}
+th,td{border:1px solid #d9d1bb;text-align:left;vertical-align:top;padding:9px 12px}
+th{background:#ebeede}
+th:first-child:nth-last-child(2){width:30%}
+footer{font-size:14px}
+@media(max-width:620px){body{font-size:15px}header,footer{padding:17px 4px}header span{font-size:11px}main{padding:20px 15px}th,td{font-size:14px;padding:6px}td:has(img){padding:2px}h2{font-size:21px;margin-top:24px;padding-top:19px}}
+@media print{body,main{background:white}main{padding:0;border:none;box-shadow:none}header,footer{display:none}h2,h3{break-after:avoid}img,tr{break-inside:avoid}pre{white-space:pre-wrap}}
+`
+const page = `<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>星轨 · 图文教程 ${version}</title><style>${css}</style></head>
+<body id="top"><header><span>星轨　/　CODEX ORBIT　${version}</span><a href="http://127.0.0.1:43127/" target="_blank" rel="noreferrer noopener">打开本机看板 ↗</a></header>
+<main>${html}</main><footer>星轨 · 独立开发的本地任务查看工具<a href="#top">回到顶部 ↑</a></footer></body></html>`
+writeFileSync(process.argv[2], page)

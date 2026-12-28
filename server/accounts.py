@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .codex import CodexError, CodexProcess, Login, Scope
-from .native import locate
+from .native import InvalidRuntime, locate
 from .settings import Settings
 
 LOGIN_TTL = 300
@@ -47,7 +47,6 @@ class Accounts:
         self._phase = "checking" if settings.linked else "unlinked"
         self._notice = ""
         self._last_interest = time.monotonic()
-        self._executable: Path | None = None
 
     def start(self):
         if self._worker:
@@ -77,15 +76,22 @@ class Accounts:
         if self._factory:
             self._client = self._factory()
         else:
-            if not self._executable or not self._executable.is_file():
-                self._executable = locate("codex")
-            if not self._executable:
+            # An untouched profile has no credentials to refresh. Avoid hashing
+            # the large server on each idle check while the login page is open.
+            if not signing_in and self._phase == "signedOut" and not self.home.is_dir():
+                raise CodexError("signedOut")
+            # Recheck on process start, including after a cancelled login or an upgrade.
+            try:
+                executable = locate("codex")
+            except InvalidRuntime as exc:
+                raise CodexError("invalidRuntime") from exc
+            if not executable:
                 raise CodexError("missing")
             if not self.home.is_dir() and not signing_in:
                 raise CodexError("signedOut")
             if signing_in:
                 self.home.mkdir(exist_ok=True, parents=True, mode=0o700)
-            self._client = CodexProcess(self._executable, self.home)
+            self._client = CodexProcess(executable, self.home)
         return self._client
 
     def _finish(self, notice: str):
@@ -166,6 +172,7 @@ class Accounts:
                     "ready": CHECK_AGAIN if time.monotonic() - self._last_interest < 45 else 14,
                     "unlinked": 60,
                     "missing": 45,
+                    "invalidRuntime": 60,
                     "signedOut": 8,
                     "otherAuth": 12,
                     "upgrade": 45,
@@ -293,7 +300,6 @@ class Accounts:
             self._finish("")
             self._set("checking" if linked else "unlinked")
             self._drop()
-            self._executable = None
         self._wake.set()
 
     def close(self):

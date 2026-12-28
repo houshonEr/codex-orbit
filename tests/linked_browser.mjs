@@ -46,6 +46,13 @@ const snap = async (p, name) => {
   assert.deepEqual(overflow, [], name + ' has overflow ' + JSON.stringify(overflow))
   if (process.env.ORBIT_SCREENSHOTS)
     await p.screenshot({ path: process.env.ORBIT_SCREENSHOTS + '/' + name + '.png', animations: 'disabled' })
+  const doc = { 'linked-account': 'account', 'device-policy': 'approval' }[name]
+  if (doc && process.env.ORBIT_SCREENSHOTS) {
+    const capture = await p.locator('dialog').screenshot({ animations: 'disabled' })
+    await sharp(capture)
+      .webp({ quality: 93 })
+      .toFile(process.env.ORBIT_SCREENSHOTS + '/' + doc + '.webp')
+  }
 }
 let browser
 const boot = async (url = base, width = 1380, height = 900) => {
@@ -90,6 +97,31 @@ try {
   browser = await launchBrowser()
   const p = await boot()
   await waitCount(p, '.task', 2)
+  await change('empty')
+  await fastSync(p)
+  await text(p, '账号已关联，等待本机任务')
+  assert.ok(await p.getByRole('link', { name: '安装 Windows 桌面应用' }).isVisible())
+  await snap(p, 'empty-linked')
+  for (const [phase, title] of [
+    ['missing', '未找到 Codex'],
+    ['invalidRuntime', '登录组件校验失败'],
+  ]) {
+    await change(phase)
+    await p.reload()
+    await text(p, title)
+    assert.equal(await p.locator('.gate-actions').count(), 0)
+    assert.equal(
+      await p.locator('.gate-form a').getAttribute('href'),
+      'https://github.com/houshonEr/codex-orbit/releases/latest',
+    )
+    await setSize(p, 320, 650)
+    await snap(p, phase)
+    await setSize(p, 1380, 900)
+  }
+  await change('alice')
+  await buttons(p, '重新检测').click()
+  await waitCount(p, '.task', 2)
+  console.log('✓ new account with no history, missing and mismatched components, recovery')
   await click(p, '.live-section .save')
   await waitCount(p, '.task .save.marked', 1)
   if (process.env.ORBIT_SCREENSHOTS) await p.locator('.toast').waitFor({ state: 'hidden' })

@@ -17,6 +17,8 @@
 
 ## 账号关联和数据来源
 
+- Windows 完整版随附 [OpenAI 发布的 Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)。它是登录和读取本机任务所用的官方组件，位于 `runtime`，旁边附有原始许可和声明。程序会在启动该组件前核对 SHA-256。轻量版和源码运行方式使用本机已安装的 Codex。若显式设置 `ORBIT_CODEX_PATH`，将优先使用该路径，请仅指定自己信任的官方程序。
+- 星轨与本机 Codex 默认共用当前系统用户的 Codex 数据目录。请只在自己的电脑上运行。首次登录可能会在本机创建该目录，成功登录后其他使用同一目录的客户端也可能识别这一身份。星轨不会把任务发送给项目作者或 GitHub。登录和账号同步需要官方服务，外出访问还需要 Tailscale。
 - 已登录的电脑会复用本机 Codex 身份。发起登录时，星轨通过本机 `codex app-server` 请求官方 OAuth 页面或一次性设备码。密码只在 OpenAI 官方页面输入。凭据由 Codex 管理，星轨不读取 `auth.json` 正文，只检查文件属性以发现账号变化。官方登录和账号查询受本机 Codex 的配置及服务可用性影响。[Codex App Server 接口](https://learn.chatgpt.com/docs/app-server) 和 [Codex 登录说明](https://learn.chatgpt.com/docs/auth)。
 - 电脑主动切换账号会更改本机 Codex 认证。开始切换时撤销手机授权，即使随后取消也应重新检查设备列表。解除星轨关联会保留本机 Codex 的登录和历史。手机的附加验证使用临时独立的 `CODEX_HOME` 和内存凭据存储，只接受与电脑相同的账号及工作区。
 - 账号模式取 Codex 当前账号可见的对话列表，再核对记录创建者、工作区与可用的项目列表。账号归属不明或缺失时不向手机展示。只展示有符合条件任务的项目。没有匹配数据时可在电脑临时使用「本机全部」排查。

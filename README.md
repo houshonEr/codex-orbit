@@ -1,139 +1,61 @@
 # 星轨 · Codex Orbit
 
-在手机和电脑上跟进 Codex 的工作。按项目看正在处理的任务，点开一轮查看最新进展、最终回复、图片和文件改动。星轨运行在使用 Codex 的电脑上，手机通过私网只读访问。
+**在电脑上运行 Codex，在手机上看它做到哪一步。** 星轨把本机对话按项目整理成图文任务。正在做的事、最新回复、成果图片和改动文件，都可以点开查看。
 
-[下载 Windows 便携版](https://github.com/houshonEr/codex-orbit/releases/latest)　·　[快速上手](docs/quickstart.txt)　·　[数据与权限](docs/privacy.md)　·　[0.2.0 更新说明](docs/changes-0.2.0.md)
+**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/Codex-Orbit-0.2.1-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
 
-![示例电脑看板，包含项目、进行中的任务和最近完成的工作](docs/overview.webp)
+![电脑任务总览，按项目查看正在进行和最近完成的任务](docs/overview.webp)
 
-*本文中的界面截图均使用合成任务，未展示真实账号或项目记录。*
+*截图使用示例账号与模拟任务。星轨是独立开发的本地查看工具，与 OpenAI 无隶属关系。*
 
-## 三步开始
+## 第一次使用
 
-1. 在实际运行 Codex 的电脑上安装或更新 [Codex 桌面版](https://learn.chatgpt.com/docs/app/windows) 或支持账号接口的 Codex CLI。下载 Windows x64 便携包，解压后双击 `Orbit.exe`。已在运行旧版时请先退出旧版。
-2. 打开[电脑看板](http://127.0.0.1:43127/)。已用 ChatGPT 登录本机 Codex 时会自动关联。尚未登录时，点击「使用 ChatGPT 登录」，在 OpenAI 官方页面确认后回到看板。也可选「使用设备码登录」。星轨不会索要密码、令牌或 API Key。
-3. 点「当前账号」核对账号、工作区和记录数量。点项目卡片或左侧项目名查看任务。要在外查看，接着按下面的步骤授权手机。
+1. **在运行 Codex 的 Windows 电脑上解压。** 选择「全部解压」，进入 `Codex-Orbit` 文件夹，双击 `Orbit.exe`。浏览器会自动打开[本机看板](http://127.0.0.1:43127/)。不用安装 Python 或 Node.js。
+2. **关联你自己的账号。** 已用 ChatGPT 登录本机 Codex 时会自动关联。否则点「使用 ChatGPT 登录」，在 OpenAI 官方页面确认后返回。无需 GitHub 账号、API Key 或开发者提供的配置。
+3. **确认同步。** 点右上角「当前账号」，核对工作区。在本机 Codex 发起一轮对话，回到看板看它从「进行中」变为「已完成」，再点开最终回复。页面打开时默认每 4 秒检查一次。
 
-**同步范围**　星轨用本机 Codex 确认账号和工作区，自动显示这台电脑上能核实归属的项目和任务，包含可读的已归档记录。仅保存在其他电脑或云端的会话不会自动下载。没有所属任务的空项目和归属不明的旧记录不会提供给手机。电脑可临时选择「本机全部」检查其他账号或旧版历史，刷新后恢复默认范围。[Codex App Server 接口说明](https://learn.chatgpt.com/docs/app-server)。
+> **能看到哪些任务？** 星轨显示当前账号和工作区在这台电脑上可核实归属的历史与新任务。登录不会从云端或其他电脑下载全部记录。新电脑首次登录后可能显示空看板。要创建任务，请使用 [Windows 桌面应用](https://learn.chatgpt.com/docs/app/windows) 或 [Codex CLI](https://developers.openai.com/codex/cli/)。
 
-<details>
-<summary>查看电脑登录界面和账号操作说明</summary>
+### 选择下载包
 
-![通过官方页面或设备码关联本机 Codex 的入口](docs/login.webp)
+| 下载 | 适用情况 |
+| --- | --- |
+| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/Codex-Orbit-0.2.1-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
+| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/Codex-Orbit-0.2.1-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
+| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/Codex-Orbit-0.2.1-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
 
-- 仅在 OpenAI 官方页面登录。设备码有效期有限，只使用自己刚发起的代码，切勿转发。[官方登录帮助](https://learn.chatgpt.com/docs/auth)。
-- 「解除关联」会关闭手机访问，保留电脑上的 Codex 登录和历史。可在原页面重新关联。
-- 「切换账号」会改变这台电脑的 Codex 登录。进入确认流程后按界面提示操作。开始切换时会撤销手机授权，取消登录后也请核对手机列表。
-- 浏览器无法完成回调时，检查系统默认浏览器能否访问本机地址，或试用设备码。部分工作区会限制设备码登录。
-</details>
+两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/SHA256SUMS.txt) 核对文件。升级时先从系统托盘退出旧版，再解压到新文件夹。
 
-## 手机离开家里的 Wi-Fi 后怎么用
+## 在手机上接着看
 
-| 查看任务 | 跟进新消息 | 阅读结果 |
+| 看正在做什么 | 找到新进展 | 复核最终结果 |
 | --- | --- | --- |
-| ![手机任务总览](docs/phone.webp) | ![未读更新及之前的消息](docs/updates.webp) | ![任务结果、活动分布和改动文件](docs/reply.webp) |
+| ![手机任务总览](docs/phone.webp) | ![最近更新和未读进展](docs/updates.webp) | ![任务详情、回复和改动文件](docs/reply.webp) |
 
-### 外出访问
+**外出或使用移动网络**　电脑和手机安装 [Tailscale](https://tailscale.com/download) 并连接同一账号。在电脑看板点「手机访问 → 外出访问」，找到自己的手机，确认授权后用手机扫码。出门前关闭手机 Wi-Fi 试一次。
 
-1. 在电脑和手机安装 [Tailscale](https://tailscale.com/download)，两端用同一 Tailscale 账号登录并连接。这一步用于建立私网连接，和上面的 Codex 登录分别管理。
-2. 在电脑星轨点「手机访问 → 外出访问」。找到自己的手机并点「授权」。选择下表中的验证方式，点「确认授权」。
-3. 用手机扫码，或用手机浏览器打开电脑给出的外出地址并收藏。iPhone 可以通过 Safari 的分享菜单添加到主屏幕。
-4. 连接移动网络后保持 Tailscale 在线，再次打开收藏的外出地址，点「进入任务看板」或按提示完成验证。手机不能使用电脑的 `127.0.0.1` 地址。
+**只在家里临时查看**　两端连接同一可信局域网，在「手机访问 → 同一局域网」生成一次性配对码。此模式使用明文 HTTP，请勿在公共网络使用。
 
-| 验证方式 | 手机端操作 |
+电脑要开机、联网且未休眠，星轨要保持运行。外出访问还要保持两端 Tailscale 在线。手机可查看任务，不能远程执行命令。请勿将看板端口开放到公网。
+
+[设置手机访问、验证连接与撤销设备](docs/guide.md#手机访问)
+
+## 用它做什么
+
+- **按项目跟进**　「项目一览」汇总各项目的任务和配图。铃铛优先显示未读进展、待答复问题和最终结果。
+- **回看每一轮**　从「任务记录」筛选状态、日期和图片。按 `Ctrl+K` 搜索请求、回复和文件名，点书签保存常看的任务。
+- **核对改动**　在任务详情查看原始请求、进展、文件和同一对话。两张以上图片支持「双图对照」。活动图反映事件次数，文件统计取自成功的补丁记录。
+- **从桌面切到手机**　外出访问开启后，在任务详情点手机图标。已授权的手机扫码即可打开这一轮。
+
+## 遇到问题
+
+| 现象 | 先检查这里 |
 | --- | --- |
-| 信任此设备 | 适合自己单独使用的手机。核实已批准的 Tailscale 设备后，点一下进入看板 |
-| 同时验证 ChatGPT | 设备身份通过后，登录看板还需通过 OpenAI 设备码核对相同账号和工作区。回到手机浏览器后继续。验证在独立临时环境完成，电脑不切换账号 |
+| 解压后找不到 `Orbit.exe` | 可能下载了源码。使用上方 Windows 完整版链接。 |
+| 未找到 Codex 或组件校验失败 | 把完整版全部解压到新目录，保留 `runtime`，不要混用旧文件。 |
+| 登录后没有任务 | 核对「当前账号」、工作区和本机数据目录，再在这台电脑的 Codex 中开始一轮对话。 |
+| 手机打不开 | 请使用电脑生成的手机地址。手机里的 `127.0.0.1` 指向手机自己。检查电脑休眠和两端网络。 |
 
-电脑必须开机、联网、保持清醒，并持续运行星轨和 Tailscale。可以关闭电脑浏览器。插电时可在「同步设置」中按需开启 1、4、8 或 12 小时的「临时保持唤醒」。屏幕仍能熄灭。断电、到时或退出程序会结束保持唤醒，合盖或手动睡眠可能中断访问。
+[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-0.2.1.md)
 
-手机会话最长 8 小时。退出手机会话或重启星轨后可重新进入，之前批准的外出设备会保留。要取消设备权限，在电脑的「外出访问」中撤销该设备或关闭全部外出访问。更换账号、工作区或重新注册设备后应重新核对授权。
-
-**从电脑接着看同一轮任务**　外出访问启用后，在电脑的「当前账号」范围打开任意任务，点右上角手机图标。用已授权的手机扫码，登录后会直接打开这一轮。可以将这条链接加入个人书签。链接仅用于定位，不包含凭据，也不会为新设备授予权限。
-
-外出网址是 HTTP 私网地址，网络传输由 [Tailscale 隧道](https://tailscale.com/security) 加密。网页本身没有 HTTPS 证书。星轨只对已批准且身份匹配的设备提供服务。请勿将端口转发到公网或通过公共代理访问。
-
-### 同一可信局域网内临时配对
-
-在电脑「手机访问 → 同一局域网」选择与手机同网段的网卡，点「开启访问并生成二维码」。扫码或输入六位配对码，5 分钟内可用一次，连续输错 6 次失效。每台设备会话最长 8 小时。电脑「关闭访问」撤销全部局域网配对，重启星轨也需要重新配对。此模式下 HTTP 传输未加密，请只在可信局域网中使用。
-
-## 日常操作
-
-| 需要做什么 | 从这里进入 |
-| --- | --- |
-| 查看各项目当前进展 | 「任务总览」按状态展示最近工作。「项目一览」汇总每个项目的任务和配图 |
-| 查看离开期间的变化 | 点铃铛查看「最近更新」，优先显示未读的公开进度、待答复问题和最终结果。每轮保留一条最新更新 |
-| 查找历史或收藏 | 「任务记录」按项目、状态、时间或图片筛选，支持列表和卡片。点书签加入「我的收藏」 |
-| 搜索任务内容 | 按 `Ctrl+K` 或 `/` 搜索请求、进度、回复和文件名，空格可组合多个词 |
-| 复核结果 | 点开任务，查看原始请求、完整回复、成果路径、同一对话其他轮次。通过「进展」定位公开说明，通过「文件」看文件夹和补丁统计 |
-| 对比图片 | 点图片角标打开图集，支持滑动、拖动和双指缩放。两张以上可选「双图对照」，切换 A / B 并拖动中线 |
-| 暂停自动同步 | 打开「同步设置」。可手动立即同步。自动同步默认在页面可见时每 4 秒检查一次，返回页面会重新核对连接 |
-| 退出程序 | 右键 Windows 通知区域的星轨图标，选择「退出星轨」。也可在电脑的「同步设置」选择「停止本地服务」 |
-
-页面关闭后不会发送系统推送。再次打开时会根据上次已读标记显示更新。收藏和已读状态按浏览器及查看范围保存。程序不会修改防火墙或自行设置开机启动。
-
-首次访问会加载当前范围的任务列表。后续检查中，无变化时省去列表正文。相邻版本匹配且能节省流量时只传输变化的任务和排序信息。切换账号或版本不连续时会重新核对权限并获取完整列表。图片和任务详情按需载入。
-
-## 如何解读图文记录
-
-- 每轮有公开用户请求的主对话计为一项任务。后台代理和附属会话会跳过。无法归类的任务单独分组。已有后续轮次或 90 分钟无可见活动的运行记录会标为「待确认」。
-- 「已完成」表示该轮已结束，目标是否达成请看最终回复。短标题和摘要由本地规则提取，可能省略语境。活动柱高反映公开进展、命令和补丁的事件次数，不估算完成百分比。
-- 增删行只累计成功的 `fileChange` 补丁。终端写文件和外部工具操作可能没有补丁。多次修改会逐次累计，和 Git 净变化可能不同。
-- 可用图片取自当前仍在项目中的文件，优先显示成果图，其次是过程图和输入图。外部链接、已删除或越界的文件不提供预览。重名文件若被覆盖会显示当前内容。无实图时缩略图可能使用标有「示意图」的类型插画。
-- 星轨是独立的本地查看工具，依赖当前 Codex 的接口和存储格式。界面只提供受限的查看能力。记录里仍可能含有敏感信息，授权前请阅读[数据与权限](docs/privacy.md)。
-
-## 常见问题
-
-| 现象 | 处理方式 |
-| --- | --- |
-| 没有找到 Codex | 确认桌面版或 CLI 已更新。自定义安装可将 `ORBIT_CODEX_PATH` 指向可信的原生 Codex 可执行文件 |
-| 明明有任务但数量较少 | 在「当前账号」核对工作区，确认星轨和 Codex 使用相同的 `CODEX_HOME`。电脑「本机全部」可帮助核对历史归属 |
-| 外出地址打不开 | 确认电脑没有休眠、程序仍运行，两端 Tailscale 均已连接。检查当前手机仍在批准名单，再使用电脑显示的最新地址。若单位有网络策略，请遵守管理员的访问规则 |
-| 网页提示访问失效 | 检查电脑的 Codex 登录、工作区和手机授权。会话过期时重新进入。手机更换 Tailscale 身份或重新安装后可能需要重新授权 |
-| 局域网二维码无法打开 | 检查网卡、访客隔离、可信网络和配对码时限。不要关闭系统防火墙 |
-| 默认地址被占用 | 再次启动时优先复用已运行的星轨。默认端口由其他程序占用时可能使用备用端口，以实际打开的地址为准 |
-
-## 从源码运行
-
-以下命令适用于项目根目录的 PowerShell。已在 Windows 11 x64、Python 3.12、Node.js 26 上验证。Windows 便携版内置看板运行环境，仍需要电脑上的 Codex，外出访问另需 Tailscale。源码包含前端、服务端和合成用例。
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-npm ci
-npm run build
-.\.venv\Scripts\python.exe orbit.py
-```
-
-默认使用 `CODEX_HOME` 或 `~/.codex`，可用 `--home` 指定目录，`--port` 指定端口，`--no-browser` 禁用自动打开网页。Windows 便携版支持 `--no-tray` 隐藏通知区域图标。可按需通过 `ORBIT_TAILSCALE_PATH` 指定可信的 Tailscale CLI。
-
-`--local-only` 是兼容旧数据的手动启动参数，略过账号关联和外出访问，读取整个数据目录。**此模式下若再启用局域网配对，配对设备可看到全部本机记录。** 正常使用建议保持默认启动方式。
-
-前端开发时先在默认端口运行 `orbit.py --no-browser`，另开终端执行 `npm run dev`。开发服务绑定 `127.0.0.1:5173`。生产构建由本机服务提供静态文件，无需外部 CDN。
-
-## 验证与打包
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\.venv\Scripts\python.exe -m unittest discover -v
-npm run build
-npm run test:ui
-npm run test:soak -- 15 30 1500
-$env:ORBIT_STAGE = '1'
-.\.venv\Scripts\python.exe scripts\package.py
-.\.venv\Scripts\python.exe -m tests.portable
-```
-
-- `test:ui` 使用合成账号和任务，默认通过 Playwright 运行本机 Edge。覆盖跨尺寸布局、浏览器登录、账号隔离、双图对照、配对、重连与撤销。局域网用例在存在私有 IPv4 地址时临时绑定该地址。
-- WebKit 测试可先运行 `node node_modules/playwright-core/cli.js install webkit`，设 `$env:ORBIT_BROWSER = 'webkit'` 后再运行 `npm run test:ui`。WebKit 模拟不能代替真机和移动运营商网络实测。
-- `test:soak` 使用 Edge 和模拟私网。依次传入时长（分钟）、更新间隔（秒）和可选的额外历史轮数。测试在有限带宽、断网、拒绝访问、会话过期和重新进入的条件下检查手机能否收到正确进展与最终结果，同时记录完整和增量响应次数。
-- `ORBIT_TRAY_TEST=1` 额外测试 Windows 托盘。`ORBIT_NATIVE_LOGIN_TEST=1` 让便携版测试在空的独立目录请求官方登录网址，核对回调后取消，不会提交凭据。`ORBIT_PORTABLE_LAN_TEST=1` 可额外测试便携版的临时局域网配对。
-- 暂存构建写入 `build/orbit/candidate`。正式打包前退出同一输出路径中运行的程序，移除 `ORBIT_STAGE` 环境变量再运行打包命令。`release` 中包含便携包、源码包和 `SHA256SUMS.txt`。可用 `Get-FileHash -Algorithm SHA256 -LiteralPath <下载文件>` 核对文件。
-
-## 代码目录
-
-- `server/accounts.py`、`server/codex.py` 处理账号状态、官方登录和本机对话列表。
-- `server/source.py`、`server/board.py`、`server/tasks.py` 从本机记录生成图文任务、检索索引与更新摘要。
-- `server/httpd.py`、`server/remote.py`、`server/tailnet.py`、`server/proof.py` 处理本机、局域网和外出访问。
-- `web/src` 是 React 与 TypeScript 页面。`web/public` 包含图标和[原创插画](docs/artwork.md)。
-- `tests` 包含合成数据、单元测试、浏览器和便携版验证。`scripts` 提供 Windows 打包工具。
+在 [Issues](https://github.com/houshonEr/codex-orbit/issues) 反馈时请只附版本号、现象和脱敏后的复现步骤。请勿公开真实任务、账号、设备地址、二维码、登录链接或配置文件。

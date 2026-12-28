@@ -28,8 +28,15 @@ const notice: Record<string, string> = {
   preferences: '设备设置未能保存。请检查当前用户的文件权限。',
 }
 const failures: Record<string, [string, string]> = {
-  missing: ['未找到 Codex', '请在电脑上安装 Codex 桌面版或命令行工具，然后重新检测。'],
-  upgrade: ['需要更新 Codex', '当前版本缺少账号或历史记录接口，请更新电脑上的 Codex 再重试。'],
+  missing: [
+    '未找到 Codex',
+    '下载 Windows 完整版并全部解压，确保 Orbit.exe 和 runtime 文件夹放在一起。使用轻量版时，请先安装 Codex，再重新检测。',
+  ],
+  invalidRuntime: [
+    '登录组件校验失败',
+    '组件缺失或与这个版本不匹配。请退出星轨，把完整版重新下载并解压到新文件夹，然后打开其中的 Orbit.exe。',
+  ],
+  upgrade: ['需要更新 Codex', '当前版本缺少账号或历史记录接口。请更新本机 Codex，或使用星轨完整版。'],
   timeout: ['连接时间过长', '暂时没有收到 Codex 回复，请稍后重试。'],
   wrongHome: ['数据目录不一致', '请检查星轨和 Codex 是否使用了同一个 CODEX_HOME 目录。'],
   unavailable: ['暂时无法读取账号', '请确认电脑上可以正常打开 Codex，稍后再试。'],
@@ -196,14 +203,14 @@ export function SignIn({
               {state === 'unlinked' ? '关联本机 Codex' : '重新检测'}
             </button>
           )}
-          {(state === 'missing' || state === 'upgrade') && (
+          {['missing', 'upgrade', 'invalidRuntime'].includes(state) && (
             <a
-              href="https://learn.chatgpt.com/docs/app/windows"
+              href="https://github.com/houshonEr/codex-orbit/releases/latest"
               className="text-link"
               rel="noreferrer noopener"
               target="_blank"
             >
-              查看 Windows 官方安装说明 <ArrowUpRight size={15} />
+              查看 Windows 完整版 <ArrowUpRight size={15} />
             </a>
           )}
           {canLogin && (

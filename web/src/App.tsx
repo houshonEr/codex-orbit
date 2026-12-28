@@ -533,10 +533,16 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           ) : !board.tasks.length ? (
             <Empty
               icon={HardDrive}
-              title={board.mode === 'missing' ? '没有找到本机 Codex 记录' : '还没有可显示的任务'}
+              title={
+                feed.view
+                  ? '账号已关联，等待本机任务'
+                  : board.mode === 'missing'
+                    ? '没有找到本机 Codex 记录'
+                    : '还没有可显示的任务'
+              }
               text={
                 feed.view
-                  ? '暂时没有可核实归属于当前账号和工作区的记录。请在这台电脑上用 Codex 开始任务，或等待历史写入本机。'
+                  ? '在运行星轨的电脑上，用相同账号和工作区在 Codex 中发起一轮对话。仅保存在云端或其他电脑的记录不会自动下载。'
                   : '请在运行此服务的电脑上打开 Codex 并开始一项任务。使用自定义目录时，请检查 CODEX_HOME。'
               }
             >
@@ -545,9 +551,19 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
                 重新同步
               </button>
               {feed.view && !isMobile && (
-                <button className="text-link" onClick={() => setModal('account')}>
-                  查看账号与同步范围
-                </button>
+                <>
+                  <button className="text-link" onClick={() => setModal('account')}>
+                    查看账号与同步范围
+                  </button>
+                  <a
+                    href="https://learn.chatgpt.com/docs/app/windows"
+                    className="text-link"
+                    rel="noreferrer noopener"
+                    target="_blank"
+                  >
+                    安装 Windows 桌面应用
+                  </a>
+                </>
               )}
             </Empty>
           ) : !keyword && view === 'home' ? (

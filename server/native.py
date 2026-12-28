@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import subprocess
@@ -10,6 +11,34 @@ from pathlib import Path
 from typing import Literal
 
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+SERVER_VERSION = "0.180.0"
+SERVER_NAME = "codex-app-server.exe"
+SERVER_SHA256 = "18a9ac0a102050885511ed79ddf52617c18343a04a10887230f542ab410a4ccc"
+
+
+class InvalidRuntime(Exception):
+    """A bundled component was present but did not match the expected release."""
+
+
+def portable_server(app_dir: Path) -> Path | None:
+    """Use only the pinned, unmodified server next to the installed Windows application."""
+    directory = app_dir / "runtime"
+    server = directory / SERVER_NAME
+    try:
+        try:
+            directory.lstat()
+        except FileNotFoundError:
+            return None  # Lightweight edition
+        if directory.is_symlink() or directory.is_junction() or server.is_symlink():
+            raise InvalidRuntime()
+        if server.resolve(strict=True) != server or not server.is_file():
+            raise InvalidRuntime()
+        with server.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != SERVER_SHA256:
+                raise InvalidRuntime()
+        return server
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise InvalidRuntime() from exc
 
 
 def _binary(path: Path) -> Path | None:
@@ -66,6 +95,10 @@ def locate(name: Literal["codex", "tailscale"]) -> Path | None:
     if override:
         return _binary(Path(override).expanduser())
     windows = os.name == "nt"
+    if name == "codex" and windows and getattr(sys, "frozen", False):
+        bundled = portable_server(Path(sys.executable).resolve().parent)
+        if bundled:
+            return bundled
     filename = name + (".exe" if windows else "")
     if name == "tailscale" and windows:
         binary = _binary(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / filename)

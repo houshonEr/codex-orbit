@@ -16,11 +16,14 @@ from pathlib import Path
 
 from .accounts import LOGIN_TTL
 from .codex import CodexError, CodexProcess
-from .native import locate
+from .native import InvalidRuntime, locate
 
 
 def isolated_client(home: Path) -> CodexProcess:
-    program = locate("codex")
+    try:
+        program = locate("codex")
+    except InvalidRuntime as exc:
+        raise CodexError("invalidRuntime") from exc
     if not program:
         raise CodexError("missing")
     return CodexProcess(program, home, ephemeral=True)

@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import VERSION
 from .media import key, pathstr
-from .native import HIDDEN, child_environment
+from .native import HIDDEN, SERVER_NAME, child_environment
 from .text import clean, shorten
 
 ALLOWED = frozenset(
@@ -175,16 +175,20 @@ class CodexProcess:
         self._logins: queue.Queue[tuple[str, bool]] = queue.Queue(maxsize=8)
         self.updated = threading.Event()
         self.closing = threading.Event()
-        args = [
-            str(executable),
-            "app-server",
-            "--listen",
-            "stdio://",
-            "-c",
-            "analytics.enabled=false",
-            "-c",
-            "check_for_update_on_startup=false",
-        ]
+        # The official standalone server already runs the app-server subcommand.
+        args = [str(executable)]
+        if executable.name.casefold() != SERVER_NAME:
+            args.append("app-server")
+        args.extend(
+            [
+                "--listen",
+                "stdio://",
+                "-c",
+                "analytics.enabled=false",
+                "-c",
+                "check_for_update_on_startup=false",
+            ]
+        )
         if ephemeral:
             args.extend(["-c", 'cli_auth_credentials_store="ephemeral"'])
         env = child_environment()

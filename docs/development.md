@@ -1,0 +1,56 @@
+# 开发与构建
+
+只想查看自己的 Codex 任务时，直接使用 [Windows 便携包](https://github.com/houshonEr/codex-orbit/releases/latest)，按[图文教程](guide.md)操作即可。
+
+## 从源码运行
+
+以下命令适用于项目根目录的 PowerShell。已在 Windows 11 x64、Python 3.12、Node.js 26 上验证。源码运行和轻量版需要电脑上的兼容 Codex。完整版随附账号组件。外出访问另需 Tailscale。源码包含前端、服务端和合成用例。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm ci
+npm run build
+.\.venv\Scripts\python.exe orbit.py
+```
+
+默认使用 `CODEX_HOME` 或 `~/.codex`，可用 `--home` 指定目录，`--port` 指定端口，`--no-browser` 禁用自动打开网页。Windows 便携版支持 `--no-tray` 隐藏通知区域图标。可通过 `ORBIT_CODEX_PATH` 指定可信的官方原生可执行文件。该设置会覆盖完整版内置组件。可按需通过 `ORBIT_TAILSCALE_PATH` 指定可信的 Tailscale CLI。
+
+`--local-only` 是兼容旧数据的手动启动参数，略过账号关联和外出访问，读取整个数据目录。**此模式下若再启用局域网配对，配对设备可看到全部本机记录。** 正常使用建议保持默认启动方式。
+
+前端开发时先在默认端口运行 `orbit.py --no-browser`，另开终端执行 `npm run dev`。开发服务绑定 `127.0.0.1:5173`。生产构建由本机服务提供静态文件，无需外部 CDN。
+
+## 验证与打包
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\.venv\Scripts\python.exe -m unittest discover -v
+npm run build
+npm run test:ui
+npm run test:soak -- 15 30 1500
+$env:ORBIT_STAGE = '1'
+.\.venv\Scripts\python.exe scripts\package.py --with-codex
+.\.venv\Scripts\python.exe -m tests.portable
+```
+
+- `test:ui` 使用合成账号和任务，默认通过 Playwright 运行本机 Edge。覆盖跨尺寸布局、浏览器登录、账号隔离、双图对照、配对、重连与撤销。局域网用例在存在私有 IPv4 地址时临时绑定该地址。
+- WebKit 测试可先运行 `node node_modules/playwright-core/cli.js install webkit`，设 `$env:ORBIT_BROWSER = 'webkit'` 后再运行 `npm run test:ui`。WebKit 模拟不能代替真机和移动运营商网络实测。
+- `test:soak` 使用 Edge 和模拟私网。依次传入时长（分钟）、更新间隔（秒）和可选的额外历史轮数。测试在有限带宽、断网、拒绝访问、会话过期和重新进入的条件下检查手机能否收到正确进展与最终结果，同时记录完整和增量响应次数。
+- `ORBIT_TRAY_TEST=1` 额外测试 Windows 托盘。`ORBIT_NATIVE_LOGIN_TEST=1` 让便携版测试在空的独立目录请求官方登录网址，核对回调后取消，不会提交凭据。`ORBIT_PORTABLE_LAN_TEST=1` 可额外测试便携版的临时局域网配对。
+- 暂存构建写入 `build/orbit/candidate`。正式打包前退出同一输出路径中运行的程序，移除 `ORBIT_STAGE` 环境变量再运行打包命令。`release` 中包含完整与轻量便携包、源码包和 `SHA256SUMS.txt`。可用 `Get-FileHash -Algorithm SHA256 -LiteralPath <下载文件>` 核对文件。
+
+## 完整版中的官方组件
+
+- 使用 --with-codex 时，构建脚本从 [OpenAI 官方发行页](https://github.com/openai/codex/releases/tag/rust-v0.180.0) 获取 Windows x64 Codex App Server 0.180.0。脚本验证上游压缩包、程序和许可文件的固定 SHA-256。程序按原样放在 runtime 目录，保留原数字签名，并附上 Codex 的 LICENSE、NOTICE 与 Ratatui 许可。星轨程序本身未签名。
+- 构建时缓存放在 build/orbit/rust-v0.180.0，已核实摘要的文件可重复使用。省略 --with-codex 只生成轻量版和源码包，不会获取账号组件。只需要重建文档和压缩包时可加 --archives-only，但需先有对应版本的 Orbit.exe。
+- 同一份 [guide.md](guide.md) 会通过 scripts/guide.mjs 生成便携包内的离线 HTML，文档图片来自合成用例。请勿将真实账号截图放入 docs。
+- 完整版的独立账号组件使用本地标准输入输出通信。轻量版优先寻找原生 Codex 可执行文件。二者都只开放本项目所需的固定接口，网页版不提供通用 RPC 转发。
+- 修改组件版本时，请同时更新 server/native.py 与 scripts/runtime.py 中的版本和摘要，核对上游许可证，重新执行独立目录的官方登录测试、账号切换和历史归属测试。
+
+## 代码目录
+
+- `server/accounts.py`、`server/codex.py` 处理账号状态、官方登录和本机对话列表。
+- `server/source.py`、`server/board.py`、`server/tasks.py` 从本机记录生成图文任务、检索索引与更新摘要。
+- `server/httpd.py`、`server/remote.py`、`server/tailnet.py`、`server/proof.py` 处理本机、局域网和外出访问。
+- `web/src` 是 React 与 TypeScript 页面。`web/public` 包含图标和[原创插画](artwork.md)。
+- `tests` 包含合成数据、单元测试、浏览器和便携版验证。`scripts` 提供 Windows 打包工具。
