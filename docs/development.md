@@ -35,6 +35,8 @@ $env:ORBIT_STAGE = '1'
 
 - `test:ui` 使用合成账号和任务，默认通过 Playwright 运行本机 Edge。覆盖跨尺寸布局、浏览器登录、账号隔离、双图对照、配对、重连与撤销。局域网用例在存在私有 IPv4 地址时临时绑定该地址。
 - `npm run test:mission` 可单独验证活动图、计划、摘要、项目时间轴和跨轮对比。这个用例已包含在 `test:ui` 里。
+- `npm run test:projects` 验证项目资料、里程碑、版本演进、改动检索、报告下载、夜间小屏和目录监控。`node tests/recap.mjs` 验证离开期间的更新、暂停与恢复、授权手机和已读状态。两者都包含在 `test:ui`。
+- `tests/test_projects.py` 验证项目隔离、资料持久化、导出内容和格式。`tests/test_watch.py` 使用临时目录验证旧库升级、授权范围、图片覆盖、磁盘余量和重新检查。Windows PDF 导出使用 Pillow 和本机中文字体，A4 图像分页。没有中文字体时可用 HTML 从浏览器打印。
 - `npm run test:archive` 在临时环境中验证同名覆盖、版本回放、三种对比方式、手机省流量模式、补图、删除和导出，已包含在 `test:ui` 中。运行 `.\.venv\Scripts\python.exe -m tests.archive_fixture` 可手动查看模拟画廊，输入 `stop` 退出。后台采集与跨账号隔离的回归用例在 `tests/test_archive.py`。
 - 要查看示例项目，先运行 `npm run build`，再运行 `.\.venv\Scripts\python.exe -m tests.showcase`。打开终端打印的回环地址，选择「星图工作室 → 跨轮对比」即可查看两版星图。输入 `stop` 并回车后释放临时目录。演示进程使用合成账号、临时数据库和生成的图片，不读取本机任务。
 - WebKit 测试可先运行 `node node_modules/playwright-core/cli.js install webkit`，设 `$env:ORBIT_BROWSER = 'webkit'` 后再运行 `npm run test:ui`。WebKit 模拟不能代替真机和移动运营商网络实测。
@@ -55,6 +57,7 @@ $env:ORBIT_STAGE = '1'
 - `server/accounts.py`、`server/codex.py` 处理账号状态、官方登录和本机对话列表。
 - `server/source.py`、`server/board.py`、`server/tasks.py` 从本机记录生成图文任务、检索索引与更新摘要。
 - `server/archive.py` 对当前账号可见的图片建立独立版本和去重存储。通过 `web/src/Archive.tsx` 查看版本，`Gallery.tsx` 负责对比，`Storage.tsx` 提供本机管理。归档位于用户设置目录，严禁纳入发布包。
+- `server/watch.py` 轮询明确添加的项目目录，`server/profiles.py` 保存项目资料与里程碑，`server/reports.py` 和 `server/report_pdf.py` 从当前可见的任务和成果快照生成报告。工作台界面在 `web/src/Projects.tsx`、`ProjectProfile.tsx` 和 `ProjectPanels.tsx`。
 - `server/brief.py` 提取摘要和计划进度。`web/src/Mission.tsx` 按本地日期统计任务，`web/src/Evolution.tsx` 显示项目时间轴并按需读取两轮详情。
 - `server/httpd.py`、`server/remote.py`、`server/tailnet.py`、`server/proof.py` 处理本机、局域网和外出访问。
 - `web/src` 是 React 与 TypeScript 页面。`web/public` 包含图标和[原创插画](artwork.md)。

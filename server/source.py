@@ -96,13 +96,14 @@ def metadata(db, home: Path):
         if isinstance(value, dict) and value.get("projectId") in aliases:
             value["projectId"] = aliases[value["projectId"]]
     detached = set(legacy.get("projectless-thread-ids") or [])
-    projects, by_root = {}, {}
+    projects, by_root, directories = {}, {}, {}
     for p in sorted(project_rows, key=lambda p: p["position"] or 0):
         if p.get("id") and p.get("name"):
             projects[p["id"]] = {"id": key(p["id"]), "name": clean(p["name"])}
     for row in roots:
         if row["path"] and row["project_id"] in projects:
             by_root[as_key(row["path"])] = row["project_id"]
+            directories.setdefault(row["project_id"], set()).add(Path(pathstr(row["path"])))
     for pid, info in (legacy.get("local-projects") or {}).items():
         if not isinstance(info, dict):
             continue
@@ -112,6 +113,8 @@ def metadata(db, home: Path):
         if pid in projects:
             for root in info.get("rootPaths") or []:
                 by_root.setdefault(as_key(root), pid)
+                if by_root[as_key(root)] == pid:
+                    directories.setdefault(pid, set()).add(Path(pathstr(root)))
 
     indexed = (
         rows(
@@ -139,7 +142,7 @@ def metadata(db, home: Path):
         r["archived"] = bool(r["archived"])
         r["owner"] = account_key(r.pop("creator_user_id"), r.pop("creator_account_id"))
         threads[r["id"]] = r
-    return projects, by_root, assigns, detached, threads
+    return projects, by_root, assigns, detached, threads, directories
 
 
 def assign(thread, projects, by_root, assignments, detached):
@@ -318,6 +321,7 @@ def from_log(path: Path, cwd: str) -> list[Turn]:
 class Reader:
     def __init__(self, home: Path):
         self.home = home
+        self.roots: dict[str, Path] = {}
         self.cache, self.logs, self.headers = {}, {}, {}
         self.checked = -100.0
 
@@ -346,7 +350,7 @@ class Reader:
                 db.execute("BEGIN")
             if hist:
                 hist.execute("BEGIN")
-            projects, by_root, assignments, detached, threads = metadata(db, self.home)
+            projects, by_root, assignments, detached, threads, directories = metadata(db, self.home)
             if not db or not cols(db, "threads"):
                 for tid, paths in self.logs.items():
                     path = next(iter(paths.values()))
@@ -453,6 +457,15 @@ class Reader:
                 if turns:
                     groups.append((thread, sorted(turns.values(), key=lambda turn: turn.start)))
             self.cache = new
+            # Keep paths private. Only expose a single unambiguous root to the
+            # opt-in local collector, never infer a common ancestor of unrelated paths.
+            paths = {projects[pid]["id"]: roots for pid, roots in directories.items() if pid in projects}
+            codes = set(paths)
+            for thread, _ in groups:
+                project = thread["project"]
+                if project != OTHER and project not in codes:
+                    paths.setdefault(project, set()).add(Path(pathstr(thread["cwd"])))
+            self.roots = {k: next(iter(v)) for k, v in paths.items() if len(v) == 1}
             return (
                 list(projects.values()),
                 groups,

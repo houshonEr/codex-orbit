@@ -13,9 +13,9 @@ import zipfile
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
-from . import VERSION
+from . import VERSION, report_pdf, reports
 from .accounts import Accounts
 from .archive import StoredPhoto
 from .board import Board, encode_json
@@ -435,19 +435,59 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, page.encode("utf8"), "text/html; charset=utf-8")
         return self.error("此设备未获授权或已断开。请在电脑上检查外出访问设置。", 403)
 
-    def _export_archive(self, snapshot, current):
+    def _report(self, snapshot, project, query, current):
+        options = dict(parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=5))
+        if set(options) != {"view", "format", "range", "images", "files"}:
+            return self.error("报告选项不完整。")
+        if options["view"] != snapshot.manifest.get("view", "") or snapshot.manifest.get("warning"):
+            return self.error("请重新同步任务。", 409)
+        fmt = options["format"]
+        if fmt not in reports.MIME or (fmt == "zip" and not self.server.local):
+            return self.error("此格式不可用。", 404)
+        try:
+            report = reports.Report(
+                snapshot,
+                project,
+                options["range"],
+                images=options["images"] == "1",
+                files=options["files"] == "1",
+            )
+            if fmt == "zip":
+                return self._export_archive(snapshot, current, report)
+            if fmt == "html":
+                data = report.html().encode()
+            elif fmt == "md":
+                data = report.markdown().encode()
+            else:
+                data = report_pdf.render(report, current)
+        except ValueError as exc:
+            return self.error(str(exc))
+        if not current():
+            return self.error("访问权限已更改。", 401)
+        return self.reply(
+            200,
+            data,
+            reports.MIME[fmt],
+            headers={"Content-Disposition": f'attachment; filename="Orbit-report.{fmt}"'},
+        )
+
+    def _export_archive(self, snapshot, current, report=None):
         """Stream a portable export without writing a second copy of the archive to disk."""
         self.send_response(200)
         for name, value in WEB_HEADERS.items():
             self.send_header(name, value)
         self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Disposition", 'attachment; filename="Orbit-archive.zip"')
+        name = "Orbit-report.zip" if report else "Orbit-archive.zip"
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
         try:
             with zipfile.ZipFile(self.wfile, "w") as bundle:
+                if report:
+                    report.bundle(bundle, current)
+                    return
                 index = []
                 files = set()
                 for image in snapshot.manifest["archive"]["items"]:
@@ -481,7 +521,14 @@ class Handler(BaseHTTPRequestHandler):
             and app.archiving
             and not machine
             and path
-            in ("/api/archive/settings", "/api/archive/save", "/api/archive/remove", "/api/archive/import")
+            in (
+                "/api/archive/settings",
+                "/api/archive/save",
+                "/api/archive/remove",
+                "/api/archive/import",
+                "/api/archive/watch",
+                "/api/project/edit",
+            )
         )
         if post and path != "/api/search" and not manage:
             return self.error("接口不存在", 404)
@@ -527,14 +574,39 @@ class Handler(BaseHTTPRequestHandler):
                 if not current() or not app.board.archive or snapshot.manifest.get("warning"):
                     return self.error("资料已变化，请刷新重试。", 409)
                 try:
-                    app.board.archive.change(snapshot, path.rsplit("/", 1)[1], body)
+                    if path == "/api/project/edit":
+                        result = app.board.profiles.change(snapshot, body)
+                    else:
+                        result = app.board.archive.change(snapshot, path.rsplit("/", 1)[1], body)
                 except ValueError as exc:
                     return self.error(str(exc))
                 except (OSError, sqlite3.Error):
                     return self.error("无法保存更改，请检查磁盘空间和图像是否可读。", 503)
-            return self.json({"ok": True})
+            return self.json(result or {"ok": True})
         if post:
             return self.json(snapshot.search(term))
+        report = re.fullmatch(r"/api/project/([a-f0-9]{24}|unassigned)/report", path)
+        if report:
+            return self._report(snapshot, report[1], query, current)
+        project = re.fullmatch(r"/api/project/([a-f0-9]{24}|unassigned)/files", path)
+        if project:
+            if not any(p["id"] == project[1] for p in snapshot.manifest["projects"]):
+                return self.error("找不到这个项目。", 404)
+            entries = [
+                {"task": d["id"], "changes": d["changes"]}
+                for d in snapshot.details.values()
+                if d["project"] == project[1] and d["changes"]
+            ]
+            content = encode_json({"entries": entries})
+            if not current():
+                return self.error("访问权限已变化。", 401)
+            if len(content) > 1200 and accepts_gzip(self.headers.get("Accept-Encoding", "")):
+                return self.reply(
+                    200,
+                    gzip.compress(content, compresslevel=3, mtime=0),
+                    headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+                )
+            return self.reply(200, content)
         if scope and path == "/api/archive/export" and local and "archive" in snapshot.manifest:
             if query != "view=" + scope.stamp:
                 return self.error("当前账号已切换，请刷新。", 409)

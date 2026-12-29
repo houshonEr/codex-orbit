@@ -1,0 +1,477 @@
+:root {
+  --contrast: #fffdf6;
+}
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #14221f;
+  --card: #1c2e2a;
+  --sidebar: #182824;
+  --surface: #233732;
+  --ink: #eee9d7;
+  --teal: #9edbc8;
+  --forest: #bde7d7;
+  --green: #7dd4ae;
+  --soft-green: #223f36;
+  --orange: #f3b57d;
+  --muted: #b0bfb2;
+  --faint: #9baea2;
+  --line: #354c44;
+  --edge: #4a6259;
+  --contrast: #122723;
+  --highlight: #345f50;
+  --rule-dark: #425d52;
+  --amber-bg: #42352a;
+
+  ::selection {
+    color: var(--contrast);
+    background: var(--orange);
+  }
+  :where(*) {
+    scrollbar-color: var(--edge) transparent;
+  }
+  :is(button, a, summary, input):focus-visible,
+  .select-input:has(:focus-visible) {
+    outline-color: var(--orange);
+  }
+  .icon-btn,
+  .sidebar,
+  .prose,
+  .request,
+  .task-brief dl,
+  .task-plan p,
+  .result-summary ul,
+  .hero h1,
+  .card-core h3,
+  .project-summary h3,
+  .gate-caption strong {
+    color: var(--ink);
+  }
+  .icon-btn:hover:not(:disabled),
+  .account-btn:hover,
+  .task.row:has(.stretch:hover),
+  .update-item:hover,
+  .update-item:focus-visible,
+  .thread-list button[aria-current],
+  .thread-list button:hover,
+  .folders button:hover,
+  .main-nav button:not([aria-current]):hover {
+    background: var(--surface);
+    color: var(--forest);
+  }
+  .icon-btn.save.marked,
+  .icon-btn.save:hover,
+  .account-btn.all,
+  .evo-labels b,
+  .evo-count span,
+  .task-brief .brief-attention dt,
+  .evo-files small,
+  .stop-service,
+  .confirm,
+  .form-error,
+  .diff em,
+  .device-controls .revoke,
+  .gate-caption > span,
+  .update-meta .news-kind:is(.failed, .question, .interrupted) {
+    color: var(--orange);
+  }
+  .primary {
+    color: var(--contrast);
+  }
+  .primary:hover:not(:disabled) {
+    background: var(--forest);
+    border-color: var(--forest);
+  }
+  .primary.danger {
+    background: var(--orange);
+    border-color: var(--orange);
+  }
+  .primary.danger:hover:not(:disabled) {
+    background: #ffd0a2;
+    border-color: #ffd0a2;
+  }
+  .secondary:hover:not(:disabled),
+  .device-btn:hover,
+  .select-input:hover,
+  .tool-btn:hover,
+  .tool-btn[aria-pressed='true'],
+  .storage-setting:hover,
+  .folder-row:hover,
+  .folder-row[aria-pressed='true'] {
+    background: var(--soft-green);
+    border-color: var(--teal);
+    color: var(--forest);
+  }
+  .device-btn,
+  .scope-list button:hover,
+  .verification-code,
+  .pair-panel input,
+  .load-more:hover,
+  .search-input:focus-within,
+  .search-input kbd,
+  .change-link:hover {
+    border-color: var(--edge);
+  }
+  .hero,
+  .side-title,
+  .sync-state,
+  .power-control,
+  .trace,
+  .task-plan,
+  .result-summary,
+  .live-update,
+  .task-plan h3 + p,
+  .image-tiles button,
+  .delivery-files > div,
+  .changes li,
+  .timeline > li::before,
+  .pulse-paper > button + button,
+  .task.row + .row,
+  .tile .card-tail,
+  .project-card footer,
+  .activity-paper p,
+  .update-item,
+  .update-item .cover,
+  .gate-panel,
+  .device-item,
+  .snap-entry,
+  .evo-facts,
+  .counters button + button::before,
+  .vault-principles {
+    border-color: var(--line);
+  }
+  .topbar,
+  .mobile-nav {
+    background: color-mix(in srgb, var(--paper) 97%, transparent);
+  }
+  dialog::backdrop {
+    background: #06100ecc;
+  }
+  .toast,
+  .main-nav button[aria-current] {
+    color: var(--ink);
+    background: var(--highlight);
+  }
+  .main-nav button[aria-current] svg,
+  .main-nav button[aria-current] small {
+    color: var(--forest);
+  }
+  .news-btn b {
+    background: var(--orange);
+    color: var(--contrast);
+  }
+  .unread-mark,
+  .update-item.unread .news-kind::before {
+    background: var(--orange);
+  }
+  .date,
+  .date svg,
+  .main-nav small,
+  .folders small,
+  .side-title,
+  .side-title small,
+  .gate-form > p:not(.form-error),
+  .notice svg,
+  .about-note svg,
+  .search-input,
+  .search-input input::placeholder,
+  .count,
+  .toggle button,
+  .project-label,
+  .excerpt,
+  .row .excerpt,
+  .counters span,
+  .card-data,
+  .requests summary,
+  .activity-legend,
+  .update-meta,
+  .update-item p,
+  .evo-copy p,
+  .evo-columns p,
+  .start-bin,
+  .activity-totals,
+  .pulse-title,
+  .pulse-paper time,
+  .scope-list small,
+  .gate-caption p,
+  .device-policy > p,
+  .remote-intro p,
+  .outside-entry p,
+  .device-item p,
+  .device-subhead span,
+  .archive-unavailable,
+  .archive-search,
+  .vault-principles {
+    color: var(--muted);
+  }
+  .search-input kbd,
+  .row .go,
+  .card-tail .save,
+  .changes li > svg,
+  .pulse-paper > button > svg,
+  .task-plan p > svg {
+    color: var(--faint);
+  }
+  .theme-btn,
+  .prose a,
+  .prose .file-ref,
+  .mini-trace,
+  .trace-chart,
+  .update-meta .news-kind,
+  .mobile-nav button[aria-current],
+  .live-section .count,
+  .toggle button[aria-pressed='true'] {
+    color: var(--teal);
+  }
+  .mini-trace:hover {
+    color: var(--forest);
+  }
+  .toggle button[aria-pressed='true'] {
+    background: var(--highlight);
+    color: var(--ink);
+  }
+  .switch {
+    background: #537066;
+  }
+  .switch[aria-checked='true'] {
+    background: var(--green);
+  }
+  .switch[aria-checked='true'] i {
+    background: var(--contrast);
+  }
+  .host-icon,
+  .count,
+  .side-title small,
+  .toggle,
+  .search-input,
+  .storage-setting,
+  .gate-icon,
+  .updates-summary,
+  .news-earlier,
+  .result-summary,
+  .live-update,
+  .task-plan,
+  .prose pre,
+  .prose code,
+  .prose blockquote,
+  .trace,
+  .activity-overview,
+  .evo-preview,
+  .vault-principles,
+  .project-files,
+  .recent-art > div:last-child button {
+    background: var(--surface);
+    border-color: var(--line);
+  }
+  .select-input,
+  .tool-btn,
+  .scope-list button,
+  .search-input kbd,
+  .quiet,
+  .folder-chart {
+    background: var(--card);
+    color: var(--muted);
+    border-color: var(--line);
+  }
+  .project-live,
+  .live-dot,
+  .host-icon i {
+    background: var(--green);
+  }
+  .folders button[aria-current],
+  .live-section .count,
+  .live-update.running,
+  .update-item.unread,
+  .query-chip,
+  .scope-list button.selected,
+  .outside-entry,
+  .remote-intro,
+  .power-control.on,
+  .task-archive,
+  .evo-date .secondary,
+  .live .evo-entry {
+    background: var(--soft-green);
+    border-color: var(--rule-dark);
+  }
+  .update-item.unread:hover {
+    background: var(--highlight);
+  }
+  .outside-entry .copy-url {
+    background: var(--card);
+    border-color: var(--edge);
+  }
+  .archive-warning,
+  .archive-baseline,
+  .vault-confirm,
+  .snap-import,
+  .warn,
+  .timeline .timeline-tag,
+  .evo-labels b {
+    background: var(--amber-bg);
+    color: var(--orange);
+    border-color: #594b3b;
+  }
+  .status,
+  .status.running,
+  .glyph.running,
+  .status.done,
+  .glyph.done {
+    color: var(--green);
+    background: var(--soft-green);
+  }
+  .status.done,
+  .glyph.done {
+    color: #b6d3bc;
+    background: #2a4136;
+  }
+  :is(.status, .glyph):is(.interrupted, .unknown) {
+    color: #f0c98c;
+    background: var(--amber-bg);
+  }
+  :is(.status, .glyph).failed {
+    color: #ffb397;
+    background: #4d312a;
+  }
+  .hero,
+  .gate-art {
+    background-color: #192e29;
+  }
+  .gate-page {
+    background: radial-gradient(ellipse at 60% 50%, var(--surface), var(--paper) 74%);
+  }
+  .hero::after {
+    background-image:
+      linear-gradient(#91bea912 1px, transparent 1px), linear-gradient(90deg, #91bea912 1px, transparent 1px);
+  }
+  /* Only the built-in technical drawings are recoloured. Photos, evidence and QR codes stay untouched. */
+  .hero-illustration,
+  .gate-art::after,
+  .pair-panel .pair-art {
+    filter: invert(1) hue-rotate(168deg) saturate(0.72) brightness(0.86);
+    mix-blend-mode: screen;
+  }
+  .cover {
+    background: #203d36;
+  }
+  .cover.network {
+    background: #20363e;
+  }
+  .cover.draft,
+  .cover.report {
+    background: #43342c;
+  }
+  .cover.research {
+    background: #393c29;
+  }
+  .cover.photo {
+    background: var(--surface);
+  }
+  .cover:not(.photo) .artwork {
+    filter: invert(1) hue-rotate(171deg) saturate(0.75) brightness(0.82);
+    mix-blend-mode: screen;
+  }
+  .cover .art-caption {
+    color: var(--ink);
+    text-shadow: 0 1px 4px #10261e;
+  }
+  .evo-entry .cover .art-caption {
+    background: #14221fdd;
+  }
+  .task.tile:has(.stretch:hover),
+  .project-card:has(.stretch:hover),
+  .evo-entry:has(.stretch:hover) {
+    border-color: var(--teal);
+    box-shadow: 0 6px 16px #0a141145;
+  }
+  .activity-paper {
+    background: linear-gradient(140deg, var(--card), var(--surface));
+  }
+  .plan-track i,
+  .plan-track:has(i:only-child),
+  .plan-meter i,
+  .plan-meter .continuous,
+  .evo-plan i,
+  .diff-bar,
+  .start-bin:disabled .bar-column {
+    background: var(--edge);
+  }
+  .plan-track i.filled,
+  .plan-meter i.done,
+  .activity-totals i,
+  .diff-bar i:first-child {
+    background: var(--green);
+  }
+  .plan-meter i.current {
+    background: var(--amber-bg);
+    border-color: var(--orange);
+  }
+  .bar-column i {
+    background: linear-gradient(#86d6ad, #5daba0);
+  }
+  .start-key span + span i,
+  .bar-column,
+  .diff-bar i:last-child {
+    background: var(--orange);
+  }
+  .start-chart::before {
+    border-color: var(--edge);
+    background-image: linear-gradient(#a8c4af20 1px, transparent 1px);
+  }
+  .stack-chart,
+  .activity-legend i {
+    filter: brightness(1.55) saturate(0.78);
+  }
+  .result-summary.task-brief {
+    --rule: var(--rule-dark);
+    background: linear-gradient(118deg, var(--soft-green), var(--surface));
+  }
+  .task-plan .plan-done > svg {
+    color: var(--green);
+  }
+  .prose blockquote {
+    border-color: var(--green);
+    color: var(--muted);
+  }
+  .timeline > li:first-child > i {
+    box-shadow: 0 0 0 4px var(--soft-green);
+  }
+  .archive-page {
+    --arc-mat: var(--surface) url(/grain.svg) center/170px;
+  }
+  .archive-select[aria-pressed='true'] {
+    background: var(--soft-green);
+    border-color: var(--green);
+    box-shadow: 0 0 0 1px var(--green);
+  }
+  .archive-preview:hover .archive-expand,
+  .evo-sheet .select-input b {
+    background: var(--highlight);
+  }
+  .archive-version[aria-pressed='true'] > span {
+    outline-color: var(--green);
+  }
+  .evo-files .both {
+    background: var(--amber-bg);
+  }
+  .gallery .icon-btn:hover {
+    color: var(--ink);
+  }
+}
+@media (max-width: 595px) {
+  .topbar.searching .theme-btn {
+    display: none;
+  }
+  .topbar {
+    gap: 4px;
+  }
+  .topbar .top-rule {
+    display: none;
+  }
+}
+@media (max-width: 390px) {
+  .topbar:has(.account-btn) .mobile-brand .brand img {
+    display: none;
+  }
+  .topbar .icon-btn {
+    width: 33px;
+  }
+}

@@ -1,27 +1,35 @@
 # 星轨 · Codex Orbit
 
-**在电脑上运行 Codex，在手机上看进度、读回复、对比每一版成果。** 星轨将本机对话按项目整理成图文任务。即使下一轮覆盖了同名原图，已经保存的快照仍可回看。
+**离开电脑后，用手机看 Codex 的项目进展。** 星轨将本机对话整理成图文任务，汇总离开期间的更新。打开一个项目，就能沿时间轴回看每轮请求、回复、改动和成果图。
 
-**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v0.4.0/Codex-Orbit-0.4.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
+**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v0.5.0/Codex-Orbit-0.5.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
 
-![电脑任务总览，按项目查看正在进行和最近完成的任务](docs/overview.webp)
+![项目一览中的封面、计划、最近成果与未读进展](docs/projects.webp)
 
 *截图使用示例账号与模拟任务。星轨是独立开发的本地查看工具，与 OpenAI 无隶属关系。*
 
-## v0.4.0 有什么新功能
+## v0.5.0 有什么新功能
 
 | 想了解什么 | 从哪里看 |
 | --- | --- |
-| 同名图片被覆盖了？ | 星轨运行时默认在电脑后台保存识别到的成果图。打开「成果画廊」选图，点版本缩略图回看，点任务标题读当时的请求和回复。 |
-| 从第一稿到定稿改了什么？ | 点「对比上一版」或自行选择基准。拖动分隔线、左右并排或高亮差异。点大图还能连续播放。 |
-| 想核对两轮改了哪些文件？ | 在具体项目的「时间轴 → 跨轮对比」查看两轮的摘要、图片和共同改动。 |
-| 需要保存额外的图片？ | 在电脑的任务详情点「补充图片」。在「成果画廊 → 成果存储」管理版本、开启过程图保存或导出 ZIP。 |
+| 哪个项目最需要关注？ | 「项目一览」显示当前计划、未读动态和最近成果。可置顶、排序、自选封面和颜色、归档不常看的项目。 |
+| 这个项目改到了哪里？ | 在工作台的「任务」「成果」「文件」「里程碑」间切换。展开文件能找到涉及它的任务。 |
+| 我离开时发生了什么？ | 回到看板点「查看汇总」，按项目读新增进展、完成结果和待答复的问题。 |
+| 回复中没附图怎么办？ | 在电脑「成果画廊 → 成果存储」指定项目内的输出子目录，捕捉新增或覆盖的图片，并查看归档健康状态。此功能默认关闭。 |
+| 晚上如何在手机上查看？ | 点顶栏的月亮切换夜间模式。在项目页可直接切换项目、放大或对比历史图片。 |
+| 怎么整理阶段成果？ | 在时间轴标记里程碑，点「项目报告」导出 HTML、PDF 或 Markdown。电脑还可打包报告和成果 PNG。 |
+
+![星图工作室项目工作台和任务时间轴](docs/timeline.webp)
+
+### 从初稿到定稿
+
+点「成果」选择一组图片，在缩略图上切换版本。用「对比上一版」或指定基准，拖动分隔线、左右并排或高亮差异。点击大图还可以连续播放。
 
 ![同一张环月海报，滑动对照第三版和第四版的山脊、月面与配色](docs/slider.webp)
 
 **从第一张快照开始保留。** 星轨按当前账号和工作区保存项目内可读取的图片。首次补录只保留当时可读的现有版本，标为「初始快照」。在采集前就被覆盖的内容无法还原。程序关闭、未提供可识别的路径或连续改写过快时，可能漏掉中间版本。已授权的手机可查看并下载快照。
 
-[自动保存成果图](docs/guide.md#自动保存成果图) · [浏览和对比历史版本](docs/guide.md#浏览和对比历史版本) · [查看进度与摘要](docs/guide.md#查看进度与摘要)
+[项目工作台](docs/guide.md#项目一览和工作台) · [监控成果目录](docs/guide.md#监控成果目录) · [历史版本对比](docs/guide.md#浏览和对比历史版本) · [里程碑和报告](docs/guide.md#里程碑和项目报告)
 
 ## 第一次使用
 
@@ -35,17 +43,17 @@
 
 | 下载 | 适用情况 |
 | --- | --- |
-| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.4.0/Codex-Orbit-0.4.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
-| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.4.0/Codex-Orbit-0.4.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
-| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v0.4.0/Codex-Orbit-0.4.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
+| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.5.0/Codex-Orbit-0.5.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
+| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.5.0/Codex-Orbit-0.5.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
+| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v0.5.0/Codex-Orbit-0.5.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
 
-两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v0.4.0/SHA256SUMS.txt) 核对文件。升级时先从系统托盘退出旧版，再解压到新文件夹。
+两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v0.5.0/SHA256SUMS.txt) 核对文件。升级时先从系统托盘退出旧版，再解压到新文件夹。
 
 ## 在手机上接着看
 
-| 看正在做什么 | 按项目找成果 | 滑动对比两个版本 |
+| 查看项目 | 夜间浏览 | 回看成果 |
 | --- | --- | --- |
-| ![手机任务总览](docs/phone.webp) | ![手机成果画廊](docs/album.webp) | ![手机对比两版海报](docs/mobile-compare.webp) |
+| ![手机项目卡片](docs/mobile-projects.webp) | ![夜间模式](docs/mobile-night.webp) | ![成果版本演进](docs/mobile-evolution.webp) |
 
 **外出或使用移动网络**　电脑和手机安装 [Tailscale](https://tailscale.com/download) 并连接同一账号。在电脑看板点「手机访问 → 外出访问」，找到自己的手机，确认授权后用手机扫码。出门前关闭手机 Wi-Fi 试一次。
 
@@ -66,6 +74,6 @@
 | 登录后没有任务 | 核对「当前账号」、工作区和本机数据目录，再在这台电脑的 Codex 中开始一轮对话。 |
 | 手机打不开 | 请使用电脑生成的手机地址。手机里的 `127.0.0.1` 指向手机自己。检查电脑休眠和两端网络。 |
 
-[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-0.4.0.md)
+[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-0.5.0.md)
 
 在 [Issues](https://github.com/houshonEr/codex-orbit/issues) 反馈时请只附版本号、现象和脱敏后的复现步骤。请勿公开真实任务、账号、设备地址、二维码、登录链接或配置文件。

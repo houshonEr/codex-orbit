@@ -1,4 +1,4 @@
-"""Local, per-account snapshots. The only inputs are already-authorized photos or explicit imports."""
+"""Per-account snapshots from authorized photos, explicit imports and opt-in output folders."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ from PIL import Image, ImageOps
 
 from .media import DECODERS, MAX_BYTES, MAX_PIXELS, Photo, key
 from .text import clean
+from .watch import SCHEMA as WATCH_SCHEMA
+from .watch import Watcher
 
 if TYPE_CHECKING:
     from .board import Snapshot
@@ -67,12 +69,14 @@ def normalized(raw: bytes):
         raise ValueError("图片无法读取，请检查格式和像素尺寸。") from exc
 
 
-def capture(photo: Photo):
+def capture(photo: Photo, *, single=False):
     # Discard a torn write; the next background pass retries from a fresh allowlist.
     if Photo.find(str(photo.path), photo.root) != photo:
         raise ValueError("图片已变更，请刷新重试。")
     with photo.path.open("rb") as f:
         before = os.fstat(f.fileno())
+        if single and (before.st_nlink != 1 or not os.path.samestat(before, photo.path.lstat())):
+            raise ValueError("文件已变更。")
         raw = f.read(MAX_BYTES + 1)
         after = os.fstat(f.fileno())
     if (
@@ -80,6 +84,7 @@ def capture(photo: Photo):
         or before.st_mtime_ns != photo.mtime
         or after.st_mtime_ns != photo.mtime
         or before.st_size != after.st_size
+        or (single and (after.st_nlink != 1 or not os.path.samestat(after, photo.path.lstat())))
         or Photo.find(str(photo.path), photo.root) != photo
     ):
         raise ValueError("图片仍在写入，请稍后再试。")
@@ -155,6 +160,8 @@ class Archive:
         self.warning = ""
         self.pending = True
         self.retry = {}
+        self.watcher = Watcher(self.path.parent)
+        self.watching = False
 
     @contextmanager
     def connect(self):
@@ -167,7 +174,7 @@ class Archive:
             db.execute("PRAGMA secure_delete=ON")
             if not self.ready or not self.path.stat().st_size:
                 db.execute("PRAGMA auto_vacuum=FULL")
-                db.executescript(SCHEMA)
+                db.executescript(SCHEMA + WATCH_SCHEMA)
                 self.ready = True
             yield db
 
@@ -185,6 +192,19 @@ class Archive:
     def change(self, view: Snapshot, action: str, body: dict):
         """Called only by the loopback host with the exact currently active view."""
         with self.connect() as db:
+            if action == "watch":
+                status = self.watcher.control(db, view, body, self.current)
+                if body.get("op") != "status":
+                    self.last = None
+                    self.pending = True
+                if body.get("op") == "retry":
+                    self.retry.clear()
+                status["failed"] = sum(tid in view.details for tid, _ in self.retry)
+                status["last"] = max(
+                    (im["snapshot"]["captured"] for im in view.manifest.get("archive", {}).get("items", [])),
+                    default=0,
+                )
+                return status
             if action == "settings":
                 values = body.get("enabled"), body.get("review")
                 if not all(isinstance(v, bool) for v in values):
@@ -243,7 +263,9 @@ class Archive:
         with db:
             db.execute("BEGIN IMMEDIATE")
             prior = db.execute("SELECT * FROM sources WHERE task=? AND series=?", (tid, series)).fetchone()
-            if origin != "manual" and prior and prior["sealed"] and prior["event"] >= event:
+            if origin in ("auto", "baseline") and prior and prior["sealed"] and prior["event"] >= event:
+                return
+            if origin == "watch" and prior and prior["removed"] == image["id"]:
                 return
             latest = db.execute(
                 "SELECT * FROM versions WHERE task=? AND series=? ORDER BY seq DESC LIMIT 1", (tid, series)
@@ -381,6 +403,7 @@ class Archive:
             self.retry.clear()
         elif (
             not self.pending
+            and not self.watching
             and self.last
             and self.last[0] is view
             and self.checkpoint == (self.stamp(), self.warning)
@@ -390,10 +413,13 @@ class Archive:
             with self.connect() as db:
                 enabled, review = self.options(db)
                 if enabled:
-                    self.observe(db, view, review)
+                    if force or self.pending or not self.last or self.last[0] is not view:
+                        self.observe(db, view, review)
+                    self.watching = self.watcher.poll(db, view, self.current, capture, self.save, force)
                 else:
                     self.warning = ""
                     self.pending = False
+                    self.watching = False
                 fingerprint = self.stamp(), self.warning
                 if self.last and self.last[0] is view and self.checkpoint == fingerprint:
                     return self.last[1]
@@ -406,7 +432,12 @@ class Archive:
         except (sqlite3.Error, OSError):
             info = dict(items=[], enabled=False, review=False, bytes=0, files=0, warning=WRITE_ERROR)
             result = Snapshot(
-                {**view.manifest, "archive": info}, view.details, view.photos, view.index, view.locations
+                {**view.manifest, "archive": info},
+                view.details,
+                view.photos,
+                view.index,
+                view.locations,
+                roots=view.roots,
             )
             self.checkpoint = None
         self.last = view, result
@@ -457,7 +488,13 @@ class Archive:
                         images.append(im)
                     if snap:
                         images.append(snap)
-                images.extend(saved.values())
+                # Never replace a task's explicit photo with one attributed only by project recency.
+                present = {im.get("source", im["id"]) for im in images}
+                images.extend(
+                    im
+                    for im in saved.values()
+                    if im["snapshot"]["origin"] != "watch" or im.get("source") not in present
+                )
                 images.sort(key=lambda im: {"result": 0, "review": 1, "input": 2}[im["role"]])
                 patch = dict(
                     cover=images[0],
@@ -476,5 +513,10 @@ class Archive:
             if token in visible or isinstance(photo, StoredPhoto)
         }
         return Snapshot(
-            {**view.manifest, "tasks": tasks, "archive": info}, details, photos, index, view.locations
+            {**view.manifest, "tasks": tasks, "archive": info},
+            details,
+            photos,
+            index,
+            view.locations,
+            roots=view.roots,
         )

@@ -165,7 +165,14 @@ export function ProjectMark({ project, size = 17 }: { project: Project; size?: n
   const entry = projectIcons.find((e) => e[0].test(project.name))
   const fallback = project.id.charCodeAt(0) % fallbacks.length
   const Icon = project.id === 'unassigned' ? Folder : (entry?.[1] ?? fallbacks[fallback])
-  return <Icon size={size} strokeWidth={1.8} color={entry?.[2] ?? '#7c7969'} aria-hidden />
+  return (
+    <Icon
+      size={size}
+      strokeWidth={1.8}
+      color={project.profile?.color || entry?.[2] || '#7c7969'}
+      aria-hidden
+    />
+  )
 }
 export function ProjectLabel({ project }: { project: Project }) {
   return (

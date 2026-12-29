@@ -26,6 +26,15 @@ const images = new Set(
     'album',
     'versions',
     'mobile-compare',
+    'projects',
+    'profile',
+    'mobile-projects',
+    'mobile-night',
+    'mobile-evolution',
+    'files',
+    'recap',
+    'report',
+    'milestones',
   ].map((n) => n + '.webp'),
 )
 const targets = new Set()

@@ -32,7 +32,15 @@ const modes = [
 function source(photo: Photo) {
   const snap = photo.snapshot
   if (!snap) return '现存文件 · 未归档'
-  return (snap.origin === 'baseline' ? '已归档 · 采集时的现存版本' : '已归档') + ' · V' + snap.version
+  return (
+    (snap.origin === 'baseline'
+      ? '已归档 · 采集时的现存版本'
+      : snap.origin === 'watch'
+        ? '目录监控'
+        : '已归档') +
+    ' · V' +
+    snap.version
+  )
 }
 
 function caption(photo: Photo) {
@@ -70,8 +78,8 @@ function Picker({
         <small>
           {snap && t ? (
             <>
-              {snap.origin === 'baseline' ? '现存版' : '已归档'} · {pad(t.getMonth() + 1)}/{pad(t.getDate())}{' '}
-              {when(snap.captured)}
+              {snap.origin === 'baseline' ? '现存版' : snap.origin === 'watch' ? '目录监控' : '已归档'} ·{' '}
+              {pad(t.getMonth() + 1)}/{pad(t.getDate())} {when(snap.captured)}
               <i>:{pad(t.getSeconds())}</i>
             </>
           ) : (

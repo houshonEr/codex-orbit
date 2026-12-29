@@ -7,7 +7,18 @@ export type Tab = 'result' | 'progress' | 'changes' | 'thread'
 export interface Project {
   id: string
   name: string
+  profile?: ProjectProfile
 }
+export interface ProjectProfile {
+  pinned: boolean
+  archived: boolean
+  color: string
+  cover: string
+  description: string
+  milestones: { task: string; note: string; created: number }[]
+}
+export type ProjectPatch =
+  Partial<Omit<ProjectProfile, 'milestones'>> | { milestone: { task: string; note: string | null } }
 export interface Photo {
   id: string
   name: string
@@ -21,7 +32,7 @@ export interface SnapshotInfo {
   captured: number
   width: number
   height: number
-  origin: 'auto' | 'baseline' | 'manual'
+  origin: 'auto' | 'baseline' | 'manual' | 'watch'
   version: number
   digest: string
 }
@@ -99,6 +110,7 @@ export interface Detail extends Task {
   artifacts: { id: string; name: string; relative: string }[]
 }
 export interface Board {
+  profileWarning?: boolean
   archive?: ArchiveState
   view?: string
   projects: Project[]
@@ -173,6 +185,9 @@ export interface Info {
   share?: Share
 }
 export interface TaskActions {
+  manage?: (project: string, patch: ProjectPatch) => Promise<void>
+  report?: (project: string) => void
+  inspect?: (photo: string) => void
   unread: Set<string>
   read: (task: Task) => void
   open: (task: Task, tab?: Tab, image?: boolean) => void
@@ -242,7 +257,7 @@ export function pref(name: string, value: unknown) {
     /* private browsing */
   }
 }
-export function projectFor(projects: Project[], id: string) {
+export function projectFor(projects: Project[], id: string): Project {
   return projects.find((p) => p.id === id) ?? { id: 'unassigned', name: '未归类' }
 }
 export class HttpError extends Error {

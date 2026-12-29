@@ -45,7 +45,7 @@ interface Props {
 
 type Group = { key: string; versions: ArchiveItem[]; cover: ArchiveItem }
 type Preview = { ids: string[]; start: number; peer?: number }
-const origin = { auto: '自动归档', manual: '手动归档', baseline: '初始快照' }
+const origin = { auto: '自动归档', manual: '手动归档', baseline: '初始快照', watch: '目录监控' }
 const periods = { all: '全部时间', today: '今天', week: '近 7 天', month: '近 30 天', custom: '自选日期' }
 const defaults = { keyword: '', project: '', role: '', period: 'all', from: '', to: '', saved: false }
 const mobileQuery = matchMedia('(max-width: 940px)')
@@ -245,6 +245,9 @@ function Inspector({
       </div>
       {shot.origin === 'baseline' && (
         <p className="archive-baseline">初始快照保存的是首次归档时的图片，可能与任务完成时不同。</p>
+      )}
+      {shot.origin === 'watch' && (
+        <p className="archive-baseline">来自项目监控目录，按采集时的项目活动关联任务，实际来源请核对原图。</p>
       )}
     </aside>
   )

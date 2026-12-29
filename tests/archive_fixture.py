@@ -44,6 +44,7 @@ class ArchiveDemo(Linked):
         # image and an input reference. New artwork gets separate conversations.
         populate(env)
         f = env.fixture
+        (f.home.parent / SKY / "exports").mkdir()
         with closing(sqlite3.connect(f.db)) as state, closing(sqlite3.connect(f.history)) as history:
             for project, thread in env.threads.items():
                 state.execute(
@@ -107,6 +108,8 @@ class ArchiveDemo(Linked):
         if command == "seed" and not any(self.counts.values()):
             for row in REPLAY:
                 self.release(*row)
+        elif command == "render":
+            poster(self.fixture.home.parent / SKY / "exports" / "展厅海报.png", 3)
         elif command == "extra":
             self.release(SKY, 6, "为环月海报试排暖色版", "保留青绿色定稿的构图，增加一版暖色校样。")
         elif command == "review":
@@ -122,6 +125,7 @@ def main():
     with (
         tempfile.TemporaryDirectory(prefix="orbit-archive-") as root,
         patch("server.httpd.addresses", return_value=[]),
+        patch("server.watch.disk_free", return_value=120 * 1024**3),
     ):
         env = ArchiveDemo(Path(root))
         try:

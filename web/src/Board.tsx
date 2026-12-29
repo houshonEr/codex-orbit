@@ -2,11 +2,12 @@ import { useFeed } from './feed'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { MiniActivity } from './Trace'
 import { ProjectEvolution } from './Evolution'
+import { ProjectDesk } from './Projects'
+export { Projects } from './Projects'
 import { ActivityPanel, ProjectPulse, PlanProgress } from './Mission'
 import {
   ArrowRight,
   ArrowUpDown,
-  ArrowUpRight,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -39,7 +40,7 @@ import {
   relative,
   states,
 } from './model'
-import { Cover, Empty, LayoutButtons, ProjectLabel, ProjectMark, SaveButton, Spinner, StateBadge } from './ui'
+import { Cover, Empty, LayoutButtons, ProjectLabel, SaveButton, Spinner, StateBadge } from './ui'
 
 interface Common {
   board: Board
@@ -297,66 +298,6 @@ export function Home({
   )
 }
 
-export function Projects({ board, actions, now, navigate }: Common) {
-  return (
-    <div className="content subpage">
-      <header className="subheading">
-        <div className="eyebrow">
-          <i className="strokes" />
-          PROJECTS
-        </div>
-        <h1>项目一览</h1>
-      </header>
-      <div className="projects-grid">
-        {board.projects.map((p) => {
-          const entries = board.tasks.filter((t) => t.project === p.id)
-          const running = entries.filter((t) => t.state === 'running')
-          const latest = running[0] ?? entries[0]
-          const done = entries.filter((t) => t.state === 'done')
-          return (
-            <article className="project-card" key={p.id}>
-              <header>
-                <ProjectMark project={p} size={20} />
-                <h2>
-                  <button className="stretch" onClick={() => navigate('project', p.id)}>
-                    {p.name}
-                  </button>
-                </h2>
-                <ArrowUpRight size={17} />
-              </header>
-              {latest ? (
-                <>
-                  <Cover task={latest} onImage={() => actions.open(latest, 'result', true)} />
-                  <div className="project-summary">
-                    <div>
-                      <StateBadge state={latest.state} mini />
-                      <time>{relative(latest.updated, now)}</time>
-                    </div>
-                    <h3>{latest.title}</h3>
-                    <p className="excerpt">{latest.brief?.focus || latest.summary}</p>
-                  </div>
-                </>
-              ) : (
-                <Empty title="还没有任务" />
-              )}
-              <footer>
-                <span>{running.length} 进行中</span>
-                <span>{done.length} 已完成</span>
-                {latest && (
-                  <button onClick={() => actions.open(latest)} className="text-link">
-                    最新任务
-                    <ChevronRight size={14} />
-                  </button>
-                )}
-              </footer>
-            </article>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
 const periodNames = ['全部时间', '今天', '近 7 天', '近 30 天']
 const statuses: Filter[] = ['all', 'running', 'done', 'interrupted', 'failed', 'unknown']
 const PAGE = 18
@@ -384,7 +325,9 @@ export function Records({
   setFilter,
   navigate,
 }: RecordsProps) {
-  const { api, imageUrl: apiImage } = useFeed()
+  const { api } = useFeed()
+  const [milestone, mark] = useState<string | null>(null)
+  const [unreadOnly, unread] = useState(false)
   const [more, setMore] = useState(PAGE)
   const [timeline, setTimeline] = useState(true)
   const projectTasks = useMemo(
@@ -426,7 +369,7 @@ export function Records({
   }, [query, board, api])
   useEffect(() => {
     setMore(PAGE)
-  }, [period, photos, desc, projectId, query, filter])
+  }, [period, photos, desc, projectId, query, filter, unreadOnly])
   const candidates = useMemo(() => {
     const threshold = period
       ? [0, new Date(now).setHours(0, 0, 0, 0), now - 7 * 86400000, now - 30 * 86400000][period]
@@ -434,72 +377,41 @@ export function Records({
     return board.tasks.filter(
       (t) =>
         (!saved || actions.saved.has(t.id)) &&
+        (!unreadOnly || actions.unread.has(t.id)) &&
         (!project || t.project === project.id) &&
         (!projectId || t.project === projectId) &&
         (!photos || t.imageCount > 0) &&
         (!isQuery || hits?.has(t.id)) &&
         t.updated >= threshold,
     )
-  }, [board.tasks, now, period, project, projectId, photos, isQuery, hits, saved, actions.saved])
+  }, [
+    board.tasks,
+    now,
+    period,
+    project,
+    projectId,
+    photos,
+    isQuery,
+    hits,
+    saved,
+    actions.saved,
+    unreadOnly,
+    actions.unread,
+  ])
   const filtered = filter === 'all' ? candidates : candidates.filter((t) => t.state === filter)
   const items = desc ? filtered : [...filtered].reverse()
   const reset = () => {
     setPhotos(false)
+    unread(false)
     setFilter('all')
     setProjectId('')
     changePeriod(0)
     setDesc(true)
   }
-  const refined = !!(photos || period || projectId || filter !== 'all')
-  const title = isQuery ? '搜索结果' : project ? project.name : saved ? '我的收藏' : '任务记录'
-  const subtitle = isQuery ? 'SEARCH' : project ? 'PROJECT' : saved ? 'BOOKMARKS' : 'TASK HISTORY'
-  const archiveItems = project ? board.archive?.items.filter((p) => p.project === project.id) : undefined
+  const refined = !!(unreadOnly || photos || period || projectId || filter !== 'all')
   const loading = isQuery && (!hits || (waiting && !candidates.length))
-  return (
-    <div className="content subpage records">
-      <header className="subheading">
-        {project ? (
-          <button className="back-projects" onClick={() => navigate('projects')}>
-            项目一览
-            <ChevronRight size={13} />
-          </button>
-        ) : (
-          <div className="eyebrow">
-            <i className="strokes" />
-            {subtitle}
-          </div>
-        )}
-        <h1>
-          {project && <ProjectMark project={project} size={30} />}
-          {title}
-          <span className="count">{items.length}</span>
-        </h1>
-        {isQuery && (
-          <button className="query-chip" onClick={clearQuery}>
-            <span>{query}</span>
-            <X size={14} />
-          </button>
-        )}
-      </header>
-      {archiveItems && archiveItems.length > 0 && project && (
-        <button className="project-files" onClick={() => navigate('archive', project.id)}>
-          <span className="project-roll">
-            {archiveItems.slice(0, 3).map((im) => (
-              <img key={im.id} src={apiImage(im.id, 'tile')} alt="" />
-            ))}
-          </span>
-          <span>
-            <strong>项目成果</strong>
-            <small>
-              {new Set(archiveItems.map((im) => im.snapshot.series)).size} 组图片 · {archiveItems.length}{' '}
-              个版本
-            </small>
-          </span>
-          <span>
-            查看画廊 <ChevronRight size={14} />
-          </span>
-        </button>
-      )}
+  const list = (
+    <>
       <div className="tabs filters" role="group" aria-label="任务状态">
         {statuses.map((f) => {
           const count = f === 'all' ? candidates.length : candidates.filter((t) => t.state === f).length
@@ -548,6 +460,12 @@ export function Records({
           <Images size={15} />
           有图片
         </button>
+        {unreadOnly && (
+          <button className="tool-btn" aria-pressed="true" onClick={() => unread(false)}>
+            仅未读
+            <X size={12} />
+          </button>
+        )}
         {refined && (
           <button className="text-link reset-btn" onClick={reset}>
             重置
@@ -575,7 +493,13 @@ export function Records({
       ) : items.length ? (
         <>
           {project && timeline ? (
-            <ProjectEvolution items={items.slice(0, more)} all={projectTasks} actions={actions} now={now} />
+            <ProjectEvolution
+              onMark={mark}
+              items={items.slice(0, more)}
+              all={projectTasks}
+              actions={actions}
+              now={now}
+            />
           ) : (
             <Tasks actions={actions} items={items.slice(0, more)} layout={layout} now={now} />
           )}
@@ -617,6 +541,49 @@ export function Records({
             </button>
           ) : null}
         </Empty>
+      )}
+    </>
+  )
+  return (
+    <div className="content subpage records">
+      {project ? (
+        <ProjectDesk
+          project={project}
+          tasks={projectTasks}
+          board={board}
+          actions={actions}
+          now={now}
+          navigate={navigate}
+          mark={mark}
+          milestone={milestone}
+          refine={(state) => {
+            reset()
+            if (state === 'unread') unread(true)
+            else setFilter(state)
+          }}
+        >
+          {list}
+        </ProjectDesk>
+      ) : (
+        <>
+          <header className="subheading">
+            <div className="eyebrow">
+              <i className="strokes" />
+              {isQuery ? 'SEARCH' : saved ? 'BOOKMARKS' : 'TASK HISTORY'}
+            </div>
+            <h1>
+              {isQuery ? '搜索结果' : saved ? '我的收藏' : '任务记录'}
+              <span className="count">{items.length}</span>
+            </h1>
+            {isQuery && (
+              <button className="query-chip" onClick={clearQuery}>
+                <span>{query}</span>
+                <X size={14} />
+              </button>
+            )}
+          </header>
+          {list}
+        </>
       )}
     </div>
   )

@@ -48,7 +48,9 @@ import { Phone, Preferences } from './Device'
 import { AccountDialog } from './Account'
 import { useFeed } from './feed'
 import { readBoard, type BoardVersion } from './boardSync'
-import { Updates, useUpdates } from './Updates'
+import { RecapBanner, Updates, useUpdates } from './Updates'
+import { ThemeButton } from './Theme'
+import { ReportDialog } from './Report'
 import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import DetailPanel from './Detail'
 
@@ -94,6 +96,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const searchInput = useRef<HTMLInputElement>(null)
   const [archiveFocus, focusImage] = useState('')
   const [archiveProject, focusProject] = useState('')
+  const [reportProject, report] = useState('')
   const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | 'storage' | ''>(() => {
     if (isMobile) return ''
     return location.hash === '#phone' ? 'phone' : location.hash === '#settings' ? 'settings' : ''
@@ -147,6 +150,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           previous.current = null
           select('')
           setModal('')
+          report('')
         }
         if (unauthorized) {
           await refreshInfo()
@@ -267,8 +271,27 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     setShowImage(false)
     setTab('result')
   }
-  const { unread, read, all } = useUpdates(board)
+  const { unread, read, all, recap } = useUpdates(board, last, offline, auto)
+  const editArchive = !isMobile && !!feed.view && !feed.computer
+  const pickArchive = (photo: string) => {
+    if (selected) closeDetail()
+    navigate('archive')
+    focusImage(photo)
+  }
+  const updateArchive = async () => {
+    while (working.current) await new Promise((resolve) => setTimeout(resolve, 80))
+    await sync()
+  }
   const actions: TaskActions = {
+    inspect: board.archive ? pickArchive : undefined,
+    report,
+    manage:
+      editArchive && !!board.archive && !board.warning && !board.profileWarning
+        ? async (project, patch) => {
+            await feed.api('project/edit', { project, patch })
+            await updateArchive()
+          }
+        : undefined,
     unread,
     read,
     open,
@@ -289,16 +312,9 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   }
   const common = { board, layout, setLayout, actions, now, navigate }
   const sections = navigation.filter(([id]) => id !== 'archive' || !!board.archive)
-  const editArchive = !isMobile && !!feed.view && !feed.computer
-  const pickArchive = (photo: string) => {
-    if (selected) closeDetail()
-    navigate('archive')
-    focusImage(photo)
-  }
-  const updateArchive = async () => {
-    while (working.current) await new Promise((resolve) => setTimeout(resolve, 80))
-    await sync()
-  }
+  const foldersShown = board.projects
+    .filter((p) => !p.profile?.archived)
+    .sort((a, b) => Number(!!b.profile?.pinned) - Number(!!a.profile?.pinned))
   const err = offline || board.warning || board.mode === 'missing'
   const current = board.tasks.find((t) => t.id === selected)
   const keyword = query.trim()
@@ -351,12 +367,12 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       <div className="project-nav">
         <button className="side-title" aria-expanded={folders} onClick={() => setFolders((v) => !v)}>
           <span>我的项目</span>
-          <small>{board.projects.filter((p) => p.id !== 'unassigned').length}</small>
+          <small>{foldersShown.filter((p) => p.id !== 'unassigned').length}</small>
           {folders ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
         </button>
         {folders && (
           <nav className="folders" aria-label="我的项目">
-            {board.projects.map((p) => {
+            {foldersShown.map((p) => {
               const own = board.tasks.filter((t) => t.project === p.id)
               const live = own.some((t) => t.state === 'running')
               return (
@@ -498,6 +514,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
             <Bell size={18} />
             {unread.size > 0 && <b aria-live="polite">{unread.size > 99 ? '99+' : unread.size}</b>}
           </button>
+          <ThemeButton />
           <div className="top-rule" />
           {info.account && (
             <button
@@ -546,6 +563,13 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
               )}
             </div>
           )}
+          {board.profileWarning && (
+            <div className="warn">
+              <CircleAlert size={16} />
+              项目设置暂时无法读取，请检查电脑上的存储空间与权限。
+            </div>
+          )}
+          {!keyword && view === 'home' && <RecapBanner recap={recap} open={() => setModal('news')} />}
           {board.mode === 'loading' ? (
             offline ? (
               <Empty title="服务连接中断" text="请检查电脑上星轨是否正在运行。" icon={WifiOff} />
@@ -631,8 +655,17 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           ))}
         </nav>
       </div>
+      {reportProject && board.projects.some((p) => p.id === reportProject) && (
+        <ReportDialog
+          board={board}
+          project={projectFor(board.projects, reportProject)}
+          local={!isMobile}
+          close={() => report('')}
+        />
+      )}
       {modal === 'news' && (
         <Updates
+          recap={recap}
           board={board}
           actions={actions}
           now={now}

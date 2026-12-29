@@ -22,6 +22,7 @@ import { Brand, Close, Modal } from './ui'
 import { RemoteDevices } from './Remote'
 import { PowerControl } from './Power'
 import { useFeed } from './feed'
+import { ThemePreference } from './Theme'
 
 export function Pair({ pairKey, connected }: { pairKey: string; connected: () => void }) {
   const [value, setValue] = useState('')
@@ -369,6 +370,7 @@ export function Preferences({
               <i />
             </button>
           </div>
+          <ThemePreference />
           {!local && (
             <div className="preference">
               <div>

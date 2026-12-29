@@ -1,0 +1,229 @@
+/* A browser-local summary of public changes during a gap in viewing. */
+.recap-banner {
+  background: color-mix(in srgb, var(--soft-green) 64%, var(--paper));
+  border-bottom: 1px solid var(--line);
+}
+.recap-banner > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  padding: 13px var(--gap);
+  color: var(--teal);
+  text-align: left;
+  outline-offset: -3px;
+}
+.recap-icon {
+  display: grid;
+  place-items: center;
+  background: var(--card);
+  width: 39px;
+  height: 39px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--teal) 25%, transparent);
+}
+.recap-banner strong {
+  font-size: 14px;
+}
+.recap-banner small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.recap-open {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+.recap-banner > button:hover {
+  background: var(--soft-green);
+}
+.recap-tabs {
+  display: flex;
+  padding: 11px 19px;
+  gap: 8px;
+}
+.recap-tabs button {
+  padding: 7px 12px;
+  font-size: 13px;
+  border-radius: 18px;
+  color: var(--muted);
+}
+.recap-tabs button[aria-pressed='true'] {
+  background: var(--teal);
+  color: var(--contrast);
+}
+.recap-heading {
+  position: relative;
+  margin: 2px 19px 16px;
+  padding: 16px;
+  background: linear-gradient(118deg, var(--soft-green), var(--surface));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.recap-heading h3 {
+  margin: 7px 0 1px;
+  font-size: 18px;
+}
+.recap-heading small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--teal);
+  font: 12px var(--mono);
+}
+.recap-heading p,
+.recap-heading .text-link {
+  font-size: 12.5px;
+}
+.recap-heading .text-link {
+  position: absolute;
+  right: 14px;
+  top: 9px;
+}
+.recap-stats,
+.recap-media > div:first-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.recap-stats {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 9px;
+}
+.recap-stats b {
+  color: var(--teal);
+  font: 600 12px var(--mono);
+}
+.recap-stats span:last-child {
+  white-space: nowrap;
+  margin-left: auto;
+}
+.recap-stats span:last-child b:last-child {
+  color: var(--orange);
+}
+.recap-media {
+  margin: 0 19px 16px;
+}
+.recap-media strong {
+  font-size: 13px;
+  color: var(--teal);
+}
+.recap-media > div:first-child span {
+  margin-left: auto;
+}
+.recap-images {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.recap-images button {
+  position: relative;
+  aspect-ratio: 1.7;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--line);
+}
+.recap-images button:hover {
+  outline: 2px solid var(--teal);
+}
+.recap-images img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.recap-images button span {
+  position: absolute;
+  bottom: 5px;
+  right: 5px;
+  font: 11px var(--mono);
+  color: #fff7dc;
+  background: #132522d9;
+  border-radius: 5px;
+  padding: 3px 5px;
+}
+.recap-project {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 20px;
+  border-block: 1px solid var(--line);
+  outline-offset: -3px;
+}
+.recap-project[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.recap-project strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recap-project .count {
+  margin-left: auto;
+}
+.recap-newer {
+  display: block;
+  margin-top: 4px;
+  color: var(--orange);
+}
+.recap-group .update-item {
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .recap-heading .text-link {
+    position: static;
+    margin-top: 7px;
+  }
+  .recap-banner > button {
+    gap: 8px;
+  }
+  .recap-banner .recap-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .recap-banner small {
+    font-size: 11.5px;
+  }
+  .recap-banner strong,
+  .recap-open {
+    font-size: 12.5px;
+  }
+  .recap-heading,
+  .recap-media {
+    margin-inline: 13px;
+  }
+  .recap-stats span:nth-child(2) {
+    flex: 1;
+  }
+  .recap-stats,
+  .recap-stats b {
+    font-size: 11.5px;
+  }
+  .recap-heading small {
+    font-size: 11px;
+  }
+  .recap-tabs {
+    padding-inline: 13px;
+  }
+}
+@media (max-width: 365px) {
+  .recap-icon {
+    display: none;
+  }
+  .recap-banner > button {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}

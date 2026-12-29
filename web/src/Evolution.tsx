@@ -29,6 +29,7 @@ interface Props {
   all: Task[]
   actions: TaskActions
   now: number
+  onMark: (task: string) => void
 }
 type Pair = [string, string]
 
@@ -93,10 +94,12 @@ function Plan({ task, actions }: { task: Task; actions: TaskActions }) {
   )
 }
 
-export function ProjectEvolution({ items, all, actions, now }: Props) {
+export function ProjectEvolution({ items, all, actions, now, onMark }: Props) {
   const [pair, select] = useState<Pair>()
   // The board supplies all tasks in this project in newest-first order, independently of timeline filters.
   const tasks = all
+  const project = actions.projects.find((p) => p.id === tasks[0]?.project)
+  const marks = new Map(project?.profile?.milestones.map((m) => [m.task, m]))
   const milestones = new Map<string, string>()
   const results = tasks.filter((t) => t.state === 'done' && t.hasResult)
   if (results.length > 1) milestones.set(results.at(-1)!.id, '首份结果')
@@ -129,7 +132,8 @@ export function ProjectEvolution({ items, all, actions, now }: Props) {
             )}
           </div>
           {records.map((task) => {
-            const flag = milestones.get(task.id)
+            const mark = marks.get(task.id)
+            const flag = mark ? '里程碑' : milestones.get(task.id)
             const running = task.state === 'running'
             return (
               <div key={task.id} className={'evo-point ' + (running ? 'live' : flag ? 'flagged' : '')}>
@@ -155,7 +159,23 @@ export function ProjectEvolution({ items, all, actions, now }: Props) {
                       </button>
                     </h3>
                     <p>{summary(task)}</p>
+                    {mark?.note && (
+                      <p className="evo-mark-note" title={mark.note}>
+                        {mark.note}
+                      </p>
+                    )}
                   </div>
+                  {actions.manage && project && project.id !== 'unassigned' && (
+                    <button
+                      className="icon-btn evo-milestone"
+                      title={mark ? '编辑里程碑' : '标记里程碑'}
+                      aria-label={(mark ? '编辑里程碑 · ' : '标记里程碑 · ') + task.title}
+                      aria-pressed={!!mark}
+                      onClick={() => onMark(task.id)}
+                    >
+                      <Flag size={16} fill={mark ? 'currentColor' : 'none'} />
+                    </button>
+                  )}
                   <SaveButton task={task} actions={actions} />
                   <div className="evo-facts">
                     {task.files ? (

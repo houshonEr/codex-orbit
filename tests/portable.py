@@ -142,16 +142,20 @@ def portable_workspace():
     try:
         yield work.name
     finally:
-        for delay in (0.05, 0.15, 0.4, 0.9, 1.6, 2.0):
+        # On Windows, newly extracted executables and the temporary login
+        # directory may stay in use for several seconds after the process exits.
+        # Retry only sharing/permission errors, and still fail on persistent locks.
+        deadline = time.monotonic() + 45
+        delay = 0.1
+        while True:
             try:
                 work.cleanup()
                 break
             except PermissionError as exc:
-                if getattr(exc, "winerror", None) not in (5, 32):
+                if getattr(exc, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
                     raise
                 time.sleep(delay)
-        else:
-            work.cleanup()
+                delay = min(2.0, delay * 2)
 
 
 def verify():

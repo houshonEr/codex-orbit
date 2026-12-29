@@ -11,6 +11,7 @@ from pathlib import Path
 from .archive import Archive
 from .codex import Scope
 from .media import key, safe_root
+from .profiles import Profiles
 from .source import OTHER, Reader
 
 
@@ -35,6 +36,7 @@ class Snapshot:
     index: dict
     locations: dict = field(default_factory=dict)
     owners: dict = field(default_factory=dict, repr=False)
+    roots: dict[str, Path] = field(default_factory=dict, repr=False)
     encoded: bytes = field(init=False, repr=False)
     zipped: bytes = field(init=False, repr=False)
     etag: str = field(init=False)
@@ -126,6 +128,7 @@ class Snapshot:
             {key: self.photos[key] for key in pictures},
             {tid: self.index[tid] for tid in ids},
             {key: self.locations[key] for key in files},
+            roots={p: path for p, path in self.roots.items() if p in used_projects},
         )
 
 
@@ -137,6 +140,7 @@ class Board:
         self._archive_dir = archive_dir
         self._active = active
         self.archive: Archive | None = None
+        self.profiles: Profiles | None = None
         self.current = None
         self.lock = threading.RLock()
         self.checked = -100
@@ -159,7 +163,8 @@ class Board:
                         scope.principal,
                         lambda: not self._active or self._active() == self._scope,
                     )
-                selection = self.archive.project(raw, force)
+                    self.profiles = Profiles(self.archive.path)
+                selection = self.profiles.project(self.archive.project(raw, force))
             if previous and previous[1] == scope and selection is not previous[2]:
                 selection.compare_to(previous[2])
             self._restricted = (full, scope, selection, raw)
@@ -173,6 +178,7 @@ class Board:
             self.reader.cache = {}
             self._scope = None
             self.archive = None
+            self.profiles = None
 
     def get(self, force=False) -> Snapshot:
         return self._read(force, None)
@@ -286,7 +292,13 @@ class Board:
         if any(task["project"] == OTHER for task in tasks):
             projects.append({"id": OTHER, "name": "未归类"})
         manifest = {"projects": projects, "tasks": tasks, "mode": mode, "threads": len(groups)}
-        if self.current and manifest == self.current.manifest and owners == self.current.owners:
+        roots = self.reader.roots
+        if (
+            self.current
+            and manifest == self.current.manifest
+            and owners == self.current.owners
+            and roots == self.current.roots
+        ):
             return self.current
         self._restricted = None
-        return Snapshot(manifest, details, photos, index, locations, owners)
+        return Snapshot(manifest, details, photos, index, locations, owners, roots)
