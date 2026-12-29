@@ -14,6 +14,58 @@ from .remote import RemoteDenied
 from .settings import DAY, ID, MAX_TRUST, RIGHTS, DesktopTrust
 
 
+def readiness(c, grant, lease, source, data):
+    """Only report facts already observed during this read. Never probe or wake a window."""
+    desk = c.desktop
+    current = None
+    if lease and source and source.lease is lease:
+        state = data.get("state")
+        if state not in ("checking", "ready", "blocked", "sending", "paused", "ended"):
+            state = "checking"
+        condition = data.get("condition", "")
+        if condition not in (
+            "locked",
+            "minimized",
+            "window",
+            "target",
+            "changed",
+            "draft",
+            "approval",
+            "controls",
+            "unavailable",
+            "stale",
+            "ok",
+            "",
+        ):
+            condition = "unavailable"
+        current = dict(
+            state=state,
+            condition=condition,
+            mobile=bool(source.mobile),
+            lockReady=bool(
+                data.get("lockReady")
+                and desk.lock_lease is lease
+                and state in ("ready", "paused")
+                and condition == "locked"
+            ),
+            capabilities=[
+                action
+                for action in data.get("capabilities", ())
+                if action in ("steer", "suspend", "recover", "approve", "reveal", "restore", "locate")
+                and state in ("ready", "paused", "blocked")
+            ],
+        )
+    # A phone has just reached the authenticated listener. From a PC we can
+    # verify the listener only, never reachability from a particular phone.
+    return dict(
+        installed=bool(desk.supported),
+        listener=bool(grant or getattr(c.app, "outside", None)),
+        selectable=bool(lease and desk.selectable is lease),
+        lockAccess=bool(lease and desk.lock_lease is lease),
+        desktop=current,
+    )
+
+
 def check_batch(fields):
     projects, rights, days = fields["projects"], fields["rights"], fields["days"]
     if (
@@ -197,6 +249,7 @@ class Hub:
         return dict(
             local=not grant,
             serverTime=ms(),
+            readiness=readiness(c, grant, active, source, data),
             projects=visible,
             inbox=inbox,
             activeProject=active.project if active else "",

@@ -1,0 +1,218 @@
+.rd-page,
+.rd-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ct-space);
+}
+.rd-page .ct-hero .ct-note {
+  display: block;
+  margin-top: 5px;
+}
+.rd-summary:not(:has(.rd-project)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.rd-summary {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 37%);
+  align-items: center;
+  background: linear-gradient(115deg, var(--soft-green), var(--card));
+  border-color: var(--ct-forest);
+}
+.rd-summary[data-state='fix'],
+.rd-summary[data-state='setup'],
+.rd-summary[data-state='wait'] {
+  background: linear-gradient(105deg, var(--ct-wash), var(--card));
+  border-color: var(--ct-copper);
+}
+.rd-lead,
+.rd-project,
+.rd-line,
+.rd-grants {
+  display: flex;
+  min-width: 0;
+  gap: 10px;
+  align-items: center;
+}
+.rd-project .ct-choice {
+  flex: 1;
+}
+.rd-summary .ct-select {
+  background: var(--card);
+}
+.rd-lead {
+  gap: 15px;
+  color: var(--teal);
+  align-items: flex-start;
+}
+.rd-lead > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.rd-lead h2 {
+  font-size: 21px;
+  color: inherit;
+}
+.rd-summary:is([data-state='fix'], [data-state='setup'], [data-state='wait']) .rd-lead {
+  color: var(--ct-signal);
+}
+.rd-lead p,
+.rd-offline p {
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.7;
+  margin: 5px 0 0;
+}
+.rd-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rd-grid .ct-panel {
+  align-content: start;
+  gap: 13px;
+}
+.rd-grid h2 svg {
+  color: var(--teal);
+}
+.rd-line {
+  justify-content: space-between;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+  gap: 8px;
+}
+.rd-line b {
+  margin-left: auto;
+  text-align: right;
+  flex-shrink: 0;
+  max-width: 73%;
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 550;
+}
+.rd-line + .rd-line {
+  padding-top: 11px;
+  border-top: 1px dashed var(--ct-forest);
+}
+.rd-tasks .rd-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.rd-window strong {
+  font-size: 16px;
+  color: var(--teal);
+  font-weight: 600;
+}
+.rd-grants {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rd-grants span {
+  font-size: 12px;
+  color: var(--teal);
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: var(--soft-green);
+  line-height: 1.4;
+}
+.rd-time {
+  text-align: center;
+  margin: 0;
+}
+.rd-offline {
+  justify-items: center;
+  text-align: center;
+  color: var(--ct-signal);
+  padding: 46px var(--ct-space);
+  border-color: var(--ct-copper);
+}
+.hb-hero:has(.rd-open) > div:first-child {
+  flex-shrink: 0;
+}
+@container command (max-width:925px) {
+  .rd-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hb-hero:has(.rd-open) {
+    flex-wrap: wrap;
+  }
+  .hb-hero:has(.rd-open) .ct-line {
+    justify-content: flex-start;
+  }
+}
+@container command (max-width:690px) {
+  .rd-grid[data-bound='true'] .rd-window {
+    order: -1;
+  }
+  .rd-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .rd-grid .ct-panel {
+    gap: 10px;
+  }
+  .rd-grid .ct-panel h2 {
+    font-size: 16px;
+  }
+  .rd-grid .ct-panel p {
+    line-height: 1.55;
+  }
+  .rd-line + .rd-line {
+    padding-top: 8px;
+  }
+  .rd-lead {
+    gap: 9px;
+  }
+  .rd-lead h2 {
+    font-size: 18px;
+  }
+  .rd-lead p {
+    font-size: 13px;
+  }
+  .rd-project .secondary {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .rd-page .ct-hero {
+    gap: 10px;
+  }
+  .rd-page .ct-hero .secondary,
+  .hb-hero:has(.rd-open) .secondary {
+    font-size: 13px;
+    padding-inline: 10px;
+  }
+  .rd-page .ct-hero .ct-line {
+    display: grid;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .rd-time {
+    text-align: left;
+  }
+}
+@container command (max-width:355px) {
+  .rd-project {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rd-project .secondary {
+    justify-content: center;
+  }
+  .rd-page .ct-hero .ct-note {
+    font-size: 11px;
+  }
+  .rd-page .ct-hero h1 {
+    font-size: 24px;
+  }
+  .rd-page .ct-hero .secondary,
+  .hb-hero:has(.rd-open) .secondary {
+    font-size: 12px;
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .rd-line {
+    font-size: 13px;
+  }
+  .rd-line b {
+    font-size: 12px;
+  }
+}

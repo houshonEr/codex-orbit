@@ -8,6 +8,7 @@ import {
   LockKeyhole,
   MonitorSmartphone,
   Radio,
+  ScanLine,
   RotateCw,
   Search,
   ShieldCheck,
@@ -30,6 +31,7 @@ import {
   type TrustChange,
 } from './ControlTrust'
 import './ControlHub.css'
+import { Readiness, type ReadinessReport } from './Readiness'
 
 type Turn = {
   task: string
@@ -50,6 +52,7 @@ type Member = {
   ticket: string
 }
 export type Hub = {
+  readiness?: ReadinessReport
   dialogue?: Dialogue | null
   serverTime?: number
   management?: { ticket: string; rules: TrustRule[] }
@@ -259,6 +262,7 @@ export function ControlHub(props: Props) {
   const { data, busy, fresh, read, notice, error, clear } = gate
   const [batch, setup] = useState(false)
   const [manage, admin] = useState(false)
+  const [checking, inspect] = useState(false)
   const [review, select] = useState<Row>()
   const search = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
@@ -297,6 +301,24 @@ export function ControlHub(props: Props) {
     )
   const tasks = new Map(board.tasks.map((t) => [t.id, t]))
   const members = (data?.projects ?? []).filter((m) => byId.has(m.project))
+  if (checking && data?.readiness)
+    return (
+      <Readiness
+        data={data}
+        report={data.readiness}
+        selected={filter.project}
+        projects={byId}
+        tasks={tasks}
+        fresh={fresh}
+        offline={gate.offline}
+        read={read}
+        back={(project) => {
+          if (project) change({ project, query: '', state: 'all' })
+          inspect(false)
+          window.scrollTo(0, 0)
+        }}
+      />
+    )
   const all: Row[] = []
   for (const member of members) {
     const project = byId.get(member.project)!
@@ -362,6 +384,20 @@ export function ControlHub(props: Props) {
         <OrbitPlate />
         <div className="ct-line">
           {inbox && <InboxEntry count={inbox.length} show={props.showInbox} busy={busy} />}
+          {data?.readiness && (
+            <button
+              className="secondary rd-open"
+              disabled={busy}
+              onClick={() => {
+                inspect(true)
+                void read()
+                window.scrollTo(0, 0)
+              }}
+            >
+              <ScanLine size={16} />
+              接管检查
+            </button>
+          )}
           {local && data?.management && (
             <button
               className="secondary tm-open"

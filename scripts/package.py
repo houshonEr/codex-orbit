@@ -155,6 +155,16 @@ def archives(with_codex=False):
     pack(WINZIP, portable)
     if with_codex:
         pack(FULLZIP, {**portable, **runtime})
+    pack(SOURCEZIP, {name: ROOT / name for name in source_files()})
+    checksums = []
+    for name in ([FULLZIP] if with_codex else []) + [WINZIP, SOURCEZIP]:
+        with (OUT / name).open("rb") as f:
+            checksums.append(f"{hashlib.file_digest(f, 'sha256').hexdigest()}  {name}")
+    (OUT / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+
+
+def source_files() -> list[str]:
+    """Shared allowlist for the source ZIP and the optional Git release review."""
     sources = [
         ".gitignore",
         ".gitattributes",
@@ -233,6 +243,13 @@ def archives(with_codex=False):
         "docs/deadlineanswer240.webp",
         "docs/deadlineexpired240.webp",
         "docs/deadlinehome240.webp",
+        "docs/changes-2.5.0.md",
+        "docs/readywide250.webp",
+        "docs/readyphone250.webp",
+        "docs/readysetup250.webp",
+        "docs/readylock250.webp",
+        "docs/readyfix250.webp",
+        "docs/readyoffline250.webp",
         "docs/changes-1.7.0.md",
         "docs/trustwide170.webp",
         "docs/trustsave170.webp",
@@ -349,12 +366,7 @@ def archives(with_codex=False):
         "scripts/*.mjs",
     ]:
         sources.extend(f.relative_to(ROOT).as_posix() for f in ROOT.glob(pattern))
-    pack(SOURCEZIP, {name: ROOT / name for name in sources})
-    checksums = []
-    for name in ([FULLZIP] if with_codex else []) + [WINZIP, SOURCEZIP]:
-        with (OUT / name).open("rb") as f:
-            checksums.append(f"{hashlib.file_digest(f, 'sha256').hexdigest()}  {name}")
-    (OUT / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+    return sources
 
 
 if __name__ == "__main__":

@@ -11,6 +11,9 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
+        '.rd-page,.rd-grid,.rd-summary,.rd-project,.rd-lead,.rd-tasks,.rd-access,.rd-line,.dl-panel,.dl-question,.dl-countdown',
+      ),
+      ...document.querySelectorAll(
         '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current,.ib-tabs,.ib-list,.ib-detail,.ib-item,.ib-paper,.ib-columns,.rc-page,.rc-view,.rc-list,.rc-recheck,.rc-tabs,.rc-grid,.ct-toolbar,.tm-page,.tm-rule,.tm-editor,.tm-warning,.tm-diffs,.tm-grid,.tm-actions,.tm-result',
       ),
     ]
@@ -18,13 +21,15 @@ async function check(page, label, scope = page) {
       .map((el) => [el.className, el.clientWidth, el.scrollWidth]),
   )
   assert.deepEqual(overflow, [])
-  if (label?.endsWith('240')) {
-    if (['1', label].includes(process.env.ORBIT_240_SHOTS)) {
-      await mkdir('.local/v240', { recursive: true })
+  if (label?.endsWith('240') || label?.endsWith('250')) {
+    const version = label.slice(-3)
+    if (['1', label].includes(process.env['ORBIT_' + version + '_SHOTS'])) {
+      const dir = '.local/v' + version
+      await mkdir(dir, { recursive: true })
       await sharp(await scope.screenshot({ animations: 'disabled' }))
         .flatten({ background: '#f8f5eb' })
         .webp({ quality: 93 })
-        .toFile('.local/v240/' + label + '.webp')
+        .toFile(dir + '/' + label + '.webp')
     }
     return
   }
@@ -2727,5 +2732,229 @@ await fixture(async ({ pc, phone, call }) => {
   await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
   console.log(
     '✓ independent dialogue permission, host countdown, exact request, missing receipt, changed question, offline, expiry, 320–1440 px layouts',
+  )
+}, 'control')
+
+// Synthetic readiness. Only read the hub, including when changing the project
+// and when the desktop reports that the user must intervene.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const sky = board.projects.find((p) => p.name === '星图工作室').id
+  const sea = board.projects.find((p) => p.name === '潮汐观测站').id
+  const stars = board.tasks.filter((t) => t.project === sky && !t.archived)
+  const running = stars.find((t) => t.state === 'running').id
+  const second = stars.find((t) => t.id !== running).id
+  const wave = board.tasks.find((t) => t.project === sea && !t.archived).id
+  const rights = ['execute', 'interrupt', 'approve']
+  const secret = 'example-device-never-rendered'
+  const writes = []
+  let current = false,
+    missing = false,
+    offline = false,
+    legacy = false,
+    listener = true,
+    lockAccess = true,
+    installed = true,
+    seaRevoked = false
+  let temporary = false
+  let desktop = null
+  const until = Date.now() + 14 * 86400000
+  const hub = (local) => {
+    const member = (project, ids, active) => ({
+      project,
+      mode: active ? (temporary ? 'temporary' : 'active') : 'trusted',
+      rights,
+      until: active ? Date.now() + 7200000 : until,
+      trustedUntil: until,
+      trustedRights: rights,
+      reason: '',
+      ticket: local ? '' : 'fake-switch-token',
+      tasks: ids.map((task, i) => ({
+        task,
+        state: i ? 'interrupted' : 'running',
+        current: active && !i,
+        approval: active && !i && desktop?.capabilities.includes('approve'),
+        selectable: !local && (!active || i > 0),
+      })),
+    })
+    return {
+      local,
+      serverTime: Date.now(),
+      activeProject: current ? sky : '',
+      activeTask: current && desktop ? running : '',
+      devices: local ? [{ name: '演示手机', os: 'iOS', id: secret }] : [],
+      inbox: [],
+      setup: '',
+      free: 9,
+      management: local ? { rules: [], ticket: '' } : undefined,
+      projects: missing
+        ? []
+        : [member(sky, [running, second], current), ...(seaRevoked ? [] : [member(sea, [wave], false)])],
+      readiness: legacy
+        ? undefined
+        : {
+            desktop,
+            installed,
+            listener: !local || listener,
+            selectable: current,
+            lockAccess: current && lockAccess,
+          },
+    }
+  }
+  async function open(page, local) {
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request()
+      const op = req.url().split('/api/control/')[1]
+      if (op === 'summary')
+        return route.fulfill({ json: { hub: true, projects: [], inbox: { approve: 0, join: 0, answer: 0 } } })
+      if (op === 'status') return route.fallback()
+      if (op === 'hub') {
+        assert.deepEqual(req.postDataJSON(), {})
+        if (!local && offline) return route.abort()
+        return route.fulfill({ json: hub(local) })
+      }
+      writes.push(op)
+      return route.abort()
+    })
+    await page.reload()
+    if (local) {
+      await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+      await button(page, '全项目任务台').click()
+    } else await page.locator('.mobile-nav .command-nav').click()
+    await button(page, '接管检查').waitFor()
+    await check(page)
+    const size = page.viewportSize()
+    for (const width of local ? [768, 1024] : [320, 390]) {
+      await page.setViewportSize({ width, height: 828 })
+      await check(page)
+    }
+    await page.setViewportSize(size)
+    await button(page, '接管检查').click()
+    await page.locator('.rd-summary[data-state=idle]').waitFor()
+    await page
+      .locator('.rd-window')
+      .getByText(/窗口和锁屏状态均未核实/)
+      .waitFor()
+    assert(!(await page.locator('.rd-page').innerText()).includes(secret))
+    assert(!(await page.locator('.rd-page').innerText()).includes('fake-switch-token'))
+  }
+  await pc.setViewportSize({ width: 1440, height: 920 })
+  await mobile.setViewportSize({ width: 390, height: 1212 })
+  await open(pc, true)
+  await open(mobile, false)
+  await check(pc, 'readywide250')
+  await check(mobile, 'readyphone250')
+  const reload = (page = mobile) => button(page, '重新检查').click()
+  const state = (s, page = mobile) => page.locator('.rd-summary[data-state=' + s + ']').waitFor()
+  const summary = mobile.locator('.rd-summary')
+  const project = mobile.getByLabel('切换检查项目')
+  temporary = true
+  current = true
+  await reload(pc)
+  await pc.getByLabel('切换检查项目').selectOption(sea)
+  await pc
+    .locator('.rd-summary')
+    .getByText(/另一项目正在使用临时控制/)
+    .waitFor()
+  await state('fix', pc)
+  temporary = false
+  await reload(pc)
+  await state('idle', pc)
+  await pc.getByLabel('切换检查项目').selectOption(sky)
+  current = false
+  listener = false
+  await reload(pc)
+  await state('fix', pc)
+  listener = true
+  installed = false
+  await reload(pc)
+  await pc
+    .locator('.rd-summary')
+    .getByText(/暂不支持桌面接管/)
+    .waitFor()
+  installed = true
+  missing = true
+  await mobile.setViewportSize({ width: 390, height: 1050 })
+  await reload()
+  await state('setup')
+  assert.equal(await project.count(), 0)
+  assert(!(await summary.innerText()).includes('批准此手机'))
+  assert(!(await mobile.locator('.rd-page').innerText()).includes('星图工作室'))
+  await check(mobile, 'readysetup250')
+  missing = false
+  current = true
+  const show = async (state, condition, capabilities = [], lockReady = false) => {
+    desktop = { state, condition, mobile: true, lockReady, capabilities }
+    await reload()
+  }
+  await show('checking', '')
+  await state('wait')
+  await show('ready', 'locked', ['steer', 'suspend'], true)
+  await state('live')
+  await mobile
+    .locator('.rd-window')
+    .getByText(/电脑已锁定 · 原对话已核实/)
+    .waitFor()
+  await mobile.setViewportSize({ width: 390, height: 1248 })
+  await check(mobile, 'readylock250')
+  await project.selectOption(sea)
+  await state('idle')
+  assert(!(await mobile.locator('.rd-window').innerText()).includes('已锁定'))
+  seaRevoked = true
+  await reload()
+  await summary.getByText(/原项目已不在当前授权范围/).waitFor()
+  assert.equal(await button(mobile, '定位到任务台').isDisabled(), true)
+  assert(!(await mobile.locator('.rd-page').innerText()).includes('潮汐观测站'))
+  seaRevoked = false
+  await reload()
+  await state('idle')
+  await button(mobile, '定位到任务台').click()
+  assert.equal(await mobile.getByLabel('筛选任务项目').inputValue(), sea)
+  await button(mobile, '接管检查').click()
+  await project.selectOption(sky)
+  await mobile.locator('.theme-btn').click()
+  await show('blocked', 'draft')
+  await summary.getByText(/不会覆盖草稿/).waitFor()
+  await check(mobile, 'readyfix250')
+  for (const width of [320, 360, 430, 768, 1024, 390]) {
+    await mobile.setViewportSize({ width, height: 828 })
+    await check(mobile)
+  }
+  await show('blocked', 'locked', ['reveal'])
+  await summary.getByText(/唤起并核对/).waitFor()
+  await show('blocked', 'locked', ['locate'])
+  await summary.getByText(/确认定位/).waitFor()
+  await show('blocked', 'minimized', ['restore'])
+  await summary.getByText(/确认还原窗口/).waitFor()
+  await show('blocked', 'approval')
+  await summary.getByText(/审批卡信息不完整/).waitFor()
+  lockAccess = false
+  await show('blocked', 'locked')
+  await summary.getByText(/未允许锁屏接管/).waitFor()
+  lockAccess = true
+  await show('paused', 'locked', ['recover'], true)
+  await summary.getByText(/开启下一轮/).waitFor()
+  await show('ready', 'ok', ['approve'])
+  await summary.getByText(/审批与待办/).waitFor()
+  await show('ended', 'stale')
+  await summary.getByText(/最新轮次/).waitFor()
+  offline = true
+  await reload()
+  await mobile.locator('.rd-offline').waitFor()
+  assert.equal(await summary.count(), 0)
+  await check(mobile, 'readyoffline250')
+  offline = false
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await state('fix')
+  await button(mobile, '返回任务台').click()
+  assert.equal(await mobile.getByLabel('筛选任务项目').inputValue(), sea)
+  legacy = true
+  await button(mobile, '同步任务台').click()
+  await button(mobile, '接管检查').waitFor({ state: 'hidden' })
+  assert.deepEqual(writes, [])
+  await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ read-only desktop checks, mobile grant scope, draft, locked, interrupted, offline, legacy, return, 320–1440 px',
   )
 }, 'control')

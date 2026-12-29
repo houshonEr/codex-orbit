@@ -111,6 +111,12 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 建议运行 `python -m unittest tests.test_attention tests.test_reminder_http tests.test_relay`，验证过期、换题、设备隔离、两端争答和原有文字对话流程。
 
+### 接管检查和发布前复核
+
+`control/hub.readiness` 来自已认证的请求和现有桌面连接。电脑上的 listener 表示外出服务已启动，手机端验证的是本次请求。绑定一致时才附带经过筛选的状态、锁屏确认和操作种类。检查页不得自动发起接管、切换对话或提交操作。可用 `python -m unittest tests.test_readiness tests.test_hub_http` 验证。
+
+可选的 `python scripts/check_release.py` 用于从 Git 工作区发布前复核。将准备公开的代码、合成教程图和文档逐项检查后加入暂存区，再运行。它对照源码包清单和 Git 暂存内容，检查额外的前端公开文件、链接和教程 WebP 格式。发布前仍需人工核实截图可见内容、代码、提交身份与打包后程序。不向网络上传任何文件。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。
