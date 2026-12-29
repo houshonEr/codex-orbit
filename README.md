@@ -1,14 +1,29 @@
 # 星轨 · Codex Orbit
 
-**离开电脑后，用手机看 Codex 的项目进展。** 星轨将本机对话整理成图文任务，汇总离开期间的更新。打开一个项目，就能沿时间轴回看每轮请求、回复、改动和成果图。
+**用手机看 Codex 的项目进展，挑出满意的版本，圈出还要改的地方。** 星轨把这台电脑上的对话整理成图文任务。打开项目就能逐轮查看请求、回复、改动和成果图，离开后再回来也能看到期间的更新。
 
-**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/Codex-Orbit-1.0.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
+**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/Codex-Orbit-1.1.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
 
-![项目一览中的封面、计划、最近成果与未读进展](docs/projects.webp)
+![任务总览优先展示待回复事项、进行中的任务和最新成果](docs/home110.webp)
 
 *截图使用示例账号与模拟任务。星轨是独立开发的本地项目看板，与 OpenAI 无隶属关系。*
 
-## v1.0.0 · 安装、升级与换机
+## v1.1.0 · 从进展到验收
+
+1. **找到要跟进的项目。** 总览优先显示等待回复、协作待办和异常进度。点「布局」调整顺序、切换分栏或隐藏模块。铃铛里的「消息偏好与免打扰」可按项目、事件和时段筛选提醒。
+2. **核对本轮改动。** 点进项目，在时间轴选择一轮，查看对应的回复、计划、文件、问题与成果。手机可切换页面，继续查看刚才那一轮。
+3. **挑出更好的版本。** 在画廊按轮次浏览，或播放同组图片的版本演进。「自由对比」可以跨项目选图，支持透明叠加和联动缩放。标为「选用」会保留其他版本。
+4. **把修改意见送回电脑。** 先按[手机访问教程](docs/guide.md#手机访问)批准自己的 Tailscale 设备。在电脑「项目一览 → 选择项目 → 协作」点「开启手机协作」，核对设备和时长。手机从总览进入协作，或在画廊点「标注与选版」。
+
+| 按轮次回看 | 选定版本并框选 | 在手机跟进待办 |
+| --- | --- | --- |
+| ![夜间浏览版本演进](docs/mobile-gallery110.webp) | ![圈出月亮，预览修改意见](docs/markup110.webp) | ![手机查看协作待办](docs/mobile-collab110.webp) |
+
+**每次协作仅开放给一个项目和一台外出设备。** 可选 30 分钟、2 小时、8 小时，最多 30 次操作。可选版、标注、提交需求、管理问题或记录里程碑。电脑可查看操作记录、复制需求、标为已处理。关闭授权、到期或重启后保留原有查看权限。提交的需求进入电脑待办，由你决定何时交给 Codex。
+
+[手机协作与图片标注](docs/guide.md#手机协作与图片标注) · [自定义主页](docs/guide.md#自定义主页) · [消息偏好与免打扰](docs/guide.md#消息偏好与免打扰) · [完整更新说明](docs/changes-1.1.0.md)
+
+## 安装、升级与换机
 
 在 Windows 电脑上解压后，双击 **Orbit.exe** 直接使用，或用 **OrbitSetup.exe** 安装到固定目录。升级时从系统托盘退出旧版，在新包里运行安装助手，选择旧程序所在的目录。助手会核对程序文件，保留回滚副本。
 
@@ -18,7 +33,7 @@
 
 换电脑时，先在新机关联同一账号和工作区，再选择「合并恢复」。预检会列出每类记录的新增数量，已有项目资料保留本机版本。私有 ZIP 未加密，请妥善保管。原始 Codex 记录、登录、手机授权和监控目录需在新机另行准备。
 
-[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-1.0.0.md)
+[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-1.1.0.md)
 
 ## 在手机上继续对话
 
@@ -30,7 +45,7 @@
 | --- | --- | --- |
 | ![发送前预览](docs/mobile-preview.webp) | ![回复问题](docs/mobile-answer.webp) | ![结果与追问](docs/mobile-result.webp) |
 
-**手机默认只读。** 每次只对一个项目和一台外出设备开放，最多发送 10 次。关闭或到期后原查看授权仍保留。局域网配对只能查看。
+**手机默认只读，对话和协作分别授权。** 每次只对一个项目和一台外出设备开放，最多发送 10 次。关闭或到期后原查看授权仍保留。局域网配对只能查看。
 
 **适合分析和写作。** 可以对照原回复问「哪些改动还没验证？请给我一份手机验收清单」。确认后，文字会发送给 Codex，使用当前账号的额度。星轨在独立会话里处理文字，不向模型开放项目文件、命令或原会话控制权。回复保存在本机星轨中。需要修改代码或处理桌面应用中的审批时，请回原客户端操作。
 
@@ -46,7 +61,7 @@
 | --- | --- |
 | ![手机查看阶段摘要](docs/mobile-assistant.webp) | ![手机查看问题](docs/mobile-issues.webp) |
 
-摘要直接从本机记录提取，不需要额外的模型调用。看板列出的待办和验证结论来自任务文本，可能有遗漏。电脑上可以补记问题、标为解决或重新打开，已授权的手机同步查看。
+摘要直接从本机记录提取，不需要额外的模型调用。看板列出的待办和验证结论来自任务文本，可能有遗漏。电脑上可以补记问题、标为解决或重新打开，已授权的手机同步查看。另行开启协作后，手机可在「协作」中添加或跟进问题。
 
 [项目助理使用教程](docs/guide.md#项目助理和问题跟踪) · [导出阶段报告](docs/guide.md#里程碑和项目报告)
 
@@ -55,19 +70,19 @@
 | 想了解什么 | 从哪里看 |
 | --- | --- |
 | 哪个项目最需要关注？ | 「项目一览」显示当前计划、未读动态和最近成果。可置顶、排序、自选封面和颜色、归档不常看的项目。 |
-| 这个项目改到了哪里？ | 在工作台的「任务」「助理」「成果」「文件」「里程碑」「对话」间切换。展开文件能找到涉及它的任务。 |
+| 这个项目改到了哪里？ | 在工作台的「任务」「助理」「成果」「文件」「里程碑」「对话」「协作」间切换。展开文件能找到涉及它的任务。 |
 | 我离开时发生了什么？ | 回到看板点「查看汇总」，按项目读新增进展、完成结果和待答复的问题。 |
 | 回复中没附图怎么办？ | 在电脑「成果画廊 → 成果存储」指定项目内的输出子目录，捕捉新增或覆盖的图片，并查看归档健康状态。此功能默认关闭。 |
 | 晚上如何在手机上查看？ | 点顶栏的月亮切换夜间模式。在项目页可直接切换项目、放大或对比历史图片。 |
 | 怎么整理阶段成果？ | 在时间轴标记里程碑，点「项目报告」导出 HTML、PDF 或 Markdown。电脑还可打包报告和成果 PNG。 |
 
-![星图工作室项目工作台和任务时间轴](docs/timeline.webp)
+![星图工作室项目工作台和任务时间轴](docs/desk110.webp)
 
 ### 从初稿到定稿
 
 点「成果」选择一组图片，在缩略图上切换版本。用「对比上一版」或指定基准，拖动分隔线、左右并排或高亮差异。点击大图还可以连续播放。
 
-![同一张环月海报，滑动对照第三版和第四版的山脊、月面与配色](docs/slider.webp)
+![同一张环月海报，透明叠加对比第一版和第四版的配色](docs/blend110.webp)
 
 **从第一张快照开始保留。** 星轨按当前账号和工作区保存项目内可读取的图片。首次补录只保留当时可读的现有版本，标为「初始快照」。在采集前就被覆盖的内容无法还原。程序关闭、未提供可识别的路径或连续改写过快时，可能漏掉中间版本。已授权的手机可查看并下载快照。
 
@@ -85,11 +100,11 @@
 
 | 下载 | 适用情况 |
 | --- | --- |
-| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/Codex-Orbit-1.0.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
-| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/Codex-Orbit-1.0.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
-| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/Codex-Orbit-1.0.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
+| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/Codex-Orbit-1.1.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
+| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/Codex-Orbit-1.1.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
+| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/Codex-Orbit-1.1.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
 
-两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
+两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
 
 ## 在手机上接着看
 
@@ -105,7 +120,7 @@
 
 [设置手机访问、验证连接与撤销设备](docs/guide.md#手机访问)
 
-点铃铛可查看未读进展。按 `Ctrl+K` 搜索请求、计划、回复和文件名。外出访问开启后，点电脑任务详情里的手机图标，已授权的手机扫码就能打开同一轮。
+点铃铛可查看未读进展。系统提醒需浏览器支持且页面仍可刷新。手机关闭或挂起网页后请重新打开看板查看。按 `Ctrl+K` 搜索请求、计划、回复和文件名。外出访问开启后，点电脑任务详情里的手机图标，已授权的手机扫码就能打开同一轮。
 
 ## 遇到问题
 
@@ -116,6 +131,6 @@
 | 登录后没有任务 | 核对「当前账号」、工作区和本机数据目录，再在这台电脑的 Codex 中开始一轮对话。 |
 | 手机打不开 | 请使用电脑生成的手机地址。手机里的 `127.0.0.1` 指向手机自己。检查电脑休眠和两端网络。 |
 
-[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-1.0.0.md)
+[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-1.1.0.md)
 
 在 [Issues](https://github.com/houshonEr/codex-orbit/issues) 反馈时请只附版本号、现象和脱敏后的复现步骤。请勿公开真实任务、账号、设备地址、二维码、登录链接或配置文件。

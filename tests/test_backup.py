@@ -136,7 +136,8 @@ class BackupTests(unittest.TestCase):
         self.report = backup.export(self.src, SCOPE, self.src.account(SCOPE), self.file)
 
     def test_private_roundtrip_and_second_restore(self):
-        counts = dict(photos=2, versions=3, profiles=1, milestones=1, issues=1, dialogues=1)
+        self.assertEqual(self.report["version"], 1)
+        counts = dict(photos=2, versions=3, profiles=1, milestones=1, issues=1, dialogues=1, marks=0, notes=0)
         self.assertEqual(self.report["counts"], counts)
         self.assertEqual(self.report["bytes"], len(self.file.getvalue()))
         self.assertEqual(self.file.tell(), 0)

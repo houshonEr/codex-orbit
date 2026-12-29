@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   ArrowUpRight,
   Check,
@@ -50,6 +50,7 @@ export interface Entry {
   exchanges: { question: string; answer: string }[]
   request: string
   questions: Question[]
+  answerUntil?: number
 }
 interface Common {
   control: Controls
@@ -143,16 +144,48 @@ function Thread({ entry }: { entry: Entry }) {
 }
 
 function Answer({ entry, control }: Common) {
-  const [text, write] = useState('')
+  const draft = control.recovery?.draft
+  const [text, setText] = useState(
+    draft?.kind === 'answer' && draft.id === entry.id && draft.request === entry.request ? draft.text : '',
+  )
+  const [now, tick] = useState(Date.now)
+  const left = Math.max(0, Math.ceil(((entry.answerUntil || 0) - now) / 1000))
+  const expired = !!entry.answerUntil && left === 0
+  useEffect(() => {
+    if (!entry.answerUntil || expired) return
+    const timer = window.setInterval(() => tick(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [entry.answerUntil, expired])
+  const countdown = entry.answerUntil ? (
+    <span className="relay-countdown" data-urgent={left <= 60} role="timer">
+      <Clock3 size={14} />
+      {expired ? '已到回复时限' : '剩余 ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')}
+    </span>
+  ) : null
+  const answer = {
+    kind: 'answer',
+    id: entry.id,
+    request: entry.request,
+    index: entry.exchanges.length,
+  } as const
+  const write = (value: string) => {
+    setText(value)
+    control.dismiss()
+    control.save({ ...answer, text: value })
+  }
   const [confirm, show] = useState(false)
   const item = entry.questions[0]
   const send = async () => {
-    const ok = await control.act('answer', {
-      id: entry.id,
-      request: entry.request,
-      answer: text.trim(),
-      confirm: true,
-    })
+    const ok = await control.act(
+      'answer',
+      {
+        id: entry.id,
+        request: entry.request,
+        answer: text.trim(),
+        confirm: true,
+      },
+      { ...answer, text, receipt: entry.id },
+    )
     if (ok) show(false)
   }
   if (!item || entry.questions.length !== 1)
@@ -162,6 +195,7 @@ function Answer({ entry, control }: Common) {
       <h3>
         <CircleHelp size={17} />
         {item.header || '请补充说明'}
+        {countdown}
       </h3>
       <p>{item.question}</p>
       {item.options.length > 0 && (
@@ -170,7 +204,7 @@ function Answer({ entry, control }: Common) {
             <button
               key={i}
               aria-pressed={option.label === text}
-              disabled={control.busy || option.label.length > 1000}
+              disabled={control.busy || expired || option.label.length > 1000}
               onClick={() => write(option.label)}
             >
               <i>{option.label === text ? <Check size={15} /> : i + 1}</i>
@@ -188,17 +222,17 @@ function Answer({ entry, control }: Common) {
           value={text}
           maxLength={1000}
           autoComplete="off"
-          disabled={control.busy}
+          disabled={control.busy || expired}
           placeholder={item.options.length ? '选择上方选项，或自己填写…' : '写下你的回复…'}
           onChange={(e) => write(e.target.value)}
         />
         <span>{text.length} / 1000</span>
       </div>
       <footer>
-        <p className="relay-note">请在提问后 5 分钟内回复。</p>
+        <p className="relay-note">{entry.mobile ? '补充回复不另计次数。' : '仅用于继续当前对话。'}</p>
         <button
           className="primary"
-          disabled={control.busy || !text.trim()}
+          disabled={control.busy || expired || !text.trim()}
           onClick={() => {
             control.clear()
             show(true)
@@ -214,10 +248,12 @@ function Answer({ entry, control }: Common) {
           label="确认回复"
           control={control}
           action={send}
+          disabled={expired}
           close={() => show(false)}
           cancel="返回修改"
         >
           <p>{item.question}</p>
+          {countdown}
           <div className="relay-review">
             <b>发给 Codex 的回复</b>
             <p>{text.trim()}</p>

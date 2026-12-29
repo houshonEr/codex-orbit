@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useFeed } from './feed'
 import Gallery from './Gallery'
+import { ReviewButton } from './Collab'
 import {
   date,
   fullDate,
@@ -99,6 +100,7 @@ function VersionCard({
           </div>
         )}
         <div className="desk-image-actions">
+          <ReviewButton image={image} />
           {actions.inspect && (
             <button className="text-link" onClick={() => actions.inspect?.(image.id)}>
               版本详情 <ChevronRight size={14} />

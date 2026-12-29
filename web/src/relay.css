@@ -112,6 +112,45 @@
 .relay-lease .relay-expiry {
   color: inherit;
 }
+.relay-receipt,
+.relay-countdown {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--teal);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.relay-receipt {
+  padding: 4px 5px 4px 12px;
+  border: 1px solid color-mix(in srgb, var(--teal) 26%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--soft-green) 30%, var(--card));
+}
+.relay-receipt > span {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+.relay-receipt small {
+  color: var(--muted);
+  font: 11.5px var(--mono);
+  letter-spacing: 0.04em;
+}
+.relay-receipt .icon-btn {
+  color: inherit;
+}
+.relay-countdown {
+  width: fit-content;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.relay-countdown[data-urgent='true'],
+.relay-receipt[data-warning='true'] {
+  color: var(--orange);
+}
 .relay-closed {
   padding: 36px 22px;
   justify-items: center;
@@ -336,6 +375,10 @@
 }
 .relay-answer h3 {
   color: var(--orange);
+  flex-wrap: wrap;
+}
+.relay-answer .relay-countdown {
+  margin-left: auto;
 }
 .relay-answer .relay-input textarea {
   min-height: 58px;

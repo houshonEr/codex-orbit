@@ -42,6 +42,7 @@ type Summary = {
   issues: Issue[]
 }
 interface Props {
+  startIssues?: boolean
   project: Project
   tasks: Task[]
   actions: TaskActions
@@ -149,10 +150,10 @@ function Evidence({ data, actions, byId }: { data: Summary; actions: TaskActions
   )
 }
 
-export default function ProjectAssistant({ project, tasks, actions, images, now }: Props) {
+export default function ProjectAssistant({ project, tasks, actions, images, now, startIssues }: Props) {
   const { api } = useFeed()
   const [range, setRange] = useState('7')
-  const [pane, show] = useState('brief')
+  const [pane, show] = useState(startIssues ? 'issues' : 'brief')
   const [result, receive] = useState<Summary>()
   const [error, fail] = useState(false)
   const [nonce, refresh] = useState(0)

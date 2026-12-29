@@ -1,5 +1,6 @@
+import { Attention, LatestArt, useHomeLayout } from './HomePanels'
 import { useFeed } from './feed'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MiniActivity } from './Trace'
 import { ProjectEvolution } from './Evolution'
 import { ProjectDesk } from './Projects'
@@ -162,8 +163,8 @@ export function Home({
   navigate,
   pickArchive,
 }: Common & { pickArchive: (photo: string) => void }) {
-  const { imageUrl } = useFeed()
-  const recent = board.archive?.items.slice(0, 3) ?? []
+  const panels = useHomeLayout()
+  const images = board.archive?.items ?? []
   const running = board.tasks
     .filter((t) => t.state === 'running')
     .sort(
@@ -175,14 +176,17 @@ export function Home({
   const recentlyStopped = board.tasks.filter((t) => t.state !== 'done' && t.state !== 'running').slice(0, 3)
   return (
     <>
-      <section className="hero">
+      <section className="hero orbit-hero">
         <div className="hero-illustration" />
         <div className="hero-body">
           <div className="eyebrow">
             <i className="strokes" />
             MISSION OVERVIEW
           </div>
-          <h1>任务总览</h1>
+          <div className="orbit-heading">
+            <h1>任务总览</h1>
+            {panels.settings}
+          </div>
           <div className="counters">
             <button onClick={() => navigate('history', '', 'running')}>
               <b>{pad(running.length)}</b>
@@ -208,17 +212,18 @@ export function Home({
           </div>
         </div>
       </section>
-      <div className="content home-content">
-        <div className="mission-feed">
-          {running.length > 0 && (
-            <section className="live-section">
-              <SectionHead right={<LayoutButtons layout={layout} change={setLayout} />}>
-                <Radio className="section-icon" size={22} />
-                进行中 <span className="count">{running.length}</span>
-              </SectionHead>
-              <Tasks items={running} actions={actions} now={now} layout={layout} feature />
-            </section>
-          )}
+      <Attention actions={actions} board={board} now={now} />
+      {panels.columns({
+        live: running.length > 0 && (
+          <section className="live-section">
+            <SectionHead right={<LayoutButtons layout={layout} change={setLayout} />}>
+              <Radio className="section-icon" size={22} />
+              进行中 <span className="count">{running.length}</span>
+            </SectionHead>
+            <Tasks items={running} actions={actions} now={now} layout={layout} feature />
+          </section>
+        ),
+        finished: (
           <section className="recent-finish">
             <SectionHead
               right={
@@ -245,55 +250,36 @@ export function Home({
               <div className="quiet">完成的任务会保留在这里。</div>
             )}
           </section>
-          {recentlyStopped.length > 0 && (
-            <section className="recent-stop">
-              <SectionHead
-                right={
-                  <button className="text-link" onClick={() => navigate('history')}>
-                    全部记录
-                    <ArrowRight size={15} />
-                  </button>
-                }
-              >
-                <History className="section-icon" size={21} />
-                未完成记录
-              </SectionHead>
-              <Tasks items={recentlyStopped} actions={actions} now={now} layout="list" />
-            </section>
-          )}
-        </div>
-        <aside className="mission-rail" aria-label="活动与项目">
-          <ActivityPanel actions={actions} tasks={board.tasks} now={now} />
-          {!!recent.length && (
-            <section className="recent-art">
-              <SectionHead
-                right={
-                  <button className="text-link" onClick={() => navigate('archive')}>
-                    进入画廊
-                    <ArrowRight size={15} />
-                  </button>
-                }
-              >
-                <Images className="section-icon" size={19} />
-                最新快照
-              </SectionHead>
-              <div>
-                {recent.map((im) => (
-                  <button
-                    key={im.id}
-                    onClick={() => pickArchive(im.id)}
-                    title={im.name + ' · ' + fullDate(im.snapshot.captured)}
-                  >
-                    <img loading="lazy" src={imageUrl(im.id, 'tile')} alt={im.name} />
-                    <span>V{im.snapshot.version}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-          <ProjectPulse board={board} now={now} navigate={navigate} />
-        </aside>
-      </div>
+        ),
+        stopped: recentlyStopped.length > 0 && (
+          <section className="recent-stop">
+            <SectionHead
+              right={
+                <button className="text-link" onClick={() => navigate('history')}>
+                  全部记录
+                  <ArrowRight size={15} />
+                </button>
+              }
+            >
+              <History className="section-icon" size={21} />
+              未完成记录
+            </SectionHead>
+            <Tasks items={recentlyStopped} actions={actions} now={now} layout="list" />
+          </section>
+        ),
+        activity: <ActivityPanel actions={actions} tasks={board.tasks} now={now} />,
+        art: images.length > 0 && (
+          <LatestArt
+            actions={actions}
+            board={board}
+            images={images}
+            now={now}
+            open={pickArchive}
+            gallery={() => navigate('archive')}
+          />
+        ),
+        pulse: <ProjectPulse board={board} now={now} navigate={navigate} />,
+      })}
     </>
   )
 }
@@ -301,6 +287,20 @@ export function Home({
 const periodNames = ['全部时间', '今天', '近 7 天', '近 30 天']
 const statuses: Filter[] = ['all', 'running', 'done', 'interrupted', 'failed', 'unknown']
 const PAGE = 18
+
+// Only for a reconnect during the current visit. No record or search text goes into storage.
+const recordOptions = new WeakMap<
+  object,
+  {
+    project: string
+    more: number
+    period: number
+    photos: boolean
+    desc: boolean
+    timeline: boolean
+    unreadOnly: boolean
+  }
+>()
 
 interface RecordsProps extends Common {
   view: View
@@ -327,16 +327,21 @@ export function Records({
 }: RecordsProps) {
   const { api } = useFeed()
   const [milestone, mark] = useState<string | null>(null)
-  const [unreadOnly, unread] = useState(false)
-  const [more, setMore] = useState(PAGE)
-  const [timeline, setTimeline] = useState(true)
+  const session = actions.deskSession
+  const [resume] = useState(() => {
+    const prev = project && session && recordOptions.get(session)
+    return prev && prev.project === project?.id ? prev : undefined
+  })
+  const [unreadOnly, unread] = useState(resume?.unreadOnly ?? false)
+  const [more, setMore] = useState(resume?.more ?? PAGE)
+  const [timeline, setTimeline] = useState(resume?.timeline ?? true)
   const projectTasks = useMemo(
     () => (project ? board.tasks.filter((t) => t.project === project.id) : []),
     [board.tasks, project],
   )
-  const [period, changePeriod] = useState(0)
-  const [photos, setPhotos] = useState(false)
-  const [desc, setDesc] = useState(true)
+  const [period, changePeriod] = useState(resume?.period ?? 0)
+  const [photos, setPhotos] = useState(resume?.photos ?? false)
+  const [desc, setDesc] = useState(resume?.desc ?? true)
   const [projectId, setProjectId] = useState('')
   const [hits, setHits] = useState<Set<string> | null>(null)
   const [searchError, setSearchError] = useState(false)
@@ -367,9 +372,16 @@ export function Records({
       controller.abort()
     }
   }, [query, board, api])
+  const scope = JSON.stringify([period, photos, desc, projectId, query, filter, unreadOnly])
+  const previousScope = useRef(scope)
   useEffect(() => {
-    setMore(PAGE)
-  }, [period, photos, desc, projectId, query, filter, unreadOnly])
+    if (previousScope.current !== scope) setMore(PAGE)
+    previousScope.current = scope
+  }, [scope])
+  useEffect(() => {
+    if (session && project)
+      recordOptions.set(session, { project: project.id, more, period, photos, desc, timeline, unreadOnly })
+  }, [session, project, more, period, photos, desc, timeline, unreadOnly])
   const candidates = useMemo(() => {
     const threshold = period
       ? [0, new Date(now).setHours(0, 0, 0, 0), now - 7 * 86400000, now - 30 * 86400000][period]

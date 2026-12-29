@@ -49,7 +49,12 @@ class DemoDispatch:
                     "options": [{"label": text, "description": ""} for text in (ANSWER, "电脑宽屏")],
                     "isOther": True,
                 }
-                self.current.update(state="waiting", request=uuid4().hex, questions=[question])
+                self.current.update(
+                    state="waiting",
+                    request=uuid4().hex,
+                    questions=[question],
+                    answerUntil=int((time.time() + 300) * 1000),
+                )
 
     def _advance(self):
         self.current.update(state="running", request="", questions=[])

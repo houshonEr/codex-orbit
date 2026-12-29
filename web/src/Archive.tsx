@@ -7,7 +7,6 @@ import {
   CircleAlert,
   Download,
   Folder,
-  ImageOff,
   Images,
   Layers,
   Maximize2,
@@ -19,9 +18,23 @@ import {
 } from 'lucide-react'
 import { useFeed } from './feed'
 import Gallery from './Gallery'
+import { ReviewButton, useReviews } from './Collab'
+import {
+  ArchiveTools,
+  ArchiveViews,
+  ComparisonTray,
+  Picture,
+  ReviewMark,
+  archiveLayout,
+  day,
+  shortDate,
+  version,
+  type ArchiveLayout,
+  type Group,
+} from './ArchiveViews'
 import {
   fullDate,
-  pad,
+  pref,
   projectFor,
   roles,
   when,
@@ -43,19 +56,12 @@ interface Props {
   initialProject?: string
 }
 
-type Group = { key: string; versions: ArchiveItem[]; cover: ArchiveItem }
-type Preview = { ids: string[]; start: number; peer?: number }
+type Preview = { ids: string[]; start: number; peer?: number; run?: boolean; manual?: boolean }
 const origin = { auto: '自动归档', manual: '手动归档', baseline: '初始快照', watch: '目录监控' }
 const periods = { all: '全部时间', today: '今天', week: '近 7 天', month: '近 30 天', custom: '自选日期' }
 const defaults = { keyword: '', project: '', role: '', period: 'all', from: '', to: '', saved: false }
 const mobileQuery = matchMedia('(max-width: 940px)')
-const version = (p: ArchiveItem) => 'V' + pad(p.snapshot.version)
 const series = (p: ArchiveItem) => p.project + '/' + (p.snapshot.series || p.id)
-const day = (stamp: number) => {
-  const d = new Date(stamp)
-  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
-}
-const shortDate = (stamp: number) => day(stamp).slice(5).replace('-', '/')
 const eventTime = (p: ArchiveItem) => p.time || p.snapshot.captured
 
 function Choice({
@@ -87,26 +93,6 @@ function Choice({
   )
 }
 
-function Picture({ photo, small = false }: { photo: ArchiveItem; small?: boolean }) {
-  const { imageUrl } = useFeed()
-  const [failed, fail] = useState('')
-  return failed === photo.id ? (
-    <span className="archive-unavailable">
-      <ImageOff size={17} />
-      {!small && '暂时无法读取'}
-    </span>
-  ) : (
-    <img
-      key={photo.id}
-      src={imageUrl(photo.id, small ? 'tile' : 'cover')}
-      alt={photo.name}
-      loading="lazy"
-      decoding="async"
-      onError={() => fail(photo.id)}
-    />
-  )
-}
-
 function Inspector({
   versions,
   current,
@@ -114,6 +100,8 @@ function Inspector({
   actions,
   choose,
   preview,
+  inPair,
+  togglePair,
   close,
 }: {
   versions: ArchiveItem[]
@@ -122,6 +110,8 @@ function Inspector({
   actions: TaskActions
   choose: (id: string) => void
   preview: (selection: Preview) => void
+  inPair: boolean
+  togglePair: () => void
   close?: () => void
 }) {
   const { url } = useFeed()
@@ -160,6 +150,7 @@ function Inspector({
         <b>
           {version(current)} · {roles[current.role]}
         </b>
+        <ReviewMark image={current} />
         <span className="archive-expand">
           <Maximize2 size={16} />
         </span>
@@ -171,6 +162,13 @@ function Inspector({
         <span>
           {shot.width} × {shot.height}
         </span>
+      </div>
+      <div className="archive-decisions">
+        <ReviewButton image={current} />
+        <button className="archive-add" aria-pressed={inPair} onClick={togglePair}>
+          <SplitSquareHorizontal size={15} />
+          {inPair ? '移出对比' : '加入对比'}
+        </button>
       </div>
       <div className="archive-source">
         <div>
@@ -215,6 +213,7 @@ function Inspector({
               <span>
                 <Picture photo={p} small />
                 <b>{version(p)}</b>
+                <ReviewMark image={p} />
               </span>
               <time>
                 {shortDate(eventTime(p))}
@@ -255,6 +254,10 @@ function Inspector({
 
 export function Archive({ board, actions, now, local, settings, initial, initialProject }: Props) {
   const archive = board.archive
+  const reviews = useReviews()
+  const [layout, setLayout] = useState<ArchiveLayout>(() => (initial ? 'grid' : archiveLayout()))
+  const [choices, setChoices] = useState<string[]>()
+  const collecting = choices !== undefined
   const [filter, setFilter] = useState(() => ({ ...defaults, project: initial ? '' : initialProject || '' }))
   const [picked, pick] = useState(initial || '')
   const [limit, setLimit] = useState(24)
@@ -291,9 +294,11 @@ export function Archive({ board, actions, now, local, settings, initial, initial
     const found: Group[] = []
     for (const [key, versions] of library.groups) {
       if (project && project !== versions[0].project) continue
-      const cover = versions.find((p) => {
+      const matches = versions.filter((p) => {
         if (saved && !actions.saved.has(p.task)) return false
-        if (role && p.role !== role && p.snapshot.origin !== role) return false
+        if (role === 'adopted' || role === 'liked') {
+          if (!reviews[p.id]?.[role]) return false
+        } else if (role && p.role !== role && p.snapshot.origin !== role) return false
         const stamp = day(p.snapshot.captured)
         if ((from && stamp < from) || (to && stamp > to)) return false
         if (!words.length) return true
@@ -303,15 +308,30 @@ export function Archive({ board, actions, now, local, settings, initial, initial
           .toLowerCase()
         return words.every((word) => text.includes(word))
       })
-      if (cover) found.push({ key, versions, cover })
+      if (matches.length) found.push({ key, versions, matches, cover: matches[0] })
     }
-    return found.sort((a, b) => b.cover.snapshot.captured - a.cover.snapshot.captured)
-  }, [filter, library, tasks, projects, today, actions.saved])
+    return found.sort((a, b) => {
+      if (layout === 'story' && a.matches.length > 1 !== b.matches.length > 1)
+        return a.matches.length > 1 ? -1 : 1
+      if (layout === 'turn') return tasks.get(b.cover.task)!.started - tasks.get(a.cover.task)!.started
+      return b.cover.snapshot.captured - a.cover.snapshot.captured
+    })
+  }, [filter, library, tasks, projects, today, actions.saved, reviews, layout])
   const selected = library.photos.get(picked)
   const pickedGroup = selected && groups.find((g) => g.key === series(selected))
   const group = pickedGroup || groups[0]
   const current = selected && group?.versions.includes(selected) ? selected : group?.cover
-  const visible = groups.slice(0, limit)
+  const rows = useMemo(
+    () =>
+      layout === 'turn' ? new Set(groups.flatMap((g) => g.matches.map((p) => p.task))).size : groups.length,
+    [layout, groups],
+  )
+  const visible = layout === 'turn' ? groups : groups.slice(0, limit)
+  const pair = choices?.map((id) => library.photos.get(id)).filter((p) => !!p)
+  const togglePair = (id: string) => {
+    const ids = pair?.map((p) => p.id) ?? []
+    setChoices(ids.includes(id) ? ids.filter((t) => t !== id) : [...ids.slice(0, 1), id])
+  }
   if (group && !visible.includes(group)) visible.unshift(group)
   const images = viewer?.ids.map((id) => library.photos.get(id)).filter((p) => !!p)
   const missing = !!viewer && images?.length !== viewer.ids.length
@@ -339,6 +359,8 @@ export function Archive({ board, actions, now, local, settings, initial, initial
     const locate = () => {
       requested.current = initial
       setFilter(defaults)
+      setChoices(undefined)
+      setLayout('grid')
       // The project comparison was unmounted by navigation. Reuse its entry on mobile.
       if (history.state?.orbitCompare)
         history.replaceState(mobileQuery.matches ? { orbitArchiveSheet: true } : null, '')
@@ -390,6 +412,11 @@ export function Archive({ board, actions, now, local, settings, initial, initial
       actions={actions}
       choose={pick}
       preview={preview}
+      inPair={!!pair?.includes(current)}
+      togglePair={() => {
+        togglePair(current.id)
+        if (sheet) closeSheet()
+      }}
       close={sheet ? closeSheet : undefined}
     />
   )
@@ -453,6 +480,16 @@ export function Archive({ board, actions, now, local, settings, initial, initial
         </Empty>
       ) : (
         <>
+          <ArchiveTools
+            layout={layout}
+            switchLayout={(next) => {
+              setLayout(next)
+              pref('archiveLayout', next)
+              setLimit(24)
+            }}
+            collecting={collecting}
+            toggle={() => setChoices(collecting ? undefined : [])}
+          />
           <div className="archive-filters" role="group" aria-label="筛选归档图片">
             <label className="archive-search">
               <Search size={16} />
@@ -493,7 +530,13 @@ export function Archive({ board, actions, now, local, settings, initial, initial
               icon={Images}
               value={filter.role}
               change={(role) => change({ role })}
-              options={[['', '全部类型'], ...Object.entries(roles), ...Object.entries(origin)]}
+              options={[
+                ['', '全部类型'],
+                ['adopted', '已选用'],
+                ['liked', '满意'],
+                ...Object.entries(roles),
+                ...Object.entries(origin),
+              ]}
             />
             <button
               className="tool-btn archive-saved"
@@ -527,51 +570,61 @@ export function Archive({ board, actions, now, local, settings, initial, initial
           <div className="archive-caption">
             <span aria-live="polite">
               {filtered
-                ? '找到 ' + groups.length + ' 组图片'
+                ? '找到 ' + rows + (layout === 'turn' ? ' 轮任务' : ' 组图片')
                 : archive?.enabled
                   ? '自动归档已开启'
                   : '自动归档已关闭'}
             </span>
-            <span>{filtered ? '显示每组最新匹配项' : '按归档时间排列'}</span>
+            <span>
+              {pair
+                ? pair.length === 2
+                  ? '再点一张可替换 B 图'
+                  : '点选两张图片，可跨筛选条件选择'
+                : layout === 'turn'
+                  ? '按任务开始时间排列'
+                  : layout === 'story'
+                    ? '从初版到最新，优先显示多版本'
+                    : filtered
+                      ? '显示每组最新匹配项'
+                      : '按归档时间排列'}
+            </span>
             {filtered && (
               <button className="text-link" onClick={() => change(defaults)}>
                 清除筛选
               </button>
             )}
           </div>
+          {pair && (
+            <ComparisonTray
+              pair={pair}
+              remove={togglePair}
+              close={() => setChoices(undefined)}
+              compare={() => preview({ ids: pair.map((p) => p.id), start: 0, peer: 1, manual: true })}
+            />
+          )}
           {group ? (
             <div className="archive-layout">
               <div>
-                <div className="archive-grid">
-                  {visible.map(({ key, versions, cover }) => (
-                    <article className="archive-card" key={key}>
-                      <button
-                        ref={key === group.key ? focusCard : undefined}
-                        className="archive-select"
-                        aria-pressed={key === group.key && (!compact || !!pickedGroup)}
-                        title={cover.name}
-                        onClick={() => show(cover.id)}
-                      >
-                        <span className="archive-thumb">
-                          <Picture photo={cover} />
-                          <span className="archive-count">
-                            <Layers size={13} />
-                            {versions.length} 版
-                          </span>
-                        </span>
-                        <span className="archive-name">{cover.name}</span>
-                        <span className="archive-owner">
-                          <ProjectLabel project={projectFor(actions.projects, cover.project)} />
-                          <time title={'归档于 ' + fullDate(cover.snapshot.captured)}>
-                            {shortDate(cover.snapshot.captured)}
-                          </time>
-                        </span>
-                      </button>
-                      <SaveButton actions={actions} task={tasks.get(cover.task)!} />
-                    </article>
-                  ))}
-                </div>
-                {groups.length > limit && (
+                <ArchiveViews
+                  layout={layout}
+                  groups={visible}
+                  tasks={tasks}
+                  actions={actions}
+                  current={compact && !pickedGroup ? undefined : current}
+                  focusCard={focusCard}
+                  limit={limit}
+                  pair={pair}
+                  show={
+                    pair
+                      ? (id) => {
+                          pick(id)
+                          togglePair(id)
+                        }
+                      : show
+                  }
+                  openSequence={(items) => preview({ ids: items.map((p) => p.id), start: 0, run: true })}
+                />
+                {rows > limit && (
                   <button className="secondary archive-more" onClick={() => setLimit(limit + 24)}>
                     加载更多图片
                   </button>
@@ -592,7 +645,17 @@ export function Archive({ board, actions, now, local, settings, initial, initial
       )}
       {viewer && images && !missing && (
         <Gallery
-          historyMode
+          historyMode={!viewer.manual}
+          sources={
+            viewer.manual
+              ? images.map((p) =>
+                  [projects.get(p.project), '第 ' + tasks.get(p.task)!.number + ' 轮']
+                    .filter(Boolean)
+                    .join(' · '),
+                )
+              : undefined
+          }
+          run={viewer.run}
           images={images}
           start={viewer.start}
           peer={viewer.peer}

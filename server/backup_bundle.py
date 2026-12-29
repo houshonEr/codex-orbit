@@ -1,4 +1,4 @@
-"""Version 1 of the private Orbit ZIP. Never extract files or execute imported SQL."""
+"""Private Orbit ZIP versions 1 and 2. Never extract files or execute imported SQL."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from .collab import valid_rect
 from .media import DECODERS, MAX_PIXELS, key
 from .relay import TERMINAL
 from .source import OTHER
@@ -24,7 +25,8 @@ MAX_PHOTOS = 16_000
 MAX_PNG = 128 * 1024**2
 MAX_TOTAL_PIXELS = 4_000_000_000
 MAX_RECORDS = 80_000
-TABLES = ("versions", "profiles", "milestones", "issues", "dialogues")
+V1_TABLES = ("versions", "profiles", "milestones", "issues", "dialogues")
+TABLES = (*V1_TABLES, "marks", "notes")
 INVALID = "备份格式不受支持或校验失败。请使用星轨导出的完整私有备份 ZIP。"
 TOO_LARGE = "备份超出限制。文件最大 2 GiB，图片最多 16000 张，索引最大 16 MiB。"
 
@@ -70,24 +72,27 @@ def snapshot_id(owner, item):
 
 
 def validate(index, owner):
-    fields(index, "format version created owner " + " ".join(TABLES))
-    require(index["format"] == "orbit.private" and type(index["version"]) is int and index["version"] == 1)
+    require(isinstance(index, dict) and type(index.get("version")) is int and index["version"] in (1, 2))
+    tables = V1_TABLES if index["version"] == 1 else TABLES
+    fields(index, "format version created owner " + " ".join(tables))
+    require(index["format"] == "orbit.private")
     require(index["owner"] == key("orbit.private", owner), "此备份属于其他账号或工作区。")
     timestamp(index["created"])
-    require(all(isinstance(index[name], list) for name in TABLES))
-    require(sum(len(index[name]) for name in TABLES) <= MAX_RECORDS, TOO_LARGE)
+    require(all(isinstance(index[name], list) for name in tables))
+    require(sum(len(index[name]) for name in tables) <= MAX_RECORDS, TOO_LARGE)
     covers, series, tasks = {}, {}, {}
+    links, selected = {}, set()
     photos = set()
-    for table in TABLES:
+    for table in tables:
         seen = set()
         for row in index[table]:
             require(isinstance(row, dict) and "project" in row)
             project = row["project"]
             if project != OTHER:
                 token(project)
-            if table != "profiles":
+            if table not in ("profiles", "marks"):
                 tid = row.get("task")
-                token(tid, optional=table in ("issues", "dialogues"))
+                token(tid, optional=table in ("issues", "dialogues", "notes"))
                 if tid:
                     require(tasks.setdefault(tid, project) == project)
             if table == "versions":
@@ -108,6 +113,7 @@ def validate(index, owner):
                 text(row["name"], 1024)
                 require(row["name"] and not re.search(r"[\\/:]", row["name"]))
                 covers[row["id"]] = project
+                links[row["id"]] = (tid, row["series"])
                 photos.add(row["digest"])
                 primary = (row["series"], row["version"])
             elif table == "profiles":
@@ -131,6 +137,30 @@ def validate(index, owner):
                 require(row["text"] or (tid and row["resolved"]))
                 token(row["id"], length=32 if row["text"] else 24)
                 timestamp(row["updated"])
+                primary = (project, row["id"])
+            elif table == "marks":
+                fields(row, "project image liked chosen")
+                token(row["image"])
+                require(covers.get(row["image"]) == project)
+                require(type(row["liked"]) is bool and type(row["chosen"]) is bool)
+                require(row["liked"] or row["chosen"])
+                if row["chosen"]:
+                    group = links[row["image"]][1]
+                    require(group not in selected)
+                    selected.add(group)
+                primary = row["image"]
+            elif table == "notes":
+                fields(row, "project id task image text rect done mobile created updated")
+                token(row["id"], length=32)
+                token(row["image"], optional=True)
+                if row["image"]:
+                    require(covers.get(row["image"]) == project and links[row["image"]][0] == tid)
+                require(row["rect"] is None or row["image"] and valid_rect(row["rect"]))
+                require(type(row["done"]) is bool and type(row["mobile"]) is bool)
+                timestamp(row["created"])
+                timestamp(row["updated"])
+                text(row["text"], 800)
+                require(row["text"].strip())
                 primary = (project, row["id"])
             else:
                 fields(row, "project task id source created prompt exchanges mobile state result error")

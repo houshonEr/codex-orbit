@@ -12,6 +12,9 @@ import './updates.css'
 import './mission.css'
 import './recap.css'
 import './night.css'
+import './dashboard.css'
+import { getPref } from './model'
+document.documentElement.dataset.density = getPref('compact', false) ? 'compact' : 'comfortable'
 
 initializeTheme()
 createRoot(document.getElementById('root')!).render(<Connection />)

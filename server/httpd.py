@@ -21,6 +21,7 @@ from .archive import StoredPhoto
 from .assistant import assistant, change_issue
 from .board import Board, encode_json
 from .codex import CodexError
+from .collab import Collab
 from .maintenance import CHUNK, Maintenance, Refused
 from .media import MAX_BYTES, project_file
 from .pairing import COOKIE, SESSION_TTL, Pairing, addresses, allowed, qr_url
@@ -148,6 +149,7 @@ class App:
         self.remote_guard = threading.RLock()
         self.local = Server(self, "127.0.0.1", port, True)
         self.stopping = threading.Event()
+        self.collab = Collab(self, archive_dir) if self.archiving else None
         self.relay = Relay(self, archive_dir) if self.archiving else None
         self.maintenance = Maintenance(self, archive_dir) if self.archiving else None
 
@@ -247,6 +249,7 @@ class App:
             if self.relay:
                 try:
                     self.relay.tick()
+                    self.collab.tick()
                 except (OSError, sqlite3.Error):
                     # Failed local history writes are retried, never resend a turn.
                     pass
@@ -281,6 +284,7 @@ class App:
                 self.maintenance.close()
             if self.relay:
                 try:
+                    self.collab.close()
                     self.relay.close()
                 except (OSError, sqlite3.Error):
                     pass
@@ -562,7 +566,10 @@ class Handler(BaseHTTPRequestHandler):
             )
         )
         relay = post and not machine and app.relay and (local or grant) and path.startswith("/api/relay/")
-        if post and path != "/api/search" and not manage and not relay:
+        collaboration = (
+            post and not machine and app.collab and (local or grant) and path.startswith("/api/collab/")
+        )
+        if post and path != "/api/search" and not manage and not relay and not collaboration:
             return self.error("接口不存在", 404)
         if path == "/api/search":
             term = body.get("q")
@@ -599,6 +606,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.error("访问权限已变化，请重新连接。", 401)
         if not local and snapshot.manifest.get("warning"):
             return self.error("暂时无法读取电脑上的记录。", 503)
+        if collaboration and scope:
+            if self.headers.get("X-Orbit-View") != scope.stamp or snapshot.manifest.get("warning"):
+                return self.error("当前账号或项目已变化，请刷新看板。", 409)
+            try:
+                data = app.collab.act(
+                    path.removeprefix("/api/collab/"), body, scope, snapshot, grant, current
+                )
+            except (OSError, sqlite3.Error):
+                return self.error("无法读取协作数据，请检查电脑存储空间。", 503)
+            except ValueError as exc:
+                return self.error(str(exc))
+            if not current():
+                return self.error("协作权限已变化。", 401)
+            return self.json(data)
         if relay and scope:
             if self.headers.get("X-Orbit-View") != scope.stamp or snapshot.manifest.get("warning"):
                 return self.error("当前账号或项目已变化，请刷新看板。", 409)
@@ -843,6 +864,8 @@ class Handler(BaseHTTPRequestHandler):
                         path in ("/api/remote/connect", "/api/remote/poll")
                         or path.startswith("/api/relay/")
                         and path != "/api/relay/status"
+                        or path.startswith("/api/collab/")
+                        and path not in ("/api/collab/status", "/api/collab/summary")
                     ),
                 )
                 if not grant:
@@ -885,7 +908,11 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     return self.error("请求无效", 403)
                 length = int(self.headers.get("Content-Length", "0"))
-                limit = 24576 if path in ("/api/relay/preview", "/api/relay/answer") else 4096
+                limit = (
+                    24576
+                    if path in ("/api/relay/preview", "/api/relay/answer") or path.startswith("/api/collab/")
+                    else 4096
+                )
                 if not 0 < length <= limit:
                     return self.error("请求大小无效", 413)
                 body = json.loads(self.rfile.read(length))

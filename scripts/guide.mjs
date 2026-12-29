@@ -4,6 +4,7 @@ import { createElement as el } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
+import sharp from 'sharp'
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url))
 const { version } = JSON.parse(read('package.json'))
@@ -50,8 +51,30 @@ const images = new Set(
     'mobile-preview',
     'mobile-answer',
     'mobile-result',
+    'home110',
+    'mobile-home110',
+    'layout110',
+    'signals110',
+    'desk110',
+    'mobile-desk110',
+    'gallery110',
+    'blend110',
+    'mobile-gallery110',
+    'access110',
+    'markup110',
+    'collab110',
+    'mobile-collab110',
   ].map((n) => n + '.webp'),
 )
+// Reserve image space so bookmarks stay accurate even before long mobile screenshots decode.
+const media = new Map()
+for (const name of images) {
+  const file = read('docs/' + name)
+  const { format, width, height, exif, xmp, iptc } = await sharp(file).metadata()
+  if (format !== 'webp' || !width || !height || exif || xmp || iptc)
+    throw new Error('Expected WebP without private metadata: ' + name)
+  media.set(name, { src: 'data:image/webp;base64,' + file.toString('base64'), width, height })
+}
 const targets = new Set()
 const anchors = new Set()
 const components = {
@@ -74,15 +97,16 @@ const components = {
     return el('a', { href, target: '_blank', rel: 'noreferrer noopener' }, children)
   },
   img: ({ src, alt }) => {
-    if (!images.delete(src)) throw new Error('Unrecognized or duplicate guide image')
-    const data = 'data:image/webp;base64,' + read('docs/' + src).toString('base64')
-    return el('img', { src: data, alt })
+    if (!alt || !images.delete(src)) throw new Error('Unexpected, duplicate or unlabeled guide image: ' + src)
+    return el('img', { ...media.get(src), alt, decoding: 'async', loading: 'lazy' })
   },
 }
 const html = renderToStaticMarkup(
   el(Markdown, { components, remarkPlugins: [gfm] }, read('docs/guide.md').toString('utf8')),
 )
-if (images.size || [...targets].some((id) => !anchors.has(id))) throw new Error('Incomplete guide')
+if (images.size) throw new Error('Missing guide images: ' + [...images].join(', '))
+for (const id of targets) if (!anchors.has(id)) throw new Error('Unknown guide link: ' + id)
+for (const id of anchors) if (!targets.has(id)) throw new Error('Unlinked guide section: ' + id)
 const css = `
 *{box-sizing:border-box}
 body{margin:0;background:#f1eedf;color:#273f39;font:16px/1.85 "Segoe UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
@@ -98,6 +122,13 @@ h3{font-size:18px;margin:28px 0 6px}
 p,ul,ol,blockquote,pre{margin:12px 0}
 ul,ol{padding-left:1.5em}
 li{padding-left:4px;margin-bottom:9px}
+main>ul:first-of-type{padding:9px 16px;list-style:none;background:#f4f3e8;border-radius:12px}
+main>ul:first-of-type li{margin:0;padding:8px 0;line-height:1.9}
+main>ul:first-of-type li+li{border-top:1px solid #e3ddca}
+main>ul:first-of-type strong{display:inline-block;min-width:5em}
+main>ul:first-of-type a{display:inline-block}
+a:focus-visible{outline:2px solid #97502b;outline-offset:3px}
+h2:target{border-color:#267268}
 li::marker,h3{color:#8f4826;font-weight:650}
 a{color:#116354;text-underline-offset:4px}
 img{display:block;max-width:100%;height:auto;margin:16px auto;border:1px solid #e2dac7;border-radius:12px}
@@ -108,10 +139,11 @@ pre{overflow:auto;background:#eeeade;border-radius:9px;padding:10px}
 table{border-collapse:collapse;table-layout:fixed;width:100%;margin:16px 0}
 th,td{border:1px solid #d9d1bb;text-align:left;vertical-align:top;padding:9px 12px}
 th{background:#ebeede}
-th:first-child:nth-last-child(2){width:30%}
+table:not(:has(img)) th:first-child:nth-last-child(2){width:30%}
 footer{font-size:14px}
 @media(max-width:620px){body{font-size:15px}header,footer{padding:17px 4px}header span{font-size:11px}main{padding:20px 15px}th,td{font-size:14px;padding:6px}td:has(img){padding:2px}h2{font-size:21px;margin-top:24px;padding-top:19px}}
 @media screen and (max-width:620px){
+  main>ul:first-of-type strong{display:block}
   table:has(img) thead{display:none}
   table:has(img),table:has(img) tbody,table:has(img) tr,table:has(img) td{display:block}
   table:has(img) td{width:min(320px,100%);margin:10px auto;border-radius:8px}
@@ -126,5 +158,5 @@ const page = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>星轨 · 图文教程 ${version}</title><style>${css}</style></head>
 <body id="top"><header><span>星轨　/　CODEX ORBIT　${version}</span><a href="http://127.0.0.1:43127/" target="_blank" rel="noreferrer noopener">打开本机看板 ↗</a></header>
-<main>${html}</main><footer>星轨 · 独立开发的本地任务查看工具<a href="#top">回到顶部 ↑</a></footer></body></html>`
+<main>${html}</main><footer>星轨 · 本地任务看板与项目协作<a href="#top">回到顶部 ↑</a></footer></body></html>`
 writeFileSync(process.argv[2], page)

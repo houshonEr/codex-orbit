@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import {
   Bell,
   Bookmark,
@@ -52,7 +52,23 @@ import { readBoard, type BoardVersion } from './boardSync'
 import { RecapBanner, Updates, useUpdates } from './Updates'
 import { ThemeButton } from './Theme'
 import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
-import DetailPanel from './Detail'
+import { Signals, backgroundAlerts } from './Signals'
+import { CollaborationProvider } from './Collab'
+
+const DetailPanel = lazy(() =>
+  import('./Detail').catch(() => ({
+    default: ({ close }: { close: () => void }) => (
+      <Modal label="任务详情暂时不可用" className="popup" close={close}>
+        <div className="popup-body">
+          <p>请检查电脑连接，并刷新看板后重试。</p>
+          <button className="secondary" onClick={close}>
+            关闭
+          </button>
+        </div>
+      </Modal>
+    ),
+  })),
+)
 
 const Maintenance = lazy(() =>
   import('./Maintenance').catch(() => ({
@@ -127,6 +143,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const [archiveFocus, focusImage] = useState('')
   const [archiveProject, focusProject] = useState('')
   const [relayStart, setRelayStart] = useState<string>()
+  const [collabStart, setCollabStart] = useState(false)
   const [pulse, setPulse] = useState('')
   const [report, setReport] = useState<{ project: string; range?: string }>()
   const [modal, setModal] = useState<
@@ -190,6 +207,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           setReport(undefined)
         }
         if (unauthorized) {
+          window.dispatchEvent(new Event('orbit:relay-reset'))
           await refreshInfo()
           return
         }
@@ -209,16 +227,20 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       if (!document.hidden && (auto || !previous.current?.tag)) void sync()
     }
     const timer = setInterval(poll, 4000)
+    const background = window.setInterval(() => {
+      if (document.hidden && auto && backgroundAlerts(feed.view)) void sync()
+    }, 45000)
     const tick = setInterval(() => setNow(Date.now()), 10000)
     document.addEventListener('visibilitychange', poll)
     window.addEventListener('online', poll)
     return () => {
       clearInterval(timer)
       clearInterval(tick)
+      clearInterval(background)
       document.removeEventListener('visibilitychange', poll)
       window.removeEventListener('online', poll)
     }
-  }, [auto, sync])
+  }, [auto, sync, feed.view])
   useEffect(() => {
     if (!isMobile && ['#phone', '#settings', '#maintenance'].includes(location.hash))
       history.replaceState(null, '', location.pathname)
@@ -288,6 +310,8 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     pref('auto', m)
   }
   const navigate = (to: View, p = '', f: Filter = 'all') => {
+    window.dispatchEvent(new Event('orbit:relay-reset'))
+    setCollabStart(false)
     focusImage('')
     setRelayStart(undefined)
     setView(to)
@@ -335,9 +359,24 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     navigate('project', id)
     setRelayStart(task)
   }
+  const deskSession = useMemo(() => ({}), [feed, epoch])
+  useEffect(
+    () => () => {
+      window.dispatchEvent(new Event('orbit:relay-reset'))
+    },
+    [],
+  )
   const actions: TaskActions = {
+    deskSession,
     relay: canRelay ? (task) => openRelay(task.project, task.id) : undefined,
     relayStart,
+    collabStart,
+    collaborate: canRelay
+      ? (id) => {
+          navigate('project', id)
+          setCollabStart(true)
+        }
+      : undefined,
     inspect: board.archive ? pickArchive : undefined,
     report: (project, range) => setReport({ project, range }),
     manage:
@@ -485,7 +524,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     </aside>
   )
 
-  return (
+  const dashboard = (
     <div className={'app' + (collapsed ? ' collapsed' : '')}>
       {!collapsed && sidebar(false)}
       {drawer && (
@@ -795,28 +834,30 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
         <StorageDialog board={board} refresh={updateArchive} close={() => setModal('')} />
       )}
       {current && (
-        <DetailPanel
-          archive={
-            board.archive && {
-              state: board.archive,
-              jump: pickArchive,
-              refresh: updateArchive,
-              edit: editArchive,
+        <Suspense fallback={<Spinner label="正在打开任务详情" />}>
+          <DetailPanel
+            archive={
+              board.archive && {
+                state: board.archive,
+                jump: pickArchive,
+                refresh: updateArchive,
+                edit: editArchive,
+              }
             }
-          }
-          key={current.id}
-          task={current}
-          actions={actions}
-          tasks={board.tasks}
-          local={!isMobile}
-          canLink={!!info.remoteEnabled && !!feed.view && !feed.computer && !isMobile}
-          tab={tab}
-          setTab={setTab}
-          now={now}
-          initialImage={showImage}
-          close={closeDetail}
-          toast={toast}
-        />
+            key={current.id}
+            task={current}
+            actions={actions}
+            tasks={board.tasks}
+            local={!isMobile}
+            canLink={!!info.remoteEnabled && !!feed.view && !feed.computer && !isMobile}
+            tab={tab}
+            setTab={setTab}
+            now={now}
+            initialImage={showImage}
+            close={closeDetail}
+            toast={toast}
+          />
+        </Suspense>
       )}
       {selected && !current && last > 0 && (
         <Modal label="找不到任务" className="popup" close={closeDetail}>
@@ -829,11 +870,29 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           </div>
         </Modal>
       )}
+      <Signals
+        board={board}
+        pulse={pulse}
+        now={now}
+        ready={!!last && !offline && auto}
+        open={() => setModal('news')}
+      />
       {toast && !selected && (
         <div className="toast" role="status">
           {toast}
         </div>
       )}
     </div>
+  )
+  return (
+    <CollaborationProvider
+      available={canRelay && !offline && !board.warning}
+      local={!isMobile}
+      board={board}
+      refresh={updateArchive}
+      auto={auto}
+    >
+      {dashboard}
+    </CollaborationProvider>
   )
 }

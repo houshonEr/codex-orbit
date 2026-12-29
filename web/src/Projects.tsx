@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,12 +27,16 @@ import {
   Radio,
   Search,
   SearchX,
+  SlidersHorizontal,
   Sparkles,
+  UsersRound,
   Waypoints,
 } from 'lucide-react'
 import { useFeed } from './feed'
 import { MilestoneDialog, Milestones, ProjectControls } from './ProjectProfile'
 import { ProjectFiles, ProjectGallery } from './ProjectPanels'
+import { Collaboration } from './Collab'
+import { DeskContext, type TurnSelection } from './turnContext'
 import { Artwork, Empty, ProjectMark, Spinner, StateBadge } from './ui'
 import {
   fullDate,
@@ -393,7 +398,24 @@ const tabs = [
   ['files', '文件', FileDiff],
   ['milestones', '里程碑', Flag],
   ['relay', '对话', MessagesSquare],
+  ['collab', '协作', UsersRound],
 ] as const
+type DeskTab = (typeof tabs)[number][0]
+
+// Keys are unique to one account feed and navigation. During a phone disconnect
+// the app clears project data. Keep only the UI cursor so it can be rebuilt.
+const positions = new WeakMap<
+  object,
+  {
+    project: string
+    tab: DeskTab
+    selection: TurnSelection
+    filters: boolean
+    issues: boolean
+    y: number
+    taskY?: number
+  }
+>()
 
 function Description({ text }: { text: string }) {
   const paragraph = useRef<HTMLParagraphElement>(null)
@@ -436,9 +458,83 @@ export function ProjectDesk({
   now,
 }: DeskProps) {
   const allowRelay = !!actions.relay && project.id !== 'unassigned'
-  const [tab, select] = useState<(typeof tabs)[number][0]>(
-    allowRelay && actions.relayStart !== undefined ? 'relay' : 'tasks',
+  const session = actions.deskSession
+  const [position] = useState(() => {
+    const last = session && positions.get(session)
+    if (!last || last.project !== project.id) return
+    if (!allowRelay && (last.tab === 'collab' || last.tab === 'relay')) return
+    return last
+  })
+  const [tab, setTab] = useState<DeskTab>(
+    position?.tab ??
+      (allowRelay && actions.collabStart
+        ? 'collab'
+        : allowRelay && actions.relayStart !== undefined
+          ? 'relay'
+          : 'tasks'),
   )
+  const [selection, focus] = useState<TurnSelection>(position?.selection ?? { id: '', pane: 'result' })
+  const [filters, toggleFilters] = useState(position?.filters ?? false)
+  const [issues, startIssues] = useState(position?.issues ?? false)
+  const desk = useRef<HTMLDivElement>(null)
+  const remembered = useRef(position?.taskY)
+  const returning = useRef(position?.y)
+  useLayoutEffect(() => {
+    if (!session) return
+    return () => {
+      positions.set(session, {
+        project: project.id,
+        tab,
+        selection,
+        filters,
+        issues,
+        y: window.scrollY,
+        taskY: remembered.current,
+      })
+    }
+  }, [session, project.id, tab, selection, filters, issues])
+  function select(target: DeskTab | 'issues', restore = true) {
+    const next = target === 'issues' ? 'assistant' : target
+    if (tab === next) return
+    startIssues(target === 'issues')
+    if (tab === 'tasks') remembered.current = window.scrollY
+    returning.current = restore && next === 'tasks' ? remembered.current : undefined
+    setTab(next)
+  }
+  useLayoutEffect(() => {
+    if (!desk.current) return
+    if (returning.current === undefined) {
+      // Leaving a long reply for a short panel should open that panel at its top.
+      const nav = desk.current.querySelector<HTMLElement>('.desk-tabs')
+      const hero = desk.current.querySelector<HTMLElement>('.desk-hero')
+      if (nav && hero) {
+        const top = hero.getBoundingClientRect().bottom + parseFloat(getComputedStyle(nav).marginTop)
+        const shift = top - nav.getBoundingClientRect().top
+        if (shift < -1) window.scrollBy(0, shift)
+      }
+      return
+    }
+    const y = returning.current
+    returning.current = undefined
+    // The selected turn's pictures and rich reply arrive after the first paint.
+    const resize = new ResizeObserver(restore)
+    function cancel() {
+      resize.disconnect()
+      clearTimeout(timer)
+      for (const event of ['touchstart', 'wheel', 'pointerdown', 'keydown'])
+        window.removeEventListener(event, cancel)
+    }
+    function restore() {
+      window.scrollTo(0, y)
+      if (Math.abs(window.scrollY - y) < 2) cancel()
+    }
+    const timer = window.setTimeout(cancel, 1800)
+    for (const event of ['touchstart', 'wheel', 'pointerdown', 'keydown'])
+      window.addEventListener(event, cancel, { passive: true })
+    resize.observe(desk.current)
+    restore()
+    return cancel
+  }, [tab])
   const images = useMemo(
     () => board.archive?.items.filter((p) => p.project === project.id) || [],
     [board.archive?.items, project.id],
@@ -454,7 +550,7 @@ export function ProjectDesk({
   ] as const
   const toArchive = () => navigate('archive', project.id)
   return (
-    <div className="project-desk" style={accent(project)}>
+    <div ref={desk} className="project-desk" style={accent(project)}>
       <header className="desk-top">
         <button className="text-link" onClick={() => navigate('projects')}>
           项目一览
@@ -505,7 +601,8 @@ export function ProjectDesk({
                 key={key}
                 onClick={() => {
                   refine(key)
-                  select('tasks')
+                  focus({ id: '', pane: 'result' })
+                  select('tasks', false)
                 }}
               >
                 <b>{n}</b>
@@ -536,7 +633,7 @@ export function ProjectDesk({
       </div>
       <nav aria-label="项目工作台" className={'desk-tabs' + (allowRelay ? ' has-relay' : '')}>
         {tabs
-          .filter(([key]) => key !== 'relay' || allowRelay)
+          .filter(([key]) => (key !== 'relay' && key !== 'collab') || allowRelay)
           .map(([key, label, Icon]) => (
             <button key={key} data-tab={key} aria-pressed={key === tab} onClick={() => select(key)}>
               <Icon size={16} />
@@ -546,7 +643,21 @@ export function ProjectDesk({
         {!!stats.last && <time title={fullDate(stats.last)}>{relative(stats.last, now)} 更新</time>}
       </nav>
       {tab === 'tasks' ? (
-        children
+        <DeskContext.Provider value={{ project, images, selection, focus, select }}>
+          <div className="desk-task-pane" data-filters={filters}>
+            <button
+              className="desk-filter-toggle tool-btn"
+              aria-expanded={filters}
+              onClick={() => toggleFilters((v) => !v)}
+            >
+              <SlidersHorizontal size={15} />
+              筛选
+            </button>
+            {children}
+          </div>
+        </DeskContext.Provider>
+      ) : tab === 'collab' && allowRelay ? (
+        <Collaboration project={project} tasks={tasks} images={images} actions={actions} />
       ) : tab === 'relay' && allowRelay ? (
         <Suspense fallback={<Spinner label="正在打开对话" />}>
           <Relay
@@ -561,6 +672,7 @@ export function ProjectDesk({
         <Suspense fallback={<Spinner label="正在打开助理" />}>
           <ProjectAssistant
             key={project.id}
+            startIssues={issues}
             project={project}
             tasks={tasks}
             actions={actions}

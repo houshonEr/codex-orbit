@@ -1,6 +1,6 @@
 {
   "name": "codex-orbit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "prettier": {
@@ -11,7 +11,11 @@
   "scripts": {
     "build": "tsc --noEmit -p web/tsconfig.json && vite build web --config web/vite.config.ts",
     "dev": "vite web --config web/vite.config.ts",
-    "test:ui": "node tests/browser.mjs && node tests/linked_browser.mjs && node tests/mission.mjs && node tests/archive_browser.mjs && node tests/projects.mjs && node tests/recap.mjs && node tests/assistant.mjs && node tests/relay.mjs && node tests/maintenance.mjs",
+    "test:ui": "node tests/browser.mjs && node tests/linked_browser.mjs && node tests/mission.mjs && node tests/archive_browser.mjs && node tests/projects.mjs && node tests/recap.mjs && node tests/assistant.mjs && node tests/relay.mjs && node tests/maintenance.mjs && node tests/home110.mjs && node tests/desk110.mjs && node tests/gallery110.mjs && node tests/collab110.mjs",
+    "test:home110": "node tests/home110.mjs",
+    "test:desk110": "node tests/desk110.mjs",
+    "test:gallery110": "node tests/gallery110.mjs",
+    "test:collab110": "node tests/collab110.mjs",
     "test:maintenance": "node tests/maintenance.mjs",
     "test:relay": "node tests/relay.mjs",
     "test:assistant": "node tests/assistant.mjs",

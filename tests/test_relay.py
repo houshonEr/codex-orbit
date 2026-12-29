@@ -237,6 +237,62 @@ class RelayHTTPTests(unittest.TestCase):
         self.call("send", ticket=ticket, confirm=True, denied=True)
         self.assertFalse(self.call("status")["busy"])
 
+    def test_verify_after_interruption_cannot_replay_or_cross_devices(self):
+        self.enable()
+        phone = self.call("status", mobile=True)
+        channel = phone["channel"]
+        preview = self.preview(mobile=True)
+        check = dict(channel=channel, receipt=preview["receipt"])
+        self.assertRegex(check["receipt"], r"^[0-9a-f]{24}$")
+        self.assertNotEqual(check["receipt"], preview["ticket"])
+        self.call("verify", denied=True, **check)
+        self.call("verify", mobile=True, denied=True, channel=channel, receipt="")
+        self.call("verify", mobile=True, denied=True, project=self.other["project"], **check)
+        # A status check can beat a delayed send. The old preview can no longer be used.
+        unsent = self.call("verify", mobile=True, **check)
+        self.assertEqual(unsent["delivery"], "unsent")
+        self.assertEqual(self.call("verify", mobile=True, **check)["delivery"], "unsent")
+        self.call("send", mobile=True, ticket=preview["ticket"], confirm=True, denied=True)
+        self.assertEqual(self.call("status")["remaining"], 10)
+        self.assertFalse(self.call("status")["busy"])
+
+        sent = self.preview(mobile=True)
+        check["receipt"] = sent["receipt"]
+        self.call("send", mobile=True, ticket=sent["ticket"], confirm=True)
+        delivered = self.call("verify", mobile=True, **check)
+        active = delivered["active"]
+        self.assertEqual(active["id"], sent["receipt"])
+        self.assertEqual(delivered["delivery"], "received")
+        self.assertNotIn(sent["ticket"], str(delivered))
+        self.assertEqual(self.call("status", mobile=True, known=delivered["rev"]), {"same": True})
+        self.call("cancel", id=active["id"])
+        for _ in range(2):
+            again = self.call("verify", mobile=True, **check)
+            self.assertEqual(again["delivery"], "received")
+            self.assertEqual(again["remaining"], 9)
+            self.assertEqual(len(again["history"]), 1)
+        self.call("delete", id=active["id"])
+        self.assertEqual(self.call("verify", mobile=True, **check)["delivery"], "unknown")
+        self.call("disable")
+        self.call("verify", mobile=True, denied=True, **check)
+        self.assertFalse(self.call("status", mobile=True)["channel"])
+        self.enable()
+        self.assertNotEqual(self.call("status", mobile=True)["channel"], channel)
+        self.call("verify", mobile=True, denied=True, **check)
+
+    def test_question_duration_is_capped_by_phone_lease_and_never_archived(self):
+        self.enable()
+        relay = self.app.relay
+        with relay.lock:
+            relay.lease.until = until = int(time.time() * 1000) + 20000
+            relay.lease.deadline = time.monotonic() + 20
+        status = self.send(mobile=True)
+        question = status["active"]
+        self.assertLess(status["serverTime"], until)
+        self.assertEqual(question["answerUntil"], until)
+        self.assertEqual(self.call("status")["active"]["answerUntil"], until)
+        self.assertNotIn("answerUntil", self.call("cancel", id=question["id"])["history"][0])
+
     def test_answer_and_follow_up_use_only_intended_history(self):
         self.enable()
         self.send(mobile=True, task=self.task["id"])

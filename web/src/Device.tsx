@@ -18,7 +18,7 @@ import {
   Wrench,
   Wifi,
 } from 'lucide-react'
-import { api, copyText, type Board, type Info, type Share, pad, when } from './model'
+import { api, copyText, getPref, pref, type Board, type Info, type Share, pad, when } from './model'
 import { Brand, Close, Modal } from './ui'
 import { RemoteDevices } from './Remote'
 import { PowerControl } from './Power'
@@ -309,6 +309,7 @@ export function Preferences({
   setAuto: (v: boolean) => void
 }) {
   const { computer, lite, toggleLite } = useFeed()
+  const [compact, setCompact] = useState(() => !!getPref('compact', false))
   const [confirm, ask] = useState(false)
   const [error, setError] = useState('')
   const local = info.role === 'local'
@@ -391,6 +392,25 @@ export function Preferences({
               </button>
             </div>
           )}
+          <div className="preference">
+            <div>
+              <strong>紧凑布局</strong>
+              <p>收紧卡片与列表间距，保留触控区域。</p>
+            </div>
+            <button
+              className="switch"
+              role="switch"
+              aria-label="紧凑布局"
+              aria-checked={compact}
+              onClick={() => {
+                document.documentElement.dataset.density = compact ? 'comfortable' : 'compact'
+                pref('compact', !compact)
+                setCompact(!compact)
+              }}
+            >
+              <i />
+            </button>
+          </div>
           {storage && (
             <button className="storage-setting" onClick={storage}>
               <HardDrive size={17} />

@@ -103,6 +103,83 @@ async function send(p, text) {
   await preview(p).getByText(text, { exact: true }).waitFor()
   await button(p, '确认发送').click()
 }
+async function dropOnce(p, op, received) {
+  await p.route(
+    '**/api/relay/' + op,
+    async (route) => {
+      if (received) {
+        // Force only the response to go missing after the synthetic server has accepted the write.
+        const response = await route.fetch()
+        assert.equal(response.status(), 200)
+      }
+      await route.abort()
+    },
+    { times: 1 },
+  )
+}
+async function interrupted(p) {
+  const draft = '只在当前标签页恢复的草稿。'
+  const ref = await p.getByLabel('引用任务', { exact: true }).inputValue()
+  await type(p).fill(draft)
+  const outage = (route) => route.abort()
+  await p.route('**/api/board*', outage)
+  await p.evaluate(() => window.dispatchEvent(new Event('online')))
+  await p.getByText('服务连接中断', { exact: true }).waitFor()
+  assert.equal(await p.locator('.relay-input').count(), 0)
+  await p.unroute('**/api/board*', outage)
+  await p.evaluate(() => window.dispatchEvent(new Event('online')))
+  await p
+    .locator('.relay-receipt')
+    .getByText(/已恢复未发送的草稿/)
+    .waitFor()
+  assert.equal(await type(p).inputValue(), draft)
+  assert.equal(await p.getByLabel('引用任务', { exact: true }).inputValue(), ref)
+  await dropOnce(p, 'send', false)
+  await send(p, draft)
+  await p.getByText('暂时无法确认对话状态', { exact: true }).waitFor()
+  await p
+    .locator('.relay-receipt')
+    .getByText(/已恢复未发送的草稿/)
+    .waitFor()
+  assert.equal(await type(p).inputValue(), draft)
+  assert.equal(await p.getByLabel('引用任务', { exact: true }).inputValue(), ref)
+  assert.equal(
+    await p.evaluate((t) => JSON.stringify([localStorage, sessionStorage]).includes(t), draft),
+    false,
+  )
+  await p
+    .locator('.relay-lease')
+    .getByText(/还可发 10 次/)
+    .waitFor()
+  assert.equal(await p.locator('.relay-entry').count(), 0)
+  let writes = 0
+  const count = (r) => {
+    if (r.url().endsWith('/api/relay/send')) writes++
+  }
+  p.on('request', count)
+  await dropOnce(p, 'send', true)
+  await send(p, prompt)
+  await p
+    .locator('.relay-receipt')
+    .getByText(/重连已核实.*电脑已收到提问/)
+    .waitFor()
+  assert.equal(writes, 1)
+  p.off('request', count)
+  assert.match(await p.locator('.relay-receipt small').innerText(), /回执 [0-9A-F]{8}/)
+  assert.match(await p.getByRole('timer').innerText(), /剩余 [0-5]:[0-5]\d/)
+  await p.getByLabel('补充回复').fill(draft)
+  await dropOnce(p, 'answer', false)
+  await button(p, '核对回复').click()
+  await button(p, '确认回复').click()
+  await p
+    .locator('.relay-receipt')
+    .getByText(/已恢复未发送的草稿/)
+    .waitFor()
+  assert.equal(await p.getByLabel('补充回复').inputValue(), draft)
+  console.log(
+    '✓ offline draft and reference recovery, single acknowledged send, countdown and retryable answer',
+  )
+}
 async function mobile(p) {
   await p.bringToFront()
   await type(p).waitFor()
@@ -125,15 +202,21 @@ async function mobile(p) {
     .locator('.relay-lease')
     .getByText(/还可发 10 次/)
     .waitFor()
-  await send(p, prompt)
+  await interrupted(p)
   await p.getByText(question, { exact: true }).waitFor()
+  await p.getByLabel('补充回复').fill('')
   assert.ok(await button(p, '核对回复').isDisabled())
   await p.locator('.relay-options').getByText('手机竖屏').click()
   await p.locator('.theme-btn').click()
   await check(p, 'mobile-answer')
   await button(p, '核对回复').click()
   await preview(p).getByText('手机竖屏').waitFor()
+  await dropOnce(p, 'answer', true)
   await button(p, '确认回复').click()
+  await p
+    .locator('.relay-receipt')
+    .getByText(/重连已核实.*电脑已收到回复/)
+    .waitFor()
   await p.locator('.relay-result .prose').getByText(new RegExp(done)).waitFor()
   await p
     .locator('.relay-lease')
@@ -151,6 +234,10 @@ async function mobile(p) {
   assert.match(await preview(p).innerText(), /用户答复/)
   await button(p, '确认发送').click()
   await p.getByText(question, { exact: true }).waitFor()
+  await p
+    .locator('.relay-receipt')
+    .getByText(/电脑已收到提问/)
+    .waitFor()
   // The same dashboard ETag may carry a newly waiting dialogue.
   await p.locator('.mobile-nav').getByText('总览', { exact: true }).click()
   await p.evaluate(() => window.dispatchEvent(new Event('online')))
@@ -181,6 +268,7 @@ async function mobile(p) {
   await button(p, '新建对话').click()
   await send(p, '请再核对一次显示比例。')
   await p.locator('.relay-answer').waitFor()
+  await p.getByLabel('补充回复').fill('撤回授权时清空')
 }
 async function revoke(p, phone) {
   await p.bringToFront()
@@ -191,6 +279,7 @@ async function revoke(p, phone) {
   await phone.bringToFront()
   await phone.locator('.relay-closed').waitFor()
   assert.equal(await phone.locator('.relay-entry,.relay-active,.relay-result,.relay-input').count(), 0)
+  assert.doesNotMatch(await phone.locator('.relay').innerText(), /撤回授权时清空|回执/)
   await p.bringToFront()
   await p.locator('.relay-entry').filter({ hasText: follow }).click()
   await p.locator('.relay-result').getByText('我更关心平板显示。').waitFor()

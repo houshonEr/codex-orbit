@@ -49,6 +49,8 @@ const labels = {
   milestones: '里程碑',
   issues: '问题记录',
   dialogues: '已结束对话',
+  marks: '选版标记',
+  notes: '协作待办',
 }
 const keys = Object.keys(labels) as (keyof typeof labels)[]
 type Counts = Record<keyof typeof labels, number>
@@ -466,7 +468,9 @@ export default function Maintenance({
                           <FileArchive size={18} />
                           备份当前账号与工作区
                         </h3>
-                        <p>保存本机可见的快照、项目资料、里程碑、问题记录和已结束的星轨对话。</p>
+                        <p>
+                          保存本机可见的快照、项目资料、里程碑、问题记录、已结束的星轨对话、选版标记和协作待办。
+                        </p>
                         <p>不含登录凭据、设备授权、监控路径或 Codex 原始对话。</p>
                       </div>
                     </>

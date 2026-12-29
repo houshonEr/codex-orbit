@@ -523,8 +523,8 @@
 @media (max-width: 600px) {
   .desk-tabs.has-relay {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1fr);
-    gap: 2px;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0;
   }
   .desk-tabs.has-relay button {
     display: flex;
@@ -571,26 +571,6 @@
   color: var(--muted);
   font-weight: 500;
 }
-.project-desk .evo-milestone {
-  position: absolute;
-  z-index: 2;
-  right: 41px;
-  top: 6px;
-}
-.project-desk .evo-milestone[aria-pressed='true'] {
-  color: var(--orange);
-}
-.project-desk .evo-entry:has(.evo-milestone) .evo-labels {
-  padding-right: 62px;
-}
-.evo-entry .evo-mark-note {
-  padding-left: 8px;
-  margin-top: 6px;
-  border-left: 2px solid var(--orange);
-  font-size: 12px;
-  color: var(--accent);
-}
-
 /* Galleries and file activity are mounted only for their selected view. */
 .desk-gallery-grid {
   display: grid;
@@ -688,6 +668,7 @@
 }
 .desk-image-actions {
   justify-content: space-between;
+  gap: 4px 9px;
   margin-top: auto;
   flex-wrap: wrap;
 }
@@ -1191,4 +1172,319 @@
   .project-filters .select-input svg:first-child {
     display: none;
   }
+}
+
+/* Project navigation remains reachable when reading a long result. */
+.records:has(.project-desk) {
+  padding-top: 14px;
+}
+.project-desk {
+  container: workspace / inline-size;
+}
+.desk-top {
+  margin-bottom: 10px;
+}
+.project-desk .desk-tabs {
+  margin-block: 8px 13px;
+  padding-top: 2px;
+  position: sticky;
+  top: var(--bar);
+  z-index: 5;
+  scroll-margin-top: var(--bar);
+  background: var(--paper) url(/grain.svg) center / 164px;
+}
+.desk-filter-toggle.tool-btn {
+  display: none;
+}
+.desk-task-pane {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.desk-task-pane > :not(.filters, .tools, .desk-filter-toggle) {
+  width: 100%;
+}
+.desk-task-pane .tools {
+  margin: 0 0 0 auto;
+  gap: 7px;
+}
+.desk-task-pane .tool-right {
+  gap: 10px;
+}
+.desk-task-pane .tools .select-input,
+.desk-task-pane .tools .tool-btn {
+  font-size: 12px;
+  gap: 5px;
+}
+.desk-task-pane .load-more {
+  width: fit-content;
+}
+.desk-task-pane .evolution {
+  margin-top: 6px;
+}
+.desk-task-pane .filters {
+  min-width: 0;
+}
+.desk-task-pane .filters button {
+  gap: 4px;
+  padding: 5px 8px;
+}
+.desk-tabs.has-relay {
+  gap: clamp(15px, 2.25cqi, 33px);
+}
+.desk-tabs [data-tab='collab'] {
+  color: var(--teal);
+}
+.desk-image-actions .review-entry {
+  padding-inline: 9px;
+  font-size: 12px;
+}
+@container workspace (min-width: 761px) {
+  .desk-hero {
+    grid-template-columns: minmax(0, 1fr) minmax(150px, 19%);
+  }
+  .desk-info {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 16px 20px;
+    gap: 6px 12px;
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--accent) 9%, transparent) 0.8px,
+      transparent 1px
+    );
+    background-size: 13px 13px;
+  }
+  .desk-info > p {
+    margin: 0;
+    font-size: 13px;
+    grid-column: 1;
+  }
+  .desk-info > .desk-more {
+    margin: 0;
+    padding: 0;
+    width: fit-content;
+  }
+  .desk-info .desk-title h1 {
+    font-size: clamp(20px, 2.1cqi, 27px);
+  }
+  .desk-info .desk-metrics {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    max-width: 44cqi;
+  }
+  .desk-info .desk-metrics button {
+    padding-inline: clamp(8px, 1.15cqi, 21px);
+  }
+  .desk-info .desk-metrics button:first-child {
+    padding-left: 0;
+  }
+  .desk-info .desk-metrics button:last-child {
+    padding-right: 0;
+  }
+  .desk-info .desk-metrics button:not(.desk-lines) b {
+    font-size: 18px;
+    overflow-wrap: anywhere;
+  }
+  .desk-info .desk-lines .diff {
+    min-height: 23px;
+  }
+  .desk-hero .project-files > span:last-child {
+    bottom: 7px;
+    right: 7px;
+    font-size: 11px;
+    padding: 4px 7px;
+  }
+  .project-desk .desk-hero .project-files > span:last-child > span {
+    display: none;
+  }
+}
+@container workspace (max-width: 859px) {
+  .desk-tabs time {
+    display: none;
+  }
+  .desk-task-pane .tools {
+    width: 100%;
+  }
+  .desk-task-pane .tool-right {
+    width: auto;
+  }
+}
+@container workspace (max-width: 760px) {
+  .project-desk .desk-hero {
+    grid-template-columns: minmax(0, 1fr) 126px;
+  }
+  .desk-hero .desk-info {
+    padding: 13px;
+  }
+  .desk-hero .desk-info > p {
+    margin-block: 4px 10px;
+  }
+  .desk-hero .desk-info > .desk-more {
+    margin-block: -4px 4px;
+  }
+  .desk-tabs:not(.has-relay) {
+    gap: 8px;
+  }
+  .desk-tabs.has-relay {
+    gap: 8px;
+  }
+  .desk-tabs.has-relay button {
+    gap: 4px;
+    font-size: 13px;
+  }
+}
+@container workspace (max-width: 600px) {
+  .project-desk .desk-top {
+    margin-bottom: 6px;
+  }
+  .project-desk .desk-top button {
+    flex-shrink: 0;
+  }
+  .desk-top .project-report span {
+    display: none;
+  }
+  .desk-top .project-report {
+    position: relative;
+    min-width: 36px;
+    justify-content: center;
+  }
+  .desk-top .project-report svg {
+    width: 18px;
+    height: 18px;
+  }
+  .project-desk .desk-hero .desk-info {
+    padding: 10px 11px;
+  }
+  .desk-hero .desk-title,
+  .desk-hero .desk-info > p {
+    margin-right: 82px;
+  }
+  .desk-hero .desk-info > p {
+    min-height: 35px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .project-desk .desk-hero .project-files,
+  .desk-hero > .project-art {
+    top: 9px;
+    right: 9px;
+    width: 74px;
+    height: 68px;
+  }
+  .project-desk .desk-hero .project-files > span:last-child {
+    font-size: 10px;
+  }
+  .desk-hero .desk-metrics {
+    padding-top: 7px;
+  }
+  .desk-hero .desk-metrics button {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+  .desk-hero .desk-metrics button:not(.desk-lines) b {
+    font-size: 14px;
+  }
+  .desk-hero .desk-metrics button.desk-lines {
+    display: grid;
+  }
+  .desk-hero .desk-metrics .desk-lines .diff {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .desk-hero .desk-metrics .desk-lines > span:last-child {
+    display: none;
+  }
+  .project-desk .desk-tabs {
+    margin-block: 4px 9px;
+    gap: 2px;
+    justify-content: space-between;
+  }
+  .project-desk .desk-tabs button {
+    font-size: 12px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 51px;
+  }
+  .project-desk .desk-tabs.has-relay {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0;
+  }
+  .desk-filter-toggle.tool-btn {
+    display: inline-flex;
+    align-items: center;
+    order: -2;
+    padding-inline: 8px;
+  }
+  .desk-filter-toggle[aria-expanded='true'],
+  .desk-task-pane:has(.reset-btn) .desk-filter-toggle {
+    color: var(--teal);
+    background: var(--soft-green);
+    border-color: var(--teal);
+  }
+  .desk-task-pane .tools {
+    display: contents;
+  }
+  .desk-task-pane .tools .tool-right {
+    order: -1;
+    width: auto;
+    margin-left: auto;
+    gap: 7px;
+  }
+  .desk-task-pane .tool-right .sort-btn {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .desk-task-pane[data-filters='false'] .filters,
+  .desk-task-pane[data-filters='false'] .tools > :not(.tool-right) {
+    display: none;
+  }
+  .desk-task-pane .filters {
+    width: 100%;
+  }
+  .desk-task-pane {
+    gap: 7px;
+  }
+  .desk-task-pane .evolution {
+    margin-top: 0;
+  }
+}
+@container workspace (max-width:355px) {
+  .desk-task-pane .tool-right .sort-btn {
+    font-size: 0;
+    gap: 0;
+    justify-content: center;
+    min-width: 26px;
+  }
+  .desk-task-pane .tool-right .sort-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+  .desk-hero .desk-metrics button {
+    display: grid;
+    gap: 0;
+  }
+  .desk-hero .desk-metrics button.desk-lines > span:last-child {
+    display: inline;
+  }
+  .desk-hero .desk-metrics button.desk-lines .diff {
+    min-height: 19px;
+  }
+  .project-desk .desk-tabs.has-relay button {
+    font-size: 11.5px;
+  }
+}
+:root[data-density='compact'] .project-desk .desk-hero .desk-info {
+  padding-block: 10px;
+}
+:root[data-density='compact'] .project-desk .desk-top {
+  margin-bottom: 6px;
+}
+:root[data-density='compact'] .project-desk .desk-tabs {
+  margin-block: 3px 9px;
 }

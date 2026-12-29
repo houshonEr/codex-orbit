@@ -36,6 +36,9 @@ $env:ORBIT_STAGE = '1'
 - `test:ui` 使用合成账号和任务，默认通过 Playwright 运行本机 Edge。覆盖跨尺寸布局、浏览器登录、账号隔离、双图对照、配对、重连与撤销。局域网用例在存在私有 IPv4 地址时临时绑定该地址。
 - `npm run test:mission` 可单独验证活动图、计划、摘要、项目时间轴和跨轮对比。这个用例已包含在 `test:ui` 里。
 - `npm run test:assistant` 验证助理、问题清单、跨端访问和阶段报告。提取逻辑在 `server/assistant.py`，电脑记录通过 `server/profiles.py` 按当前账号与工作区保存。问题全文不会加入普通任务列表。
+- `npm run test:home110` 验证首页模块调整、窄屏、提醒和免打扰。用 `npm run test:desk110` 检查轮次联动、切页与短时重连。`npm run test:gallery110` 覆盖四种布局、跨项目对照、叠加与触控缩放。`npm run test:collab110` 覆盖授权、选版、框选、提交、问题、里程碑、处理与撤权。这四组均包含在 `npm run test:ui` 中。
+- `server/collab.py` 复用当前项目数据库，按账号、项目和设备校验临时授权。由电脑决定是否允许协作。客户端写入使用一次操作编号，服务端在同一事务中核对重复请求、记录结果并保存日志。协作不启动模型。用 `python -m unittest tests.test_collab tests.test_collab_http tests.test_backup` 检查授权、重复操作、项目边界与旧备份兼容性。
+- 合成环境的浏览器验收请使用固定的 `web/dist` 构建。运行中重新打包可能替换延迟加载的文件。不要在运行测试时切换构建。
 - `npm run test:projects` 验证项目资料、里程碑、版本演进、改动检索、报告下载、夜间小屏和目录监控。`node tests/recap.mjs` 验证离开期间的更新、暂停与恢复、授权手机和已读状态。两者都包含在 `test:ui`。
 - `tests/test_projects.py` 验证项目隔离、资料持久化、导出内容和格式。`tests/test_watch.py` 使用临时目录验证旧库升级、授权范围、图片覆盖、磁盘余量和重新检查。Windows PDF 导出使用 Pillow 和本机中文字体，A4 图像分页。没有中文字体时可用 HTML 从浏览器打印。
 - `npm run test:archive` 在临时环境中验证同名覆盖、版本回放、三种对比方式、手机省流量模式、补图、删除和导出，已包含在 `test:ui` 中。运行 `.\.venv\Scripts\python.exe -m tests.archive_fixture` 可手动查看模拟画廊，输入 `stop` 退出。后台采集与跨账号隔离的回归用例在 `tests/test_archive.py`。
@@ -53,7 +56,7 @@ $env:ORBIT_STAGE = '1'
 
 ## 隔离文字对话
 
-- `server/relay.py` 管理单设备单项目限时授权、预览和本机对话库。手机操作需要外出访问、有效会话、额外授权和匹配的账号视图。普通局域网配对、全机历史和未归类项目不提供对话接口。对话预览和发送分开，客户端只确认一次性票据。
+- `server/relay.py` 管理单设备单项目限时授权、预览和本机对话库。手机操作需要外出访问、有效会话、额外授权和匹配的账号视图。普通局域网配对、全机历史和未归类项目不提供对话接口。对话预览和发送分开，客户端只确认一次性票据。重连时通过回执核对发送结果，未送达的过期预览不能重用。短期草稿保存在当前标签页内存中，切换授权时清除。
 - `server/dispatch.py` 使用独立的标准输入输出连接，核对账号后创建临时隔离线程。参见 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 和 [隔离动态工具说明](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md#isolated-dynamic-tools-experimental)。该功能依赖实验性协议，随包组件为 0.180.0。组件不支持时不降级到普通线程。固定工具 `orbit_question` 仅收发文字，不转交权限审批。
 - `tests/test_dispatch.py` 覆盖隔离条件、事件、澄清、停止与超时。`tests/test_relay.py` 验证授权、账号隔离、提交、分页、断线和撤销。`npm run test:relay` 在回环地址使用模拟设备与响应，包含于 `test:ui`。使用 `ORBIT_ISOLATION_TEST=1` 可额外用兼容的官方组件在临时目录核验隔离启动，不发送提问。没有凭据时也能运行这个检查。
 - 文字对话每次最多运行 15 分钟，澄清等待 5 分钟，最多 8 个问题。引用文字最多 4000 字，请求 2000 字，澄清回复 1000 字，结果保存约 8000 字。对话记录位于独立数据库。不要将其纳入示例、源码包或诊断附件。

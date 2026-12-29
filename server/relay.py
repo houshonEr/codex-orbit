@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import threading
 import time
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .codex import CodexError
@@ -24,6 +25,7 @@ ACTIONS = {
     "disable": (),
     "preview": ("prompt", "task", "source"),
     "send": ("ticket", "confirm"),
+    "verify": ("receipt", "channel"),
     "cancel": ("id",),
     "answer": ("id", "request", "answer", "confirm"),
     "delete": ("id",),
@@ -123,6 +125,7 @@ class Lease:
     deadline: float
     until: int
     remaining: int = 10
+    channel: str = field(default_factory=lambda: secrets.token_hex(12))
 
 
 @dataclass
@@ -136,6 +139,8 @@ class Preview:
     prompt: str
     task: str
     source: str
+    receipt: str = field(default_factory=lambda: secrets.token_hex(12))
+    cancelled: bool = False
 
 
 @dataclass
@@ -153,6 +158,7 @@ class Relay:
         self.lease: Lease | None = None
         self.drafts: dict[str, Preview] = {}
         self.job: Job | None = None
+        self.channel = secrets.token_hex(12)
 
     def _valid(self, draft):
         scope = self.app.accounts.current()
@@ -169,7 +175,7 @@ class Relay:
 
     def _record(self, job):
         state = job.dispatch.status()
-        return dict(
+        record = dict(
             job.item,
             state=state["state"],
             result=state.get("result", ""),
@@ -177,6 +183,11 @@ class Relay:
             request=state.get("request", ""),
             questions=state.get("questions", []),
         )
+        if state["state"] == "waiting":
+            until = state["answerUntil"]
+            lease = job.preview.lease
+            record["answerUntil"] = min(until, lease.until) if lease else until
+        return record
 
     def _finish(self, job, data):
         draft = job.preview
@@ -270,6 +281,7 @@ class Relay:
                 rows = history.load(project, device, view, limit=31)
         return dict(
             local=not grant,
+            channel=self.channel if not grant else lease.channel if enabled else "",
             enabled=enabled,
             device=lease.grant.device if not grant and enabled else "",
             devices=self._devices() if not grant else [],
@@ -282,6 +294,23 @@ class Relay:
             page=page,
             more=len(rows) > 30,
         )
+
+    def _verify(self, body, project, lease, status, history, device, view):
+        """Resolve an ambiguous send under the send lock. A delayed packet can no longer start work."""
+        receipt = body["receipt"]
+        if body["channel"] != status["channel"] or not re.fullmatch("[0-9a-f]{24}", receipt):
+            raise ValueError("对话回执已失效。")
+        for draft in self.drafts.values():
+            if draft.receipt == receipt and draft.project == project and draft.lease is lease:
+                # A lost verification response can itself be retried until the preview expires.
+                draft.cancelled = True
+                return "unsent"
+        if status["active"] and status["active"]["id"] == receipt:
+            return "received"
+        if history.load(project, device, view, receipt):
+            return "received"
+        # An expired preview and a deleted conversation cannot be distinguished.
+        return "unknown"
 
     def act(self, op, body, scope, view, grant, current):
         body = dict(body)
@@ -345,6 +374,7 @@ class Relay:
                 draft = self.drafts.get(body["ticket"])
                 if (
                     not draft
+                    or draft.cancelled
                     or draft.project != project
                     or draft.device != device
                     or draft.lease is not lease
@@ -363,7 +393,7 @@ class Relay:
                 if lease:
                     lease.remaining -= 1
                 row = dict(
-                    id=secrets.token_hex(12),
+                    id=draft.receipt,
                     task=draft.task,
                     source=draft.source,
                     created=ms(),
@@ -412,10 +442,13 @@ class Relay:
             self.tick()
             result = self._status(grant, project, history, device, view, 0 if op == "send" else page)
             result["rev"] = key(scope.stamp, project, device, json.dumps(result, ensure_ascii=False))
+            if op == "verify":
+                result["delivery"] = self._verify(body, project, lease, result, history, device, view)
             if not current():
                 raise RemoteDenied()
             if known and known == result["rev"]:
                 return {"same": True}
+            result["serverTime"] = ms()
             return result
 
     def _preview(self, body, project, history, device, scope, view, lease):
@@ -447,4 +480,10 @@ class Relay:
         self.drafts[ticket] = Preview(
             target, scope.principal, project, lease, device, time.monotonic() + 120, prompt, task, source
         )
-        return dict(ticket=ticket, context=target.context, prompt=prompt, until=ms() + 120000)
+        return dict(
+            ticket=ticket,
+            receipt=self.drafts[ticket].receipt,
+            context=target.context,
+            prompt=prompt,
+            until=ms() + 120000,
+        )

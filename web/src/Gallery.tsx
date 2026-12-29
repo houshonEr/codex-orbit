@@ -11,6 +11,7 @@ import {
   ImageOff,
   Images,
   Layers2,
+  Blend,
   Maximize2,
   Minus,
   Pause,
@@ -22,11 +23,12 @@ import { type Photo, fullDate, pad, roles, when } from './model'
 import { Close, Modal } from './ui'
 import './gallery.css'
 
-type Mode = 'split' | 'panes' | 'diff'
+type Mode = 'split' | 'panes' | 'diff' | 'blend'
 const modes = [
   ['split', '滑动对照', SplitSquareHorizontal],
   ['panes', '左右并排', Columns2],
   ['diff', '差异高亮', Layers2],
+  ['blend', '透明叠加', Blend],
 ] as const
 
 function source(photo: Photo) {
@@ -56,11 +58,13 @@ function caption(photo: Photo) {
 
 function Picker({
   photo,
+  context,
   letter,
   selected,
   choose,
 }: {
   photo: Photo
+  context?: string
   letter: string
   selected: boolean
   choose: () => void
@@ -68,7 +72,11 @@ function Picker({
   const snap = photo.snapshot
   const t = snap && new Date(snap.captured)
   return (
-    <button aria-pressed={selected} onClick={choose} title={caption(photo)}>
+    <button
+      aria-pressed={selected}
+      onClick={choose}
+      title={context ? context + ' · ' + caption(photo) : caption(photo)}
+    >
       <strong>{letter}</strong>
       <span>
         <b>
@@ -76,15 +84,16 @@ function Picker({
           {photo.name}
         </b>
         <small>
-          {snap && t ? (
-            <>
-              {snap.origin === 'baseline' ? '现存版' : snap.origin === 'watch' ? '目录监控' : '已归档'} ·{' '}
-              {pad(t.getMonth() + 1)}/{pad(t.getDate())} {when(snap.captured)}
-              <i>:{pad(t.getSeconds())}</i>
-            </>
-          ) : (
-            '现存文件 · 未归档'
-          )}
+          {context ||
+            (snap && t ? (
+              <>
+                {snap.origin === 'baseline' ? '现存版' : snap.origin === 'watch' ? '目录监控' : '已归档'} ·{' '}
+                {pad(t.getMonth() + 1)}/{pad(t.getDate())} {when(snap.captured)}
+                <i>:{pad(t.getSeconds())}</i>
+              </>
+            ) : (
+              '现存文件 · 未归档'
+            ))}
         </small>
       </span>
     </button>
@@ -145,7 +154,7 @@ export function ImageStrip({
 
 // Compare original archived pixels when feasible. Bound both decoded image size and the
 // readback buffers on mobile. Large images and unarchived files use the displayed previews.
-function Difference({ left, right }: { left: Photo; right: Photo }) {
+function Difference({ left, right, transform }: { left: Photo; right: Photo; transform: string }) {
   const { url, imageUrl, lite } = useFeed()
   const host = useRef<HTMLDivElement>(null)
   const [status, update] = useState('正在本机计算差异…')
@@ -252,14 +261,24 @@ function Difference({ left, right }: { left: Photo; right: Photo }) {
   }, [before, after, mismatch, exact])
   return (
     <div className="gallery-diff">
-      <div ref={host} />
+      <div className="diff-field">
+        <div ref={host} style={{ transform }} />
+      </div>
       <span className="diff-status" role="status">
         {status}
       </span>
     </div>
   )
 }
-function Frame({ photo }: { photo: Photo }) {
+function Frame({
+  photo,
+  transform,
+  measured,
+}: {
+  photo: Photo
+  transform: string
+  measured: (id: string, el: HTMLImageElement) => void
+}) {
   const { imageUrl } = useFeed()
   const [bad, fail] = useState('')
   if (bad === photo.id)
@@ -273,6 +292,10 @@ function Frame({ photo }: { photo: Photo }) {
     <img
       key={photo.id}
       draggable={false}
+      style={{ transform }}
+      onLoad={(e) => {
+        if (!photo.snapshot) measured(photo.id, e.currentTarget)
+      }}
       src={imageUrl(photo.id, 'large')}
       alt={photo.name}
       onError={() => fail(photo.id)}
@@ -286,6 +309,8 @@ export default function Gallery({
   paired,
   close,
   historyMode = false,
+  run = false,
+  sources,
   peer,
 }: {
   images: Photo[]
@@ -293,6 +318,8 @@ export default function Gallery({
   paired: boolean
   close: () => void
   historyMode?: boolean
+  run?: boolean
+  sources?: string[]
   peer?: number
 }) {
   const { imageUrl, url } = useFeed()
@@ -311,9 +338,17 @@ export default function Gallery({
   const [compare, setCompare] = useState(paired && total > 1)
   const [mode, changeMode] = useState<Mode>('split')
   const [split, changeSplit] = useState(50)
-  const [playing, play] = useState(false)
+  const [opacity, fade] = useState(50)
+  const [playing, play] = useState(run && total > 1 && !paired)
   const [zoom, magnify] = useState(1)
   const [pan, move] = useState({ x: 0, y: 0 })
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  const [natural, setNatural] = useState<Record<string, { width: number; height: number }>>({})
+  const measured = (id: string, el: HTMLImageElement) => {
+    const { naturalWidth: width, naturalHeight: height } = el
+    if (natural[id]?.width !== width || natural[id]?.height !== height)
+      setNatural((old) => ({ ...old, [id]: { width, height } }))
+  }
   const strip = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const pointer = useRef<{
@@ -321,6 +356,7 @@ export default function Gallery({
     y: number
     baseX: number
     baseY: number
+    divider: boolean
     pinch: number
     zoom: number
   } | null>(null)
@@ -337,22 +373,57 @@ export default function Gallery({
     pointers.current.clear()
     pointer.current = null
   }
-  const clampPan = (n: number, x: number, y: number) => {
-    const frame = stage.current
-    const image = frame?.querySelector('img')
-    if (!frame || !image?.naturalWidth) return { x: 0, y: 0 }
-    const fit = Math.min(frame.clientWidth / image.naturalWidth, frame.clientHeight / image.naturalHeight)
-    const maxX = Math.max(0, (image.naturalWidth * fit * n - frame.clientWidth) / 2)
-    const maxY = Math.max(0, (image.naturalHeight * fit * n - frame.clientHeight) / 2)
-    return { x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) }
+  useLayoutEffect(() => {
+    const node = stage.current!
+    const read = () => setSize({ w: node.clientWidth, h: node.clientHeight })
+    read()
+    const observer = new ResizeObserver(read)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  // Share a relative position in the scrollable part of each image. A landscape
+  // photo and a portrait can both reach their edges without panning past them.
+  const panes = compare && mode === 'panes'
+  const width = panes ? size.w / 2 : size.w
+  const height = compare && mode === 'diff' ? size.h - 43 : size.h
+  const limits = (image: Photo, n: number) => {
+    const dim = image.snapshot || natural[image.id] || { width, height }
+    const fit = Math.min(width / dim.width, height / dim.height)
+    return {
+      x: Math.max(0, (dim.width * fit * n - width) / 2),
+      y: Math.max(0, (dim.height * fit * n - height) / 2),
+    }
+  }
+  const offset = (value: number, limit: number) =>
+    limit > 0.001 ? Math.min(1, Math.max(-1, value / limit)) : 0
+  const where = (image: Photo) => {
+    if (zoom === 1) return 'none'
+    const max = limits(image, zoom)
+    return 'translate(' + pan.x * max.x + 'px,' + pan.y * max.y + 'px) scale(' + zoom + ')'
+  }
+  const frame = (image: Photo) => <Frame photo={image} transform={where(image)} measured={measured} />
+  const reference = (x?: number) => {
+    if (x === undefined) return photo
+    const edge = stage.current!.getBoundingClientRect().left
+    return panes
+      ? images[x - edge > width ? other : index]
+      : compare && mode === 'diff'
+        ? images[index]
+        : photo
   }
   const scale = (value: number, x?: number, y?: number) => {
     play(false)
     const n = Math.max(1, Math.min(5, value))
-    const rect = stage.current?.getBoundingClientRect()
-    const dx = x !== undefined && rect ? x - rect.left - rect.width / 2 : 0
-    const dy = y !== undefined && rect ? y - rect.top - rect.height / 2 : 0
-    move(clampPan(n, dx + ((pan.x - dx) * n) / zoom, dy + ((pan.y - dy) * n) / zoom))
+    const rect = stage.current!.getBoundingClientRect()
+    const image = reference(x)
+    const dx = x === undefined ? 0 : x - rect.left - width * (panes && image === images[other] ? 1.5 : 0.5)
+    const dy = y === undefined ? 0 : y - rect.top - height / 2
+    const before = limits(image, zoom)
+    const after = limits(image, n)
+    move({
+      x: offset(dx + ((pan.x * before.x - dx) * n) / zoom, after.x),
+      y: offset(dy + ((pan.y * before.y - dy) * n) / zoom, after.y),
+    })
     magnify(n)
   }
   const choose = (n: number) => {
@@ -378,8 +449,8 @@ export default function Gallery({
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.preventDefault()
       if (e.key === 'ArrowRight') step(1)
       if (e.key === 'ArrowLeft') step(-1)
-      if (e.key === '+' && !compare) scale(zoom + 0.5)
-      if (e.key === '-' && !compare) scale(zoom - 0.5)
+      if (e.key === '+') scale(zoom + 0.5)
+      if (e.key === '-') scale(zoom - 0.5)
     }
     window.addEventListener('keydown', cb)
     return () => window.removeEventListener('keydown', cb)
@@ -400,11 +471,25 @@ export default function Gallery({
     const [a, b] = [...pointers.current.values()]
     return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
   }
+  const dividerX = (x: number) => x - stage.current!.getBoundingClientRect().left
   function down(e: PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 || pointers.current.size >= 2) return
     play(false)
     e.currentTarget.setPointerCapture(e.pointerId)
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    pointer.current = { x: e.clientX, y: e.clientY, baseX: pan.x, baseY: pan.y, pinch: distance(), zoom }
+    const divider =
+      compare &&
+      mode === 'split' &&
+      (zoom === 1 || Math.abs(dividerX(e.clientX) - (width * split) / 100) < 24)
+    pointer.current = {
+      x: e.clientX,
+      y: e.clientY,
+      baseX: pan.x,
+      baseY: pan.y,
+      divider,
+      pinch: distance(),
+      zoom,
+    }
   }
   function drag(e: PointerEvent<HTMLDivElement>) {
     if (!pointers.current.has(e.pointerId)) return
@@ -414,8 +499,14 @@ export default function Gallery({
     if (p.pinch) {
       const [a, b] = [...pointers.current.values()]
       if (b) scale((p.zoom * distance()) / p.pinch, (a.x + b.x) / 2, (a.y + b.y) / 2)
+    } else if (p.divider) {
+      changeSplit(Math.min(100, Math.max(0, Math.round((100 * dividerX(e.clientX)) / width))))
     } else if (zoom > 1) {
-      move(clampPan(zoom, p.baseX + e.clientX - p.x, p.baseY + e.clientY - p.y))
+      const max = limits(reference(p.x), zoom)
+      move({
+        x: offset(p.baseX * max.x + e.clientX - p.x, max.x),
+        y: offset(p.baseY * max.y + e.clientY - p.y, max.y),
+      })
     }
   }
   function doubleTap(x: number, y: number) {
@@ -424,12 +515,14 @@ export default function Gallery({
   }
   function up(e: PointerEvent<HTMLDivElement>) {
     const p = pointer.current
-    pointers.current.delete(e.pointerId)
+    if (!pointers.current.delete(e.pointerId)) return
     pointer.current = null
     if (!p || p.pinch) return
     const dx = e.clientX - p.x
     const dy = e.clientY - p.y
-    if (zoom === 1 && Math.abs(dx) > 55 && Math.abs(dy) < 70) step(dx < 0 ? 1 : -1)
+    if (p.divider && zoom === 1 && Math.hypot(dx, dy) < 6)
+      changeSplit(Math.min(100, Math.max(0, Math.round((100 * dividerX(e.clientX)) / width))))
+    if (!compare && zoom === 1 && Math.abs(dx) > 55 && Math.abs(dy) < 70) step(dx < 0 ? 1 : -1)
     if (e.pointerType !== 'touch' || Math.hypot(dx, dy) > 12) return
     const tap = lastTap.current
     const now = performance.now()
@@ -438,10 +531,26 @@ export default function Gallery({
     }
     lastTap.current = { x: p.x, y: p.y, time: now }
   }
+  const gestures = {
+    onPointerDown: down,
+    onPointerMove: drag,
+    onPointerUp: up,
+    onPointerCancel: (e: PointerEvent<HTMLDivElement>) => {
+      pointers.current.delete(e.pointerId)
+      pointer.current = null
+    },
+    onDoubleClick: (e: React.MouseEvent<HTMLDivElement>) => {
+      if (performance.now() - lastTap.current.time > 400) doubleTap(e.clientX, e.clientY)
+    },
+    onWheel: (e: React.WheelEvent<HTMLDivElement>) =>
+      scale(zoom + (e.deltaY < 0 ? 0.25 : -0.25), e.clientX, e.clientY),
+    style: { cursor: zoom > 1 ? 'grab' : compare && mode === 'split' ? 'ew-resize' : 'zoom-in' },
+  }
   const toggle = () => {
     reset()
     changeMode('split')
     changeSplit(50)
+    fade(50)
     if (compare) {
       if (historyMode) go(active)
     } else {
@@ -488,7 +597,13 @@ export default function Gallery({
         </header>
         {compare ? (
           <div className="compare-pickers">
-            <Picker photo={images[index]} letter="A" selected={!second} choose={() => editSecond(false)} />
+            <Picker
+              context={sources?.[index]}
+              photo={images[index]}
+              letter="A"
+              selected={!second}
+              choose={() => editSecond(false)}
+            />
             <button
               onClick={() => {
                 setOther(index)
@@ -498,7 +613,13 @@ export default function Gallery({
             >
               <ArrowLeftRight size={16} />
             </button>
-            <Picker photo={images[other]} letter="B" selected={second} choose={() => editSecond(true)} />
+            <Picker
+              context={sources?.[other]}
+              photo={images[other]}
+              letter="B"
+              selected={second}
+              choose={() => editSecond(true)}
+            />
           </div>
         ) : (
           <div className="image-meta" title={caption(photo)}>
@@ -511,16 +632,16 @@ export default function Gallery({
             )}
           </div>
         )}
-        <div className="image-stage" ref={stage}>
+        <div className="image-stage" ref={stage} {...(compare ? gestures : {})}>
           {compare ? (
             mode === 'panes' ? (
               <div className="gallery-panes">
                 <div>
-                  <Frame photo={images[index]} />
+                  {frame(images[index])}
                   <b>A</b>
                 </div>
                 <div>
-                  <Frame photo={images[other]} />
+                  {frame(images[other])}
                   <b>B</b>
                 </div>
               </div>
@@ -529,14 +650,18 @@ export default function Gallery({
                 key={images[index].id + ':' + images[other].id}
                 left={images[index]}
                 right={images[other]}
+                transform={where(images[index])}
               />
+            ) : mode === 'blend' ? (
+              <div className="gallery-blend">
+                <div>{frame(images[index])}</div>
+                <div style={{ opacity: opacity / 100 }}>{frame(images[other])}</div>
+              </div>
             ) : (
               <div className="split">
-                <div className="layer">
-                  <Frame photo={images[other]} />
-                </div>
+                <div className="layer">{frame(images[other])}</div>
                 <div className="layer" style={{ clipPath: 'inset(0 ' + (100 - split) + '% 0 0)' }}>
-                  <Frame photo={images[index]} />
+                  {frame(images[index])}
                 </div>
                 <div className="split-handle" style={{ left: split + '%' }}>
                   <ArrowLeftRight size={22} />
@@ -553,24 +678,8 @@ export default function Gallery({
             )
           ) : (
             <>
-              <div
-                className="pan-space"
-                onPointerDown={down}
-                onPointerMove={drag}
-                onPointerUp={up}
-                onPointerCancel={(e) => {
-                  pointers.current.delete(e.pointerId)
-                  pointer.current = null
-                }}
-                style={{ cursor: zoom > 1 ? 'grab' : 'zoom-in' }}
-                onDoubleClick={(e) => {
-                  if (performance.now() - lastTap.current.time > 400) doubleTap(e.clientX, e.clientY)
-                }}
-                onWheel={(e) => scale(zoom + (e.deltaY < 0 ? 0.25 : -0.25), e.clientX, e.clientY)}
-              >
-                <div style={{ transform: 'translate(' + pan.x + 'px,' + pan.y + 'px) scale(' + zoom + ')' }}>
-                  <Frame photo={photo} />
-                </div>
+              <div className="pan-space" {...gestures}>
+                {frame(photo)}
               </div>
               {total > 1 && (
                 <>
@@ -586,57 +695,68 @@ export default function Gallery({
           )}
         </div>
         <div className="gallery-settings">
-          {compare ? (
-            <>
-              <div className="gallery-modes" role="group" aria-label="对照方式">
-                {modes.map(([value, label, Icon]) => (
-                  <button key={value} aria-pressed={mode === value} onClick={() => changeMode(value)}>
-                    <Icon size={15} />
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {total > 2 && <span>点选 A 或 B，再点缩略图换图</span>}
-            </>
-          ) : (
-            <>
-              {total > 1 && (
-                <button
-                  className="gallery-play"
-                  aria-pressed={playing}
-                  onClick={() => {
-                    reset()
-                    play(!playing)
-                  }}
-                >
-                  {playing ? <Pause size={15} /> : <Play size={15} />}
-                  {playing ? '暂停播放' : '连续播放'}
+          {compare && (
+            <div className="gallery-modes" role="group" aria-label="对照方式">
+              {modes.map(([value, label, Icon]) => (
+                <button key={value} aria-pressed={mode === value} onClick={() => changeMode(value)}>
+                  <Icon size={15} />
+                  {label}
                 </button>
-              )}
-              <button
-                className="icon-btn"
-                aria-label="缩小"
-                disabled={zoom === 1}
-                onClick={() => scale(zoom - 0.5)}
-              >
-                <Minus size={16} />
-              </button>
-              <button className="zoom-label" onClick={reset}>
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                className="icon-btn"
-                aria-label="放大"
-                disabled={zoom >= 5}
-                onClick={() => scale(zoom + 0.5)}
-              >
-                <Plus size={16} />
-              </button>
-              <button className="icon-btn" aria-label="适应窗口" onClick={reset}>
-                <Maximize2 size={16} />
-              </button>
-            </>
+              ))}
+            </div>
           )}
+          {compare && mode === 'blend' && (
+            <label className="blend-slider">
+              A
+              <input
+                type="range"
+                aria-label="B 图不透明度"
+                min="0"
+                max="100"
+                value={opacity}
+                onChange={(e) => fade(+e.target.value)}
+              />
+              <span>B · {opacity}%</span>
+            </label>
+          )}
+          <div className="gallery-zoom">
+            {!compare && total > 1 && (
+              <button
+                className="gallery-play"
+                aria-pressed={playing}
+                onClick={() => {
+                  reset()
+                  play(!playing)
+                }}
+              >
+                {playing ? <Pause size={15} /> : <Play size={15} />}
+                {playing ? '暂停播放' : '连续播放'}
+              </button>
+            )}
+            <button
+              className="icon-btn"
+              aria-label="缩小"
+              disabled={zoom === 1}
+              onClick={() => scale(zoom - 0.5)}
+            >
+              <Minus size={16} />
+            </button>
+            <button className="zoom-label" onClick={reset}>
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              className="icon-btn"
+              aria-label="放大"
+              disabled={zoom >= 5}
+              onClick={() => scale(zoom + 0.5)}
+            >
+              <Plus size={16} />
+            </button>
+            <button className="icon-btn" aria-label="适应窗口" onClick={reset}>
+              <Maximize2 size={16} />
+            </button>
+          </div>
+          {compare && total > 2 && mode !== 'blend' && <span>点选 A 或 B，再点缩略图换图</span>}
         </div>
         {total > 1 && (
           <div className="filmstrip" ref={strip}>

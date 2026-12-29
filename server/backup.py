@@ -18,6 +18,7 @@ from PIL import Image
 from . import backup_bundle as bundle
 from .archive import WRITE_ERROR, StoredPhoto
 from .backup_bundle import BackupError, require
+from .collab import create_tables
 from .media import key
 from .relay import History
 
@@ -84,8 +85,8 @@ def _databases(board, scope, writing=False):
     archive, profiles = board.archive, board.profiles
     history = History(archive.path.parent, scope.principal)
     if writing:
-        with profiles.connect(), closing(history.connect()):
-            pass
+        with profiles.connect() as notes, closing(history.connect()):
+            create_tables(notes)
     with archive.connect() as db, db:
         for name, path in (("notes", profiles.path), ("chat", history.path)):
             if path.is_file():
@@ -105,6 +106,15 @@ def _databases(board, scope, writing=False):
 
 def _stores(db):
     return {r["name"] for r in db.execute("PRAGMA database_list")}
+
+
+def _has_reviews(db, stores):
+    return (
+        "notes" in stores
+        and db.execute(
+            "SELECT 1 FROM notes.sqlite_master WHERE type='table' AND name='review_marks'"
+        ).fetchone()
+    )
 
 
 def _collect(db, owner, view):
@@ -190,11 +200,33 @@ def _collect(db, owner, view):
                     exchanges=[dict(question=x["question"], answer=x["answer"]) for x in data["exchanges"]],
                 )
             )
+    if _has_reviews(db, stores):
+        visible = {r["id"]: (r["project"], r["task"]) for r in index["versions"]}
+        for row in db.execute("SELECT project,image,liked,chosen FROM notes.review_marks"):
+            if row["image"] in visible and visible[row["image"]][0] == row["project"]:
+                index["marks"].append(dict(row, liked=bool(row["liked"]), chosen=bool(row["chosen"])))
+        for row in db.execute(
+            """SELECT project,id,task,image,text,rect,done,mobile,created,updated
+               FROM notes.review_notes ORDER BY rowid"""
+        ):
+            pid, tid, img = row["project"], row["task"], row["image"]
+            if pid not in projects or tid and view.details.get(tid, {}).get("project") != pid:
+                continue
+            if img and visible.get(img) != (pid, tid):
+                continue
+            index["notes"].append(
+                dict(row, done=bool(row["done"]), mobile=bool(row["mobile"]), rect=json.loads(row["rect"]))
+            )
+    # Keep plain inventories readable in 1.0.0 where possible.
+    if index["marks"] or index["notes"]:
+        index["version"] = 2
+    else:
+        del index["marks"], index["notes"]
     return index, photos
 
 
 def _counts(index, photos):
-    return dict(photos=len(photos), **{k: len(index[k]) for k in bundle.TABLES})
+    return dict(photos=len(photos), **{k: len(index.get(k, ())) for k in bundle.TABLES})
 
 
 def _summary(index, size, counts, added, hidden=0):
@@ -270,6 +302,29 @@ def _plan(db, owner, index, digests):
         issues.update(tuple(r) for r in db.execute("SELECT project,id FROM notes.issues"))
     if "chat" in stores:
         dialogues.update(r[0] for r in db.execute("SELECT id FROM chat.dialogue"))
+    local_marks, chosen, local_notes = set(), set(), set()
+    if _has_reviews(db, stores):
+        for pid, image, group, picked in db.execute(
+            "SELECT project,image,series,chosen FROM notes.review_marks"
+        ):
+            local_marks.add((pid, image))
+            if picked:
+                chosen.add((pid, group))
+        local_notes.update(tuple(r) for r in db.execute("SELECT project,id FROM notes.review_notes"))
+    series = {r["id"]: r["series"] for r in index["versions"]}
+    marks, notes = [], []
+    for row in index.get("marks", ()):
+        pid, token = row["project"], row["image"]
+        image, group = aliases.get(token, token), series[token]
+        if (pid, image) not in local_marks:
+            adopt = row["chosen"] and (pid, group) not in chosen
+            if row["liked"] or adopt:
+                marks.append(dict(row, image=image, series=group, chosen=adopt))
+    for row in index.get("notes", ()):
+        if (row["project"], row["id"]) not in local_notes:
+            notes.append(
+                dict(row, image=aliases.get(row["image"], row["image"]), rect=json.dumps(row["rect"]))
+            )
     return dict(
         versions=versions,
         profiles=[
@@ -280,6 +335,8 @@ def _plan(db, owner, index, digests):
         milestones=[r for r in index["milestones"] if (r["project"], r["task"]) not in milestones],
         issues=[r for r in index["issues"] if (r["project"], r["id"]) not in issues],
         dialogues=[r for r in index["dialogues"] if r["id"] not in dialogues],
+        marks=marks,
+        notes=notes,
     ), photos
 
 
@@ -323,6 +380,16 @@ def _insert(db, plan):
         """INSERT INTO notes.issues(project,id,task,text,resolved,updated)
            VALUES(:project,:id,:task,:text,:resolved,:updated)""",
         plan["issues"],
+    )
+    db.executemany(
+        """INSERT INTO notes.review_marks(project,image,series,liked,chosen)
+           VALUES(:project,:image,:series,:liked,:chosen)""",
+        plan["marks"],
+    )
+    db.executemany(
+        """INSERT INTO notes.review_notes(project,id,task,image,text,rect,done,mobile,created,updated)
+           VALUES(:project,:id,:task,:image,:text,:rect,:done,:mobile,:created,:updated)""",
+        plan["notes"],
     )
     for row in plan["dialogues"]:
         data = dict(row, request="", questions=[])

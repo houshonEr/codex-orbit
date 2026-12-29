@@ -316,7 +316,10 @@ class Dispatch:
 
     def status(self) -> dict:
         with self._lock:
-            return copy.deepcopy(self._status)
+            data = copy.deepcopy(self._status)
+            if data["state"] == "waiting":
+                data["answerUntil"] = self._answer_until
+            return data
 
     def answer(self, request: str, answers: list[str]):
         if not isinstance(answers, list) or len(answers) != 1:
@@ -408,7 +411,10 @@ class Dispatch:
                 if not self._stop.is_set():
                     self._questions += 1
                     self._pending = mid
-                    self._expires = min(time.monotonic() + ANSWER_TIMEOUT, self._deadline)
+                    now = time.monotonic()
+                    self._expires = min(now + ANSWER_TIMEOUT, self._deadline)
+                    # Stable display time only. Acceptance always uses the monotonic deadline.
+                    self._answer_until = int((time.time() + (self._expires - now)) * 1000)
                     self._status.update(state="waiting", questions=[question], request=secrets.token_hex(16))
                     return
         self._deny(proc, mid)

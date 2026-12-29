@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   ChevronDown,
+  CircleAlert,
   CircleCheckBig,
   Clock3,
   FileText,
@@ -23,6 +24,8 @@ import './relay.css'
 
 type Status = {
   rev: string
+  channel: string
+  serverTime: number
   page: number
   more: boolean
   local: boolean
@@ -36,7 +39,7 @@ type Status = {
   active: Entry | null
   history: Entry[]
 }
-type Preview = { ticket: string; prompt: string; context: string; until: number }
+type Preview = { ticket: string; receipt: string; prompt: string; context: string; until: number }
 interface Props {
   project: Project
   tasks: Task[]
@@ -44,22 +47,69 @@ interface Props {
   initialTask?: string
 }
 
-// A poll can precede an approval or revocation and return afterwards.
-// Ignore outdated reads, and never retry a write that may have reached the server.
+type Draft = { text: string; receipt?: string } & (
+  | { kind: 'send'; task: string; source: string }
+  | { kind: 'answer'; id: string; request: string; index: number }
+)
+type Recovery = { draft?: Draft; focus?: string; message: string; warning?: boolean }
+
+// The mobile dashboard unmounts private views on disconnect. Keep one short-lived draft only
+// in this tab, never a preview ticket. Read it back only after checking the current channel.
+let memory: { scope: string; channel: string; expires: number; page: number; draft: Draft } | undefined
+let expiry: number | undefined
+function forget() {
+  window.clearTimeout(expiry)
+  memory = undefined
+}
+window.addEventListener('orbit:relay-reset', forget)
+window.addEventListener('pagehide', forget)
+
+function received(draft: Draft, reconnected: boolean): Recovery {
+  const label = draft.kind === 'send' ? '提问' : '回复'
+  return {
+    focus: draft.receipt,
+    message: (reconnected ? '重连已核实 · ' : '') + '电脑已收到' + label,
+  }
+}
+
+// An old read may arrive after a grant or revocation. Never replay a write on reconnect.
 function useRelay(project: string) {
-  const { api } = useFeed()
+  const { api, view } = useFeed()
+  const scope = view + ':' + project
   const [status, setStatus] = useState<Status>()
+  const [recovery, recover] = useState<Recovery>()
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState('')
   const [offline, disconnect] = useState('')
   const version = useRef(0)
   const pending = useRef(false)
   const reading = useRef(false)
-  const baseline = useRef<{ rev: string; page: number } | null>(null)
+  const baseline = useRef<{ rev: string; page: number; channel: string; until: number } | null>(null)
   const accept = useCallback((data?: Status) => {
-    baseline.current = data ? { rev: data.rev, page: data.page } : null
+    if (!data || data.channel !== baseline.current?.channel) recover(undefined)
+    if (data?.active?.answerUntil) data.active.answerUntil += Date.now() - data.serverTime
+    baseline.current = data
+      ? {
+          rev: data.rev,
+          page: data.page,
+          channel: data.channel,
+          until: data.local ? Infinity : Date.now() + data.until - data.serverTime,
+        }
+      : null
     setStatus(data)
   }, [])
+  const save = useCallback(
+    (draft: Draft) => {
+      const current = baseline.current
+      if (!current?.channel) return
+      forget()
+      if (!draft.text) return
+      const expires = Math.min(current.until, Date.now() + 600000)
+      memory = { scope, channel: current.channel, draft, expires, page: current.page }
+      expiry = window.setTimeout(forget, Math.max(0, expires - Date.now()))
+    },
+    [scope],
+  )
   const refresh = useCallback(async () => {
     if (document.hidden || pending.current || reading.current) return
     const serial = version.current
@@ -68,21 +118,66 @@ function useRelay(project: string) {
       const previous = baseline.current
       const data = await api<Status | { same: true }>('relay/status', {
         project,
+        ...(!previous && memory?.scope === scope && { page: memory.page }),
         ...(previous && { known: previous.rev, page: previous.page }),
       })
-      if (serial === version.current && !('same' in data)) {
-        accept(data)
-        disconnect('')
+      if (serial !== version.current || 'same' in data) return
+      if (
+        memory &&
+        (memory.scope !== scope || memory.channel !== data.channel || memory.expires <= Date.now())
+      )
+        forget()
+      const draft = memory?.draft
+      let next = data
+      let restored: Recovery | undefined
+      if (!previous && draft) {
+        restored = { draft, message: '已恢复未发送的草稿，请核对后再发送。' }
+        if (draft.kind === 'send' && draft.receipt) {
+          // Invalidate a still-unused preview under the same server lock as sending. A delayed
+          // original request cannot race the next preview, even if the first reply was lost.
+          const verified = await api<Status & { delivery: 'received' | 'unsent' | 'unknown' }>(
+            'relay/verify',
+            {
+              project,
+              channel: data.channel,
+              receipt: draft.receipt,
+            },
+          )
+          if (serial !== version.current || memory?.draft !== draft) return
+          if (verified.delivery === 'received' || !data.page) next = verified
+          if (verified.delivery === 'received') restored = received(draft, true)
+          else if (verified.delivery === 'unknown')
+            restored = {
+              draft,
+              warning: true,
+              message: '未找到这次回执，草稿已恢复。请先检查最近记录，避免重复发送。',
+            }
+        } else if (draft.kind === 'answer' && data.active?.request !== draft.request) {
+          const entry =
+            data.active?.id === draft.id ? data.active : data.history.find((e) => e.id === draft.id)
+          restored =
+            draft.receipt && entry?.exchanges[draft.index]?.answer === draft.text.trim()
+              ? received(draft, true)
+              : { message: '这条提问已处理或过期，请查看对话记录。', warning: true }
+        }
+        if (!restored.draft) forget()
+      } else if (draft?.kind === 'answer' && data.active?.request !== draft.request) {
+        forget()
+        recover(undefined)
       }
+      accept(next)
+      if (restored) recover(restored)
+      disconnect('')
     } catch (e) {
       if (serial === version.current) {
+        if (e instanceof HttpError && [401, 403, 409].includes(e.status)) forget()
         accept()
         disconnect(e instanceof HttpError ? e.message : '暂时无法连接电脑，正在重新检查。')
       }
     } finally {
       reading.current = false
     }
-  }, [api, project, accept])
+  }, [api, project, scope, accept])
   useEffect(() => {
     void refresh()
     window.addEventListener('online', refresh)
@@ -93,38 +188,66 @@ function useRelay(project: string) {
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [refresh])
-  const live = !!status?.active
+  const live = !!status?.active || !!offline
   useEffect(() => {
     const timer = window.setInterval(refresh, live ? 2000 : 5000)
     return () => window.clearInterval(timer)
   }, [live, refresh])
-  async function act<T extends Status | Preview = Status>(op: string, fields: object) {
+  async function act<T extends Status | Preview = Status>(op: string, fields: object, delivery?: Draft) {
     if (pending.current) return
     const serial = ++version.current
     pending.current = true
     setBusy(true)
     fail('')
+    if (delivery) save(delivery)
     try {
       const reply = await api<T>('relay/' + op, { project, page: baseline.current?.page ?? 0, ...fields })
       if (serial !== version.current) return
       if ('local' in reply) accept(reply)
+      if (delivery) {
+        forget()
+        recover(received(delivery, false))
+      }
       return reply
     } catch (e) {
       if (serial !== version.current) return
-      if (e instanceof HttpError && ![401, 403, 409].includes(e.status)) fail(e.message)
-      else {
+      if (e instanceof HttpError && e.status < 500 && ![401, 403, 409].includes(e.status)) {
+        if (delivery) save({ ...delivery, receipt: undefined })
+        fail(e.message)
+      } else {
+        if (e instanceof HttpError && [401, 403].includes(e.status)) forget()
         accept()
-        disconnect(e instanceof HttpError ? e.message : '未收到电脑确认，请先查看最近记录，避免重复发送。')
+        disconnect(
+          e instanceof HttpError
+            ? e.message
+            : delivery
+              ? '正在自动核实回执，不会重复发送。'
+              : '连接中断，正在重新检查。',
+        )
       }
     } finally {
       pending.current = false
       setBusy(false)
     }
   }
-  return { status, busy, error, clear: () => fail(''), offline, refresh, act }
+  return {
+    status,
+    busy,
+    error,
+    clear: () => fail(''),
+    offline,
+    refresh,
+    act,
+    recovery,
+    save,
+    dismiss: () => recover(undefined),
+  }
 }
 
-export type Controls = Pick<ReturnType<typeof useRelay>, 'busy' | 'error' | 'act' | 'clear'>
+export type Controls = Pick<
+  ReturnType<typeof useRelay>,
+  'busy' | 'error' | 'act' | 'clear' | 'save' | 'recovery' | 'dismiss'
+>
 const durations = [
   [30, '30 分钟'],
   [120, '2 小时'],
@@ -323,7 +446,17 @@ function Composer({
   }
   const send = async () => {
     if (!preview || expired) return
-    const reply = await control.act('send', { ticket: preview.ticket, confirm: true })
+    const reply = await control.act(
+      'send',
+      { ticket: preview.ticket, confirm: true },
+      {
+        kind: 'send',
+        receipt: preview.receipt,
+        text: prompt,
+        task: current,
+        source: source?.id || '',
+      },
+    )
     if (reply) {
       show(undefined)
       onSent(reply)
@@ -468,10 +601,12 @@ function Desk({
   status,
   control,
 }: Props & { status: Status; control: Controls }) {
-  const [prompt, write] = useState('')
-  const [current, choose] = useState(initialTask || '')
-  const [follow, setFollow] = useState('')
-  const [focus, pick] = useState('')
+  const notice = control.recovery
+  const draft = notice?.draft?.kind === 'send' ? notice.draft : undefined
+  const [prompt, write] = useState(draft?.text ?? '')
+  const [current, choose] = useState(draft?.task ?? initialTask ?? '')
+  const [follow, setFollow] = useState(draft?.source ?? '')
+  const [focus, pick] = useState(notice?.focus ?? '')
   const start = useRef<HTMLDivElement>(null)
   const active = status.active
   const source = status.history.find((entry) => entry.id === follow)
@@ -486,6 +621,7 @@ function Desk({
   }
   const show = (id: string) => {
     control.clear()
+    control.dismiss()
     pick(id)
     go()
   }
@@ -503,10 +639,25 @@ function Desk({
   useEffect(() => {
     if (active && !prompt) pick(active.id)
   }, [active?.id])
+  useEffect(() => {
+    if (!active && prompt) control.save({ kind: 'send', text: prompt, task: current, source: follow })
+  }, [active, prompt, current, follow, control.save])
   return (
     <div className="relay-layout">
       <div ref={start} className="relay-main">
         {!status.local && <Access {...{ project, status, control, actions }} />}
+        {notice && (
+          <div className="relay-receipt" data-warning={!!notice.warning} role="status">
+            {notice.warning ? <CircleAlert size={16} /> : <CircleCheckBig size={16} />}
+            <span>
+              {notice.message}
+              {notice.focus && <small>回执 {notice.focus.slice(-8).toUpperCase()}</small>}
+            </span>
+            <button className="icon-btn" aria-label="关闭对话提示" onClick={control.dismiss}>
+              <X size={15} />
+            </button>
+          </div>
+        )}
         {active ? (
           <ActiveTask key={active.id} entry={active} control={control} />
         ) : selected ? (
@@ -528,7 +679,12 @@ function Desk({
           </Empty>
         ) : (
           <Composer
-            {...{ tasks, actions, status, control, current, source, choose, prompt, write, onSent }}
+            {...{ tasks, actions, status, control, current, source, choose, prompt, onSent }}
+            write={(value) => {
+              control.dismiss()
+              if (!value) forget()
+              write(value)
+            }}
             stopFollow={() => setFollow('')}
           />
         )}
@@ -576,7 +732,7 @@ export default function Relay(props: Props) {
           </button>
         </section>
       ) : (
-        <Desk key={status.local ? 'local' : status.until} {...props} status={status} control={control} />
+        <Desk key={status.channel} {...props} status={status} control={control} />
       )}
     </section>
   )

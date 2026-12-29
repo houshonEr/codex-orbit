@@ -22,6 +22,8 @@ import {
   type TaskActions,
 } from './model'
 import { Close, Cover, Empty, Modal } from './ui'
+import { SignalSettings } from './Signals'
+import { useCollaboration } from './Collab'
 import { useFeed } from './feed'
 import { usable, useRecap } from './useRecap'
 
@@ -373,6 +375,7 @@ export function Updates({
   recap: Recap
   close: () => void
 }) {
+  const { projects: reviews } = useCollaboration()
   const [limit, setLimit] = useState(12)
   const [recent, showRecent] = useState(false)
   const missed = !!recap.items.length && !recent
@@ -411,6 +414,24 @@ export function Updates({
           )}
         </div>
         <div className="updates-list">
+          <SignalSettings projects={board.projects} />
+          {actions.collaborate &&
+            reviews
+              .filter((p) => p.open > 0 && p.project !== 'unassigned')
+              .map((p) => (
+                <button
+                  className="signal-note"
+                  key={p.project}
+                  onClick={() => {
+                    close()
+                    actions.collaborate?.(p.project)
+                  }}
+                >
+                  <Bell size={15} />
+                  {projectFor(board.projects, p.project).name} · {p.open} 条协作待办
+                  <ChevronRight size={14} />
+                </button>
+              ))}
           {!!recap.items.length && (
             <div className="recap-tabs" role="group" aria-label="更新范围">
               <button aria-pressed={missed} onClick={() => showRecent(false)}>

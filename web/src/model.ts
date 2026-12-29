@@ -195,6 +195,9 @@ export interface Info {
 export interface TaskActions {
   relay?: (task: Task) => void
   relayStart?: string
+  deskSession?: object
+  collabStart?: boolean
+  collaborate?: (project: string) => void
   manage?: (project: string, patch: ProjectPatch) => Promise<void>
   report?: (project: string, range?: string) => void
   inspect?: (photo: string) => void
