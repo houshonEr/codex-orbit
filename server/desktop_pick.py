@@ -17,6 +17,27 @@ class Picker:
     def __init__(self, control):
         self.c = control
         self.offers: dict[str, Offer] = {}
+        self.hub_offers: dict[str, Offer] = {}
+
+    def clear(self):
+        self.offers.clear()
+        self.hub_offers.clear()
+
+    @staticmethod
+    def latest(scope, view):
+        """One pass for the whole board. Only the latest turn of each thread may be selected."""
+        rows = {}
+        for item in view.manifest["tasks"]:
+            if item["thread"] not in scope.threads:
+                continue
+            other = rows.get(item["thread"])
+            if not other or (item["number"], item["updated"]) > (other["number"], other["updated"]):
+                rows[item["thread"]] = item
+        grouped = {}
+        for item in rows.values():
+            if item["state"] in ("running", "interrupted") and not item.get("archived"):
+                grouped.setdefault(item["project"], []).append(item)
+        return grouped
 
     def _allowed(self, project, grant, rule, scope, view):
         c = self.c
@@ -63,7 +84,8 @@ class Picker:
             return False
         return True
 
-    def status(self, project, grant, rule, scope, view):
+    def status(self, project, grant, rule, scope, view, *, across=False, rows=None):
+        offers = self.hub_offers if across else self.offers
         c = self.c
         row = c.desktop.bound(project)
         route = row.route if row and (not grant or c._access(project, grant) is row.lease) else None
@@ -77,20 +99,15 @@ class Picker:
         )
         if not self._allowed(project, grant, rule, scope, view):
             if grant and (rule or c._access(project, grant)):
-                self.offers.pop(project, None)
+                offers.pop(project, None)
             return result if route else None
         lease, source = c.lease, c.desktop.session
-        # Match live_target's newest-turn rule without scanning the full board per candidate.
-        latest = {}
-        for item in view.manifest["tasks"]:
-            if item["project"] == project and item["thread"] in scope.threads:
-                other = latest.get(item["thread"])
-                if not other or (item["number"], item["updated"]) > (other["number"], other["updated"]):
-                    latest[item["thread"]] = item
+        if rows is None:
+            rows = self.latest(scope, view).get(project, [])
         choices = []
-        for item in latest.values():
+        for item in rows:
             task = item["id"]
-            if item["state"] != "running" or item.get("archived") or task in c.links.tasks:
+            if (not across and item["state"] != "running") or task in c.links.tasks:
                 continue
             if source:
                 if source.task == task:
@@ -98,9 +115,9 @@ class Picker:
                         continue
                 elif not source.mobile:
                     continue
-            choices.append((task, item["thread"], item["number"], item["title"]))
+            choices.append((task, item["thread"], item["number"], item["title"], item["state"]))
         if not choices:
-            self.offers.pop(project, None)
+            offers.pop(project, None)
             return result if route else None
         identity = (
             grant,
@@ -112,10 +129,10 @@ class Picker:
             source.token if source else "",
             tuple(sorted(choices)),
         )
-        prior = self.offers.get(project)
+        prior = offers.get(project)
         now = time.monotonic()
         if not prior or prior.deadline <= now or prior.identity != identity:
-            prior = self.offers[project] = Offer(identity, secrets.token_hex(16), now + 90)
+            prior = offers[project] = Offer(identity, secrets.token_hex(16), now + 90)
         result.update(
             ticket=prior.ticket,
             tasks=[item[0] for item in choices],
@@ -124,24 +141,25 @@ class Picker:
         )
         return result
 
-    def choose(self, fields, scope, view, grant):
+    def choose(self, fields, scope, view, grant, *, across=False):
         project, task = fields["project"], fields["task"]
         c = self.c
         rule = c._trust(project, grant, view)
         if not grant or (not rule and not c._access(project, grant)):
             raise RemoteDenied()
-        offer = self.status(project, grant, rule, scope, view)
+        offer = self.status(project, grant, rule, scope, view, across=across)
         if (
             not offer
             or task not in offer["tasks"]
             or not secrets.compare_digest(offer["ticket"], fields["ticket"])
         ):
             raise CodexError("stale")
-        spec = live_target(c.app, scope, view, project, task)
+        interrupted = across and view.details[task]["state"] == "interrupted"
+        spec = live_target(c.app, scope, view, project, task, interrupted=interrupted)
         lease = c._access(project, grant)
         if not c._valid(spec, lease):
             raise CodexError("changed")
-        self.offers.clear()
+        self.clear()
         if not lease:
             c._resume_trust(dict(project=project, id=rule.id), scope, view, grant, replacing=c.lease)
             lease = c.lease
@@ -151,7 +169,8 @@ class Picker:
 class Route:
     """One deliberate selection. Follow only its original window and turn, never retry an effect."""
 
-    def __init__(self, row):
+    def __init__(self, row, *, interrupted=False):
+        self.expected = "interrupted" if interrupted else "inProgress"
         self.task = row.task
         self.permission = row.permission
         self.deadline = time.monotonic() + 40
@@ -176,10 +195,10 @@ class Route:
             return
         # Default to stopping on unrecognized controls, stale reads, or a lock transition.
         self.phase = "manual"
-        if not self.valid(row) or not row.head or row.head["state"] != "inProgress":
+        if not self.valid(row) or not row.head or row.head["state"] != self.expected:
             return
         data, screen = row.status(), row.screen
-        if data["state"] == "ready":
+        if data["state"] == ("paused" if self.expected == "interrupted" else "ready"):
             if not (self.revealed or self.located) or data["lockReady"]:
                 self.phase = "ready"
             return

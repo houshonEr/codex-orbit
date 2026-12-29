@@ -17,6 +17,7 @@ from .codex import CodexError
 from .control_engine import ControlEngine
 from .control_target import _target, live_target, prepare, project_identity, validate
 from .desktop import OPS, PC_ONLY, Binding, Desktop
+from .desktop_hub import Hub, check_batch
 from .desktop_pick import Picker
 from .live import HOST_ERRORS, LOCAL, OPERATIONS, Links
 from .media import key
@@ -56,9 +57,12 @@ RESUMED_ACTIONS = {
     "desktop/decide",
     "trust/end",
 }
-TRUST_PC = {"trust/save", "trust/forget", "trust/auto"}
+TRUST_PC = {"trust/save", "trust/forget", "trust/auto", "trust/batch"}
 SIMPLE = {
     "summary": set(),
+    "hub": set(),
+    "trust/batch": {"ticket", "device", "projects", "rights", "days", "confirm"},
+    "trust/switch": {"project", "task", "ticket", "confirm"},
     "trust/return": {"project", "id", "ticket"},
     "trust/pick": {"project", "task", "ticket", "confirm"},
     "trust/resume": {"project", "id", "nonce", "confirm"},
@@ -121,7 +125,18 @@ def _check_fields(op, fields):
         not isinstance(value, str)
         for name, value in fields.items()
         if name
-        not in {"rights", "minutes", "days", "confirm", "until", "allowed", "paused", "queue", "write"}
+        not in {
+            "rights",
+            "projects",
+            "minutes",
+            "days",
+            "confirm",
+            "until",
+            "allowed",
+            "paused",
+            "queue",
+            "write",
+        }
     ):
         raise ValueError("请检查任务参数。")
     if "confirm" in fields and fields["confirm"] is not True:
@@ -129,7 +144,11 @@ def _check_fields(op, fields):
     for name in ("paused", "queue", "write", "allowed"):
         if name in fields and type(fields[name]) is not bool:
             raise ValueError("请检查任务选项。")
-    if op in ("trust/return", "trust/pick") and not re.fullmatch("[a-f0-9]{32}", fields["ticket"]):
+    if op == "trust/batch":
+        check_batch(fields)
+    if op in ("trust/return", "trust/pick", "trust/switch", "trust/batch") and not re.fullmatch(
+        "[a-f0-9]{32}", fields["ticket"]
+    ):
         raise ValueError("自动接管凭据已失效，请刷新。")
     if "nonce" in fields and not re.fullmatch("[a-fA-F0-9]{32}", fields["nonce"]):
         raise ValueError("操作编号无效，请刷新后再试。")
@@ -204,6 +223,7 @@ class Control:
         self.desktop = Desktop(self)
         self.auto = Automatic(self)
         self.picker = Picker(self)
+        self.hub = Hub(self)
         self.checkpoints = {}
         self.drafts: dict[str, Draft] = {}
         self.receipts: dict[tuple[str, str], str] = {}
@@ -315,7 +335,7 @@ class Control:
         if rule:
             self.app.remote.settings.change_trust(self.owner, project, rule)
             self.auto.clear(project)
-            self.picker.offers.clear()
+            self.picker.clear()
             self._log(project, "撤销本项目设备信任")
 
     def _save_trust(self, fields):
@@ -398,6 +418,7 @@ class Control:
         if self.owner != owner:
             self.owner, self.channel = owner, _token()
             self.auto.offers.clear()
+            self.hub.setup = None
             self.desktop.reset()
             self.links.reset()
             self.checkpoints.clear()
@@ -672,6 +693,7 @@ class Control:
                 enabled=bool(lease),
                 trusted=trusted,
                 automatic=bool(rule and rule.automatic and not rule.paused),
+                hub=True,
                 running=int(bool(active) and not waiting or bool(linked) and not attention),
                 waiting=int(waiting) + len(attention),
                 available=len(pending),
@@ -684,7 +706,7 @@ class Control:
             )
             row["rev"] = key(json.dumps(row), item.get("id", ""), str(item.get("updated", "")))
             rows.append(row)
-        return {"projects": rows}
+        return {"projects": rows, "hub": True}
 
     def _status(self, project, grant, devices, known, view, scope):
         lease = self._access(project, grant)
@@ -806,13 +828,13 @@ class Control:
             raise RemoteDenied()
         projects = self._projects(view)
         self._sync(scope, view)
-        if op == "summary":
+        if op in ("summary", "hub", "trust/batch"):
             return None
         project = fields["project"]
         if project not in projects or scope.projects is not None and project not in scope.projects:
             raise ValueError("请选择当前账号下可用的项目。")
         lease = self._access(project, grant) if grant else None
-        if op in ("trust/resume", "trust/return", "trust/pick") and not grant:
+        if op in ("trust/resume", "trust/return", "trust/pick", "trust/switch") and not grant:
             raise RemoteDenied()
         if op in SIMPLE:
             return lease
@@ -1176,12 +1198,15 @@ class Control:
             self._authenticate(op, fields, scope, view, grant, current)
             if op == "summary":
                 return self._summary(self._projects(view), grant, view)
-        project = fields["project"]
+        project = fields.get("project")
         # Reading Tailscale or preparing images may take time. Check view, grant and channel
         # again afterwards, in the same critical section as the requested change.
         # Do not delay a desktop stop or a decision on an unrelated device lookup. Device
         # labels are for display only. Grant creation always fetches and checks the peer anew.
-        devices = self._devices(scope) if not grant and op in ("status", "enable") else None
+        devices = (
+            self._devices(scope) if not grant and op in ("status", "enable", "hub", "trust/batch") else None
+        )
+        approved = self.app.remote.approved_grant(fields["device"]) if op == "trust/batch" else None
         candidate = self._candidate(scope, fields, devices, view, cap) if op == "enable" else None
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
@@ -1196,6 +1221,8 @@ class Control:
                 "trust/auto",
                 "trust/return",
                 "trust/pick",
+                "trust/switch",
+                "trust/batch",
             )
             or op in OPERATIONS
             or op in OPS
@@ -1206,6 +1233,10 @@ class Control:
             lease = self._authenticate(op, fields, scope, view, grant, current)
             if devices is not None:
                 self.devices = devices
+            if op in ("hub", "trust/batch"):
+                if op == "trust/batch":
+                    self.hub.add(fields, scope, view, devices, approved)
+                return self.hub.read(scope, view, grant, devices or [])
             if candidate:
                 if self.lease:
                     raise ValueError("请先关闭已有的手机控制授权。")
@@ -1222,8 +1253,8 @@ class Control:
                     raise ValueError("请前往当前获授权项目关闭手机控制。")
                 self._forget(project)
                 self._disable()
-            elif op == "trust/pick":
-                self.picker.choose(fields, scope, view, grant)
+            elif op in ("trust/pick", "trust/switch"):
+                self.picker.choose(fields, scope, view, grant, across=op == "trust/switch")
             elif op == "trust/return":
                 self.auto.advance(fields, scope, view, grant)
             elif op == "trust/resume":

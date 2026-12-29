@@ -889,7 +889,7 @@ class Handler(BaseHTTPRequestHandler):
                         or path.startswith("/api/relay/")
                         and path != "/api/relay/status"
                         or path.startswith("/api/control/")
-                        and path not in ("/api/control/status", "/api/control/summary")
+                        and path not in ("/api/control/status", "/api/control/summary", "/api/control/hub")
                         or path.startswith("/api/collab/")
                         and path not in ("/api/collab/status", "/api/collab/summary")
                     ),

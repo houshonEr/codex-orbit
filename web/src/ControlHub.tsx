@@ -1,0 +1,826 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  ArrowRight,
+  Check,
+  CircleAlert,
+  Clock3,
+  Layers3,
+  LockKeyhole,
+  MonitorSmartphone,
+  Radio,
+  RotateCw,
+  Search,
+  ShieldCheck,
+  Smartphone,
+  X,
+} from 'lucide-react'
+import { useFeed } from './feed'
+import { HttpError, fullDate, when, type Board, type Project, type Task } from './model'
+import { desktopRights, type Right, type Status } from './controlState'
+import { Choice, OrbitPlate, Sheet } from './ControlParts'
+import { ProjectMark, Spinner } from './ui'
+import './ControlHub.css'
+
+type Turn = {
+  task: string
+  state: 'running' | 'interrupted'
+  current: boolean
+  approval: boolean
+  selectable: boolean
+}
+type Member = {
+  project: string
+  rights: Right[]
+  until: number
+  mode: 'available' | 'trusted' | 'active' | 'temporary' | 'blocked'
+  reason: string
+  tasks: Turn[]
+  ticket: string
+}
+type Hub = {
+  local: boolean
+  projects: Member[]
+  activeProject: string
+  activeTask: string
+  devices: { id: string; name: string; os: string }[]
+  setup: string
+  free: number
+}
+type Row = { project: Project; member: Member; turn: Turn; task: Task; source: string }
+const sourceOf = (hub: Hub) => JSON.stringify([hub.activeProject, hub.activeTask])
+const visible = () => !document.hidden && document.visibilityState === 'visible'
+type Batch = {
+  ticket: string
+  projects: string[]
+  device: string
+  rights: Right[]
+  days: number
+  confirm: true
+}
+const tabs = { all: '全部', running: '进行中', interrupted: '已中断', approval: '待审批' }
+const modes = {
+  available: '可添加',
+  trusted: '已信任',
+  active: '接管中',
+  temporary: '临时授权',
+  blocked: '受限',
+}
+export type HubFilter = { project: string; query: string; state: keyof typeof tabs }
+type Props = {
+  board: Board
+  local: boolean
+  filter: HubFilter
+  change: (f: HubFilter) => void
+  open: (project: string, status?: Status) => void
+  onChange: () => void
+}
+
+function useHub({ local, open, onChange }: Props) {
+  const { api } = useFeed()
+  const [data, set] = useState<Hub>()
+  const [busy, lock] = useState(false)
+  const [error, fail] = useState('')
+  const [offline, unavailable] = useState(false)
+  const [notice, tell] = useState('')
+  const [fresh, mark] = useState(false)
+  const serial = useRef(0)
+  const reading = useRef(false)
+  const writing = useRef(false)
+  const current = useRef<Hub | undefined>(undefined)
+  const read = useCallback(async () => {
+    if (!visible() || reading.current || writing.current) return
+    const id = serial.current
+    reading.current = true
+    try {
+      const result = await api<Hub>('control/hub', {}, AbortSignal.timeout(12000))
+      if (id !== serial.current || !visible()) return
+      if (result.local !== local) throw new Error()
+      current.current = result
+      set(result)
+      mark(true)
+      unavailable(false)
+    } catch {
+      if (id === serial.current) {
+        current.current = undefined
+        mark(false)
+        unavailable(true)
+      }
+    } finally {
+      reading.current = false
+    }
+  }, [api, local])
+  useEffect(() => {
+    void read()
+    const timer = window.setInterval(read, 3500)
+    const refresh = () => {
+      current.current = undefined
+      mark(false)
+      if (!writing.current) serial.current++
+      void read()
+    }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('online', refresh)
+    return () => {
+      serial.current++
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('online', refresh)
+    }
+  }, [read])
+  const clear = () => {
+    fail('')
+    tell('')
+  }
+  async function submit(action: Batch | Row) {
+    const live = current.current
+    if (!visible() || writing.current || !live) return false
+    const batch = 'projects' in action
+    const member = !batch && live.projects.find((p) => p.project === action.project.id)
+    const valid = batch
+      ? local &&
+        !!action.ticket &&
+        action.ticket === live.setup &&
+        action.projects.length > 0 &&
+        action.projects.length <= live.free &&
+        action.projects.every((id) =>
+          live.projects.some((p) => p.project === id && p.mode === 'available'),
+        ) &&
+        live.devices.some((d) => d.id === action.device)
+      : !local &&
+        action.source === sourceOf(live) &&
+        member &&
+        member.ticket &&
+        member.ticket === action.member.ticket &&
+        member.tasks.some((t) => t.task === action.task.id && t.selectable && t.state === action.turn.state)
+    if (!valid) {
+      fail('任务或授权已变化，请返回重新选择。')
+      return false
+    }
+    const id = ++serial.current
+    writing.current = true
+    lock(true)
+    clear()
+    try {
+      if (batch) {
+        const result = await api<Hub>('control/trust/batch', action, AbortSignal.timeout(24000))
+        if (id !== serial.current) return false
+        if (!result.local) throw new Error()
+        set(result)
+        current.current = result
+        tell('已为 ' + action.projects.length + ' 个项目设置手机信任。')
+      } else {
+        const result = await api<Status>(
+          'control/trust/switch',
+          { project: action.project.id, task: action.task.id, ticket: action.member.ticket, confirm: true },
+          AbortSignal.timeout(24000),
+        )
+        if (id !== serial.current) return false
+        if (
+          result.local ||
+          result.project !== action.project.id ||
+          !result.enabled ||
+          (result.pick?.target || result.desktop?.task) !== action.task.id
+        )
+          throw new Error()
+        open(action.project.id, result)
+      }
+      onChange()
+      return true
+    } catch (e) {
+      if (id === serial.current) {
+        fail(
+          e instanceof HttpError && e.status < 500 ? e.message : '未收到回执，请核对最新状态。不会自动重发。',
+        )
+        current.current = undefined
+        mark(false)
+      }
+      return false
+    } finally {
+      writing.current = false
+      if (id === serial.current) {
+        lock(false)
+        if (!current.current) void read()
+      }
+    }
+  }
+  return {
+    data,
+    busy,
+    fresh,
+    error: error || (offline ? '暂时无法同步任务台。连接恢复后会重新核对权限。' : ''),
+    notice,
+    clear,
+    read,
+    submit,
+  }
+}
+type Gate = ReturnType<typeof useHub>
+const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+function matches(turn: Turn, state: HubFilter['state']) {
+  return state === 'all' || (state === 'approval' ? turn.approval : turn.state === state)
+}
+export function ControlHub(props: Props) {
+  const { board, local, filter, change, open } = props
+  const gate = useHub(props)
+  const { data, busy, fresh, read, notice, error, clear } = gate
+  const [batch, setup] = useState(false)
+  const [review, select] = useState<Row>()
+  const search = useRef<HTMLInputElement>(null)
+  const grid = useRef<HTMLDivElement>(null)
+  const projects = board.projects.filter((p) => p.id !== 'unassigned')
+  const byId = new Map(projects.map((p) => [p.id, p]))
+  const tasks = new Map(board.tasks.map((t) => [t.id, t]))
+  const members = (data?.projects ?? []).filter((m) => byId.has(m.project))
+  const all: Row[] = []
+  for (const member of members) {
+    const project = byId.get(member.project)!
+    for (const turn of member.tasks) {
+      const task = tasks.get(turn.task)
+      if (data && task && task.project === project.id && !task.archived)
+        all.push({ project, member, task, turn, source: sourceOf(data) })
+    }
+  }
+  const words = normalize(filter.query)
+  const found = all.filter(
+    ({ project, task }) =>
+      (!filter.project || filter.project === project.id) &&
+      normalize(
+        [project.name, task.title, task.step, task.brief?.focus, '第' + task.number + '轮'].join(' '),
+      ).includes(words),
+  )
+  const rows = found
+    .filter(({ turn }) => matches(turn, filter.state))
+    .sort(
+      (a, b) =>
+        Number(b.turn.approval) - Number(a.turn.approval) ||
+        Number(b.turn.current) - Number(a.turn.current) ||
+        b.task.updated - a.task.updated,
+    )
+  const active = all.find((r) => r.turn.current)
+  const update = (changes: Partial<HubFilter>) => change({ ...filter, ...changes })
+  function move(e: KeyboardEvent) {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Escape') {
+      update({ query: '' })
+      search.current?.focus()
+      return
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return
+    const options = Array.from(
+      grid.current?.querySelectorAll<HTMLButtonElement>('.hb-entry:not(:disabled)') ?? [],
+    )
+    const current = options.indexOf(document.activeElement as HTMLButtonElement)
+    const next = e.key === 'ArrowDown' ? Math.min(current + 1, options.length - 1) : current - 1
+    e.preventDefault()
+    if (next < 0) search.current?.focus()
+    else options[next]?.focus()
+  }
+  const close = () => {
+    select(undefined)
+    setup(false)
+    clear()
+  }
+  return (
+    <div className="content subpage ct-page hb-page">
+      <header className="ct-hero hb-hero">
+        <div>
+          <span className="eyebrow">
+            <span className="strokes" />
+            MISSION CONTROL
+          </span>
+          <h1>全项目任务台</h1>
+          <span className="ct-note">
+            {members.length} 个项目 · {all.length} 个任务
+          </span>
+        </div>
+        <OrbitPlate />
+        <div className="ct-line">
+          <button className="icon-btn" aria-label="同步任务台" onClick={read} disabled={busy}>
+            <RotateCw size={17} />
+          </button>
+          {local && (
+            <button
+              className="primary"
+              disabled={!fresh || busy}
+              onClick={() => {
+                clear()
+                setup(true)
+              }}
+            >
+              <ShieldCheck size={16} />
+              批量信任项目
+            </button>
+          )}
+        </div>
+      </header>
+      {!review && !batch && error && (
+        <p className="ct-alert" role="alert">
+          <CircleAlert size={16} />
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="ct-receipt" role="status">
+          <Check size={16} />
+          {notice}
+        </p>
+      )}
+      {!data && !error && <Spinner label="正在核对项目信任和任务状态" />}
+      <div className="hb-grid">
+        <section className="hb-main ct-stack" aria-label="跨项目任务">
+          {active && (
+            <button className="hb-current" disabled={busy} onClick={() => open(active.project.id)}>
+              <Radio size={18} />
+              <span>
+                <small>当前接管 · {active.project.name}</small>
+                <b>{active.task.title}</b>
+              </span>
+              <span>查看控制</span>
+              <ArrowRight size={14} />
+            </button>
+          )}
+          <div className="hb-tools">
+            <div className="pk-search">
+              <Search size={16} />
+              <input
+                ref={search}
+                type="search"
+                aria-label="搜索全项目任务"
+                value={filter.query}
+                placeholder="搜索项目、任务或轮次"
+                onKeyDown={move}
+                onChange={(e) => update({ query: e.target.value })}
+              />
+              {filter.query && (
+                <button
+                  className="icon-btn"
+                  aria-label="清空搜索"
+                  onClick={() => {
+                    update({ query: '' })
+                    search.current?.focus()
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+            <Choice title="筛选任务项目" selected={filter.project} select={(id) => update({ project: id })}>
+              <option value="">全部项目</option>
+              {members.map((m) => (
+                <option key={m.project} value={m.project}>
+                  {byId.get(m.project)?.name}
+                </option>
+              ))}
+            </Choice>
+          </div>
+          <div className="hb-tabs" role="group" aria-label="筛选任务状态">
+            {(Object.keys(tabs) as HubFilter['state'][]).map((state) => (
+              <button
+                key={state}
+                aria-label={tabs[state]}
+                aria-pressed={filter.state === state}
+                onClick={() => update({ state })}
+              >
+                {tabs[state]}
+                <small>{found.filter((row) => matches(row.turn, state)).length}</small>
+              </button>
+            ))}
+          </div>
+          <div className="hb-tasks" ref={grid} onKeyDown={move}>
+            {rows.map((row) => {
+              const { task, turn, member, project } = row
+              const interrupted = turn.state === 'interrupted'
+              const action = !local && turn.selectable && !!member.ticket
+              const label = action
+                ? interrupted
+                  ? '定位原对话'
+                  : turn.current
+                    ? '重新定位'
+                    : '接管任务'
+                : local
+                  ? '项目控制'
+                  : turn.current
+                    ? '查看控制'
+                    : '查看项目'
+              const progress = task.brief
+              return (
+                <article
+                  key={task.id}
+                  className="ct-panel hb-card"
+                  data-tone={turn.approval ? 'ask' : interrupted ? 'wait' : 'run'}
+                >
+                  <div className="ct-between">
+                    <span className="hb-project">
+                      <ProjectMark project={project} />
+                      {project.name}
+                    </span>
+                    <span className="hb-state">
+                      {turn.approval ? '待审批' : interrupted ? '已中断' : '进行中'}
+                    </span>
+                  </div>
+                  <h2>{task.title}</h2>
+                  <p className="ct-note">{task.step || progress?.focus || task.summary}</p>
+                  {progress && progress.total > 0 && (
+                    <progress value={progress.completed} max={progress.total} aria-label="本轮进度" />
+                  )}
+                  <div className="ct-between hb-foot">
+                    <span className="ct-meta">
+                      <Clock3 size={13} />第 {task.number} 轮 · {when(task.updated)}
+                    </span>
+                    <button
+                      className={'hb-entry ' + (action ? 'primary' : 'secondary')}
+                      disabled={busy || !fresh}
+                      aria-label={label + ' · ' + task.title}
+                      onClick={() => {
+                        clear()
+                        if (action) select(row)
+                        else open(project.id)
+                      }}
+                    >
+                      {label}
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+          {data && !rows.length && (
+            <section className="ct-panel hb-empty">
+              <Layers3 size={28} />
+              <h2>暂无匹配任务</h2>
+              <p className="ct-note">
+                {all.length
+                  ? '调整项目或任务状态，或清空搜索。'
+                  : '在电脑 Codex 中打开项目并开始任务，稍后在这里查看。'}
+              </p>
+              {!!all.length && (
+                <button
+                  className="secondary"
+                  onClick={() => change({ state: 'all', project: '', query: '' })}
+                >
+                  重置筛选
+                </button>
+              )}
+            </section>
+          )}
+        </section>
+        <aside className="ct-panel hb-rail">
+          <h2>
+            <MonitorSmartphone size={18} />
+            单项目控制
+          </h2>
+          <Choice
+            title="切换控制项目"
+            locked={busy}
+            selected=""
+            select={(id) => {
+              if (id) open(id)
+            }}
+          >
+            <option value="">选择项目进入控制页</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Choice>
+          {members.map((m) => {
+            const p = byId.get(m.project)!
+            return (
+              <button key={p.id} className="hb-member" disabled={busy} onClick={() => open(p.id)}>
+                <ProjectMark project={p} />
+                <span>
+                  <b>{p.name}</b>
+                  <small>
+                    {m.reason || (m.until ? '到期 · ' + fullDate(m.until) : m.tasks.length + ' 个任务')}
+                  </small>
+                </span>
+                <small>{modes[m.mode]}</small>
+              </button>
+            )
+          })}
+          <p className="ct-note">
+            <LockKeyhole size={14} />
+            {local
+              ? '仅为已批准的手机添加项目信任。'
+              : '浏览不会自动接管任务。进入单项目控制页后，沿用该项目的自动接管设置。'}
+          </p>
+        </aside>
+      </div>
+      {batch && data && local && (
+        <BatchGrant gate={gate} data={data} projects={byId} close={() => setup(false)} />
+      )}
+      {review && data && !local && (
+        <Switch
+          gate={gate}
+          row={review}
+          data={data}
+          close={close}
+          active={active}
+          sourceProject={byId.get(data.activeProject)}
+          latestTask={tasks.get(review.task.id)}
+        />
+      )}
+    </div>
+  )
+}
+
+function Switch({
+  latestTask,
+  sourceProject,
+  gate,
+  row,
+  data,
+  close,
+  active,
+}: {
+  gate: Gate
+  row: Row
+  data: Hub
+  close: () => void
+  active?: Row
+  sourceProject?: Project
+  latestTask?: Task
+}) {
+  const { task, project, member, turn } = row
+  const latest = data.projects.find((m) => m.project === project.id)
+  const valid =
+    gate.fresh &&
+    row.source === sourceOf(data) &&
+    latestTask?.project === project.id &&
+    latestTask.title === task.title &&
+    latestTask.state === turn.state &&
+    !latestTask.archived &&
+    latestTask.number === task.number &&
+    latest?.ticket === member.ticket &&
+    latest.tasks.some((t) => t.task === task.id && t.state === turn.state && t.selectable)
+  const paused = turn.state === 'interrupted'
+  const title = paused ? '定位已中断的任务' : '确认接管任务'
+  return (
+    <Sheet
+      title={title}
+      icon={MonitorSmartphone}
+      busy={gate.busy}
+      close={close}
+      error={gate.error}
+      footer={
+        <>
+          <button className="secondary" disabled={gate.busy} onClick={close}>
+            返回
+          </button>
+          {valid && (
+            <button className="primary" disabled={gate.busy} onClick={() => void gate.submit(row)}>
+              {paused ? '确认定位' : '确认接管'}
+            </button>
+          )}
+        </>
+      }
+    >
+      {!valid ? (
+        <p role="alert">任务或授权已变化，请返回重新核对。</p>
+      ) : (
+        <>
+          <div className="ct-route">
+            <ProjectMark project={project} />
+            <strong>
+              {project.name} · 第 {task.number} 轮
+            </strong>
+          </div>
+          <div className="pk-preview pk-selected">
+            <strong>{task.title}</strong>
+            <p className="ct-note">{task.step || task.brief?.focus || task.summary}</p>
+          </div>
+          {active && active.task.id !== task.id ? (
+            <p>
+              将从「{active.project.name}」的「{active.task.title}」切换到所选任务。
+              {active.turn.state === 'interrupted' ? '原任务会保持中断。' : '原任务不会暂停。'}
+              {active.project.id !== project.id && '原项目的本次手机控制将结束。'}
+            </p>
+          ) : data.activeProject && data.activeProject !== project.id ? (
+            <p>切换后将结束「{sourceProject?.name || '原项目'}」的本次手机控制。原任务执行状态不变。</p>
+          ) : data.activeTask && data.activeTask !== task.id ? (
+            <p>切换到所选任务时，原任务执行状态不变。</p>
+          ) : (
+            data.activeTask === task.id && <p>重新定位当前对话并核对原轮次。</p>
+          )}
+          {paused && (
+            <div className="ct-alert">
+              <CircleAlert size={16} />
+              只定位原对话，不会恢复执行。核对完成后，需另外提交恢复指令才能开启新一轮。
+            </div>
+          )}
+          <div className="dt-lock">
+            <LockKeyhole size={17} />
+            <div>
+              <b>仅锁屏时自动定位</b>
+              <p>按需展开并切换窗口，不会解锁 Windows。解锁后窗口内容可能直接可见。</p>
+            </div>
+          </div>
+          <p className="ct-note">操作沿用桌面权限，可能包含完全访问。不会自动发送指令或处理审批。</p>
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+function BatchGrant({
+  gate,
+  data,
+  projects,
+  close,
+}: {
+  gate: Gate
+  data: Hub
+  projects: Map<string, Project>
+  close: () => void
+}) {
+  const [device, pick] = useState('')
+  const [scope, include] = useState<string[]>([])
+  const [days, duration] = useState(30)
+  const [rights, grant] = useState<Right[]>([])
+  const [review, verify] = useState<Batch>()
+  const available = data.projects
+    .filter((m) => m.mode === 'available' && projects.has(m.project))
+    .map((m) => m.project)
+  const peer = data.devices.find((d) => d.id === device)
+  const allowed =
+    gate.fresh &&
+    !!peer &&
+    !!data.setup &&
+    rights.includes('execute') &&
+    scope.length > 0 &&
+    scope.length <= data.free &&
+    scope.every((id) => available.includes(id)) &&
+    (!review || review.ticket === data.setup)
+  const all = scope.length === Math.min(data.free, available.length)
+  const submit = async () => {
+    if (!allowed || gate.busy) return
+    if (!review) {
+      gate.clear()
+      verify({ ticket: data.setup, projects: scope, device, days, rights, confirm: true })
+      return
+    }
+    if (await gate.submit(review)) close()
+  }
+  return (
+    <Sheet
+      title={review ? '核对项目信任' : '批量信任项目'}
+      icon={ShieldCheck}
+      busy={gate.busy}
+      wide
+      close={close}
+      error={gate.error}
+      footer={
+        <>
+          <button
+            className="secondary"
+            disabled={gate.busy}
+            onClick={() => {
+              if (review) {
+                gate.clear()
+                verify(undefined)
+              } else close()
+            }}
+          >
+            {review ? '返回修改' : '取消'}
+          </button>
+          <button className="primary" disabled={gate.busy || !allowed} onClick={submit}>
+            {review ? '确认批量信任' : '核对设置'}
+          </button>
+        </>
+      }
+    >
+      {review ? (
+        !allowed ? (
+          <p role="alert">项目范围、设备或授权已变化，请返回重新核对。</p>
+        ) : (
+          <>
+            <div className="dt-device ct-stack">
+              <div className="ct-between">
+                <b className="ct-line">
+                  <Smartphone size={17} />
+                  {peer?.name || peer?.os}
+                </b>
+                <b>
+                  {days} 天 · {scope.length} 个项目
+                </b>
+              </div>
+              <div className="ct-pills">
+                {rights.map((r) => (
+                  <span key={r}>
+                    <Check size={13} />
+                    {desktopRights[r]}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="hb-scope">
+              {scope.map((id) => (
+                <div className="ct-route" key={id}>
+                  <ProjectMark project={projects.get(id)!} />
+                  <strong>{projects.get(id)?.name}</strong>
+                </div>
+              ))}
+            </div>
+            <p>
+              这台手机可选择上述项目的桌面任务，也可在 Windows 锁屏时接管。每次最多 8
+              小时。不会自动打开任务或批准请求。
+            </p>
+            <div className="ct-alert">
+              <CircleAlert size={16} />
+              桌面操作沿用当前权限，可能包括完全访问。请只信任本人保管的设备。
+            </div>
+          </>
+        )
+      ) : (
+        <>
+          {!data.devices.length ? (
+            <p className="ct-alert">请先在「手机访问」批准设备。</p>
+          ) : (
+            <Choice title="选择已批准的手机" label="选择已批准的手机" selected={device} select={pick}>
+              <option value="">请选择设备</option>
+              {data.devices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} · {d.os}
+                </option>
+              ))}
+            </Choice>
+          )}
+          <div className="ct-between">
+            <b>项目范围 · 已选 {scope.length}</b>
+            <button
+              className="text-link"
+              disabled={!available.length || !data.free}
+              onClick={() => include(all ? [] : available.slice(0, data.free))}
+            >
+              {all
+                ? '取消全选'
+                : available.length > data.free
+                  ? '选择前 ' + data.free + ' 项'
+                  : '全选可用项目'}
+            </button>
+          </div>
+          {!available.length || !data.free ? (
+            <p className="ct-note">暂无可添加项目，请检查已有信任和剩余名额。</p>
+          ) : (
+            <div className="hb-scope">
+              {available.map((id) => (
+                <label key={id} className="ct-check">
+                  <input
+                    type="checkbox"
+                    checked={scope.includes(id)}
+                    disabled={!scope.includes(id) && scope.length >= data.free}
+                    onChange={(e) =>
+                      include(e.target.checked ? [...scope, id] : scope.filter((v) => v !== id))
+                    }
+                  />
+                  <ProjectMark project={projects.get(id)!} />
+                  {projects.get(id)?.name}
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="ct-between">
+            <b>手机权限</b>
+            <span className="ct-muted">所有选中项目采用相同权限</span>
+          </div>
+          <div className="hb-permissions">
+            {(['execute', 'interrupt', 'approve'] as Right[]).map((r) => (
+              <label className="ct-check" key={r}>
+                <input
+                  type="checkbox"
+                  checked={rights.includes(r)}
+                  onChange={(e) => grant(e.target.checked ? [...rights, r] : rights.filter((v) => v !== r))}
+                />
+                <span>
+                  <b>{r === 'execute' ? '执行 · 必选' : desktopRights[r]}</b>
+                  <small>
+                    {r === 'execute'
+                      ? '选择、追加与恢复'
+                      : r === 'interrupt'
+                        ? '允许中断本轮'
+                        : '仅处理单次请求'}
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="ct-between">
+            <b>信任时长</b>
+            <div className="dt-days">
+              {[30, 90].map((n) => (
+                <button className="secondary" aria-pressed={days === n} key={n} onClick={() => duration(n)}>
+                  {n} 天
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="ct-note">
+            仅添加未信任的项目，已有授权保持不变。包含手机选任务和锁屏接管。自动接管需在各项目单独开启。
+          </p>
+        </>
+      )}
+    </Sheet>
+  )
+}

@@ -138,12 +138,11 @@ class Adapter:
         if head["state"] not in ("inProgress", "interrupted"):
             return {"code": "stale"}
         screen = self._call(head, "check")
-        # Older helpers can still offer manual navigation. A partial or stale
-        # source-page proof must never upgrade that offer to automatic selection.
+        # Selection only changes the visible conversation. The source proof
+        # must be complete for either target state, independently of recovery.
         if "canLocate" in screen or "locateKey" in screen:
             if not (
                 self.allow_locked
-                and head["state"] == "inProgress"
                 and screen.get("code") == "target"
                 and screen.get("locked") is True
                 and screen.get("canLocate") is True
@@ -185,6 +184,18 @@ class Adapter:
             ):
                 return False
         elif screen["code"] != "ok" or action not in ("steer", "suspend", "recover", "accept", "decline"):
+            return False
+        elif head["state"] == "interrupted":
+            if (
+                action != "recover"
+                or screen.get("recover") is not True
+                or screen.get("approval")
+                or screen.get("request")
+                or not isinstance(text, str)
+                or not text.strip()
+            ):
+                return False
+        elif action == "recover":
             return False
         result = self._call(
             head,

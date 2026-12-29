@@ -125,7 +125,7 @@ class Desktop:
         self.disconnect()
 
     def disconnect(self):
-        self.control.picker.offers.clear()
+        self.control.picker.clear()
         if self.session:
             self.session.wake.set()
         self.session = None
@@ -159,7 +159,7 @@ class Desktop:
         row = Binding(self, spec, lease)
         row.mobile = mobile
         if picking:
-            row.route = Route(row)
+            row.route = Route(row, interrupted=spec.get("interrupted", False))
         worker = threading.Thread(target=row.run, name="orbit-desktop", daemon=True)
         # Start under Control.lock. The new worker checks binding and takes the
         # shared desktop mutex before reading or operating on the window.
@@ -181,7 +181,7 @@ class Desktop:
         if row and row.task == task:
             # Preserve a PC-owned binding, original window anchor and approval history.
             row.permission_changed()
-            row.route = Route(row)
+            row.route = Route(row, interrupted=spec.get("interrupted", False))
             row.receipt = None
         else:
             self._bind(spec, lease, mobile=True, picking=True)
@@ -349,7 +349,7 @@ class Binding:
 
     def permission_changed(self):
         self.route = None
-        self.c.picker.offers.clear()
+        self.c.picker.clear()
         # Permission epochs keep a revoked confirmation invalid even after a new opt-in.
         self.permission = object()
         self.mark = None
@@ -543,6 +543,8 @@ class Binding:
         deadline = time.monotonic() + 9
         while valid() and time.monotonic() < deadline:
             head = adapter.read()
+            if route and head["state"] != route.expected:
+                return None
             same = head["task"] == before["task"]
             if kind == "steer" and same and head["messages"][len(before["messages"]) :] == (text,):
                 return head
@@ -691,7 +693,7 @@ class Binding:
                                 elif (
                                     self.route
                                     and self.route.phase == "ready"
-                                    and self.data["state"] != "ready"
+                                    and self.data["state"] not in ("ready", "paused")
                                 ):
                                     self.route = None
                                 if self.data["state"] == "ended":

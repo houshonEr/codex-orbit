@@ -250,6 +250,33 @@ class Remote:
                 raise RemoteDenied()
             self.settings.change_trust(grant.principal, project, previous, replacement)
 
+    def device_scope(self, principal, devices):
+        with self._mutex:
+            scope = self.accounts.current()
+            if not scope or scope.principal != principal:
+                raise RemoteDenied()
+            modes = self._active(scope)
+            return tuple(
+                sorted(
+                    (
+                        item["id"],
+                        item["name"],
+                        item["os"],
+                        modes.get(item["id"]),
+                        self._versions.get(item["id"], 0),
+                    )
+                    for item in devices
+                )
+            )
+
+    def bind_projects(self, grant: Grant, expected, additions):
+        with self._mutex:
+            if not self._valid(grant) or any(
+                rule.device != grant.device or rule.mode != grant.mode for rule in additions.values()
+            ):
+                raise RemoteDenied()
+            self.settings.add_trust(grant.principal, expected, additions)
+
     def valid_grant(self, grant: Grant) -> bool:
         with self._mutex:
             return self._valid(grant)

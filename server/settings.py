@@ -18,7 +18,7 @@ REMOTE_MODES = frozenset({"device", "chatgpt"})
 
 
 DAY = 86_400_000
-MAX_TRUST = 12
+MAX_TRUST = 256
 RIGHTS = frozenset({"execute", "interrupt", "approve"})
 
 
@@ -141,7 +141,7 @@ class Settings:
         self._trust = {}
         self.failed = False
         try:
-            if not current or current[1] > 16384:
+            if not current or current[1] > 256 * 1024:
                 raise ValueError
             data = json.loads(self.path.read_text(encoding="utf8"))
             if (
@@ -274,8 +274,30 @@ class Settings:
                     raise ValueError("设备验证已变化，请重新核对。")
                 rules[project] = replacement
                 if len(rules) > MAX_TRUST:
-                    raise ValueError("最多可记住 12 个项目，请先撤销不再使用的设备信任。")
+                    raise ValueError(f"最多可记住 {MAX_TRUST} 个项目，请先撤销不再使用的设备信任。")
             self._commit(True, owner, self._devices, rules)
+
+    def add_trust(self, owner, expected, additions):
+        """Publish one reviewed batch, without overwriting another project's policy."""
+        with self._lock:
+            rules = self.trusted(owner)
+            if (
+                not self._linked
+                or not owner
+                or owner != self._owner
+                or rules != expected
+                or not additions
+                or len(rules) + len(additions) > MAX_TRUST
+                or any(
+                    project in rules
+                    or not ID.fullmatch(project)
+                    or not rule.active()
+                    or self._devices.get(rule.device) != rule.mode
+                    for project, rule in additions.items()
+                )
+            ):
+                raise ValueError("信任范围或设备已变化，请重新核对。")
+            self._commit(True, owner, self._devices, rules | additions)
 
     def _except_device(self, owner, device):
         if self._owner != owner:

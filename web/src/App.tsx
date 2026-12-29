@@ -949,7 +949,13 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       auto={auto}
     >
       <CommandContext.Provider
-        value={{ open: actions.control, projects: commands.projects, local: !isMobile, board }}
+        value={{
+          open: actions.control,
+          projects: commands.projects,
+          hub: commands.hub,
+          local: !isMobile,
+          board,
+        }}
       >
         {dashboard}
       </CommandContext.Provider>

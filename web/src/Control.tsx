@@ -18,6 +18,7 @@ import {
   History,
   Inbox,
   ListOrdered,
+  LayoutGrid,
   LockKeyhole,
   MessageSquarePlus,
   Monitor,
@@ -51,6 +52,7 @@ import {
   type Right,
   type ControlSeed,
   type Question,
+  type Status,
 } from './controlState'
 import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ControlForm } from './ControlForm'
@@ -61,6 +63,7 @@ import { TerminalCard, MessagePermission, ResumePoint } from './LiveTools'
 import { DesktopCard, DesktopPermission, MobileCodex, OfficialGuide } from './Desktop'
 import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 import { DesktopPicker, canPick } from './DesktopPicker'
+import { ControlHub, type HubFilter } from './ControlHub'
 
 export type { ControlSeed } from './controlState'
 
@@ -77,6 +80,17 @@ export default function Control(props: Props) {
   const route = useContext(CommandContext)
   const trusted = route?.projects.filter((p) => p.trusted) ?? []
   const projects = props.board.projects.filter((p) => p.id !== 'unassigned')
+  const [hub, showHub] = useState(
+    () =>
+      !!(
+        route?.hub &&
+        !props.local &&
+        props.seed.suggested &&
+        !(trusted.length === 1 && trusted[0].automatic)
+      ),
+  )
+  const [received, receive] = useState<Status>()
+  const [filters, change] = useState<HubFilter>({ project: '', query: '', state: 'all' })
   const [seed, open] = useState<ControlSeed>(() => ({
     ...props.seed,
     project:
@@ -87,6 +101,22 @@ export default function Control(props: Props) {
       projects[0]?.id,
   }))
   const project = projects.find((p) => p.id === seed.project)
+  if (hub && route?.hub)
+    return (
+      <ControlHub
+        board={props.board}
+        local={props.local}
+        filter={filters}
+        change={change}
+        onChange={props.onChange}
+        open={(id, result) => {
+          open({ project: id })
+          receive(result)
+          showHub(false)
+          window.scrollTo(0, 0)
+        }}
+      />
+    )
   if (!props.local && seed.suggested && trusted.length > 1 && trusted.some((p) => p.automatic))
     return (
       <div className="content subpage ct-page">
@@ -129,19 +159,37 @@ export default function Control(props: Props) {
         {...props}
         project={project}
         seed={seed}
-        choose={(id, compose = false) => open({ project: id, compose })}
+        received={received}
+        dashboard={
+          route?.hub
+            ? () => {
+                receive(undefined)
+                showHub(true)
+                window.scrollTo(0, 0)
+              }
+            : undefined
+        }
+        choose={(id, compose = false) => {
+          receive(undefined)
+          open({ project: id, compose })
+        }}
       />
     </div>
   )
 }
 
-type Current = Props & { project: Project; choose: (id: string, compose?: boolean) => void }
+type Current = Props & {
+  project: Project
+  choose: (id: string, compose?: boolean) => void
+  received?: Status
+  dashboard?: () => void
+}
 function ControlProject(props: Current) {
   const { project, local, onChange, refresh } = props
   const route = useContext(CommandContext)
   const selected =
     !props.seed.suggested || !!route?.projects.some((p) => p.trusted && p.project === project.id)
-  const control = useControl(project.id, local, onChange, refresh, selected)
+  const control = useControl(project.id, local, onChange, refresh, selected, props.received)
   const { status, offline, read } = control
   if (!status)
     return offline ? (
@@ -157,7 +205,16 @@ function ControlProject(props: Current) {
   return <Console key={status.channel} {...props} gate={{ ...control, status }} />
 }
 
-function Console({ gate, project, board, actions, seed, local, choose }: Current & { gate: Gate }) {
+function Console({
+  gate,
+  project,
+  board,
+  actions,
+  seed,
+  local,
+  choose,
+  dashboard,
+}: Current & { gate: Gate }) {
   const { enabled, status, busy, notice, error, clear, can, time, desktop } = gate
   const limited = !local && status.resumed
   const trusted = trustedPhone(gate)
@@ -259,6 +316,12 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
         </div>
       </header>
       <div className="ct-toolbar">
+        {dashboard && (
+          <button className="secondary hb-back" disabled={busy} onClick={dashboard}>
+            <LayoutGrid size={15} />
+            全项目任务台
+          </button>
+        )}
         <Choice
           title="切换控制项目"
           selected={project.id}

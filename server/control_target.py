@@ -88,7 +88,7 @@ def _attachment(view, project, token, upload):
     return _image(raw, match[1]), "上传参考图"
 
 
-def _target(app, scope, view, project, mode, task):
+def _target(app, scope, view, project, mode, task, *, interrupted=False):
     if (
         not scope
         or not scope.principal
@@ -124,7 +124,7 @@ def _target(app, scope, view, project, mode, task):
         thread = detail["thread"]
         turns = [t for t in view.manifest["tasks"] if t["thread"] == thread]
         if mode == "attach":
-            if not turns or detail["state"] != "running":
+            if not turns or detail["state"] != ("interrupted" if interrupted else "running"):
                 raise ValueError("本轮已结束，请重新查看电脑进度。")
         elif not turns or any(t["state"] == "running" for t in turns):
             raise ValueError("该对话还在执行。请在原客户端处理，或到控制中心查看已接入的任务。")
@@ -148,8 +148,10 @@ def _target(app, scope, view, project, mode, task):
     )
 
 
-def live_target(app, scope, view, project, task):
-    spec = _target(app, scope, view, project, "attach", task)
+def live_target(app, scope, view, project, task, *, interrupted=False):
+    spec = _target(app, scope, view, project, "attach", task, interrupted=interrupted)
+    if interrupted:
+        spec["interrupted"] = True
     return dict(
         **spec,
         title=shorten(clean(view.details[task]["title"]), 70),

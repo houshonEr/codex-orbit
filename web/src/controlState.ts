@@ -211,10 +211,11 @@ export function useControl(
   onChange: () => void,
   refresh: () => Promise<void>,
   selected: boolean,
+  received?: Status,
 ) {
   const { api, view } = useFeed()
   const scope = view + ':' + project
-  const [status, accept] = useState<Status>()
+  const [status, accept] = useState<Status | undefined>(received)
   const [busy, lock] = useState(false)
   const [notice, tell] = useState('')
   const [error, fail] = useState('')
@@ -224,8 +225,8 @@ export function useControl(
   const foreground = useRef(0)
   const fresh = useRef(false)
   const conflict = useRef<AutoAccess | null>(null)
-  const [time, tick] = useState(Date.now)
-  const previous = useRef<Status | undefined>(undefined)
+  const [time, tick] = useState(() => received?.serverTime ?? Date.now())
+  const previous = useRef<Status | undefined>(received)
   const clock = useRef(0)
   const reads = useRef(false)
   const writes = useRef(false)

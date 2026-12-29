@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -23,30 +23,35 @@ async function check(page, label, scope = page) {
   const trustShot = label?.endsWith('170')
   const automaticShot = label?.endsWith('180')
   const pickerShot = label?.endsWith('190')
+  const hubShot = label?.endsWith('200')
   if (
     label &&
-    (pickerShot
-      ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
-      : automaticShot
-        ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
-        : trustShot
-          ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
-          : lockShot
-            ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
-            : process.env.ORBIT_PROJECT_SHOTS === '1' ||
-              (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+    (hubShot
+      ? ['1', label].includes(process.env.ORBIT_200_SHOTS)
+      : pickerShot
+        ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
+        : automaticShot
+          ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
+          : trustShot
+            ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
+            : lockShot
+              ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
+              : process.env.ORBIT_PROJECT_SHOTS === '1' ||
+                (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
   ) {
-    const dir = pickerShot
-      ? '.local/v190'
-      : automaticShot
-        ? '.local/v180'
-        : trustShot
-          ? '.local/v170'
-          : lockShot
-            ? '.local/v160'
-            : current
-              ? '.local/v150'
-              : '.local/v140'
+    const dir = hubShot
+      ? '.local/v200'
+      : pickerShot
+        ? '.local/v190'
+        : automaticShot
+          ? '.local/v180'
+          : trustShot
+            ? '.local/v170'
+            : lockShot
+              ? '.local/v160'
+              : current
+                ? '.local/v150'
+                : '.local/v140'
     await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
@@ -55,7 +60,7 @@ async function check(page, label, scope = page) {
         dir +
           '/' +
           label +
-          (current || lockShot || trustShot || automaticShot || pickerShot ? '' : '140') +
+          (current || lockShot || trustShot || automaticShot || pickerShot || hubShot ? '' : '140') +
           '.webp',
       )
   }
@@ -1330,5 +1335,284 @@ await fixture(async ({ pc, phone, call }) => {
   await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
   console.log(
     '✓ trusted task picker, keyboard, stale and lost delivery, same-turn locate, cross-project selection, PC progress and dark layouts',
+  )
+}, 'control')
+
+// Synthetic hub with a current approval, running and interrupted desktop turns.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const projects = ['星图工作室', '潮汐观测站', '微型博物馆'].map(
+    (name) => board.projects.find((p) => p.name === name).id,
+  )
+  const [sky, sea, museum] = projects
+  const baseline = await call('control/status', { project: sky })
+  const source = board.tasks.find((t) => t.project === sky && t.state === 'running')
+  const now = Date.now()
+  const sample = (project, n, title, step, state = 'running') => ({
+    ...source,
+    id: 'demo-turn-' + n,
+    thread: 'example-' + n,
+    project,
+    title,
+    step,
+    state,
+    number: n,
+    updated: now - n * 30000,
+    brief: { completed: (n % 4) + 1, total: 5, focus: step, stage: '执行中' },
+  })
+  const stopped = sample(sea, 3, '恢复潮汐图的夜间标尺', '已完成标尺布局，待检查月相注释。', 'interrupted')
+  const art = sample(museum, 4, '整理展厅的藏品索引', '正在核对展签编号与缩略图顺序。')
+  const extras = [
+    stopped,
+    art,
+    sample(sea, 2, '生成沿岸观测周报', '对齐七日潮高趋势与观测时间。'),
+    sample(sky, 8, '统一星座图例与导出配色', '正在调整暗色背景下的图例对比度。'),
+    sample(museum, 5, '优化票根的打印尺寸', '已生成首版预览，待核对安全边距。', 'interrupted'),
+  ]
+  const tasks = [source, ...extras]
+  const rights = ['execute', 'interrupt', 'approve']
+  let current = source
+  let cycle = 30
+  let enrolled = false
+  let dropped = false
+  let lostRead = false
+  let noCurrentTask = false
+  let reads = 0
+  const sent = []
+  const ticket = () => cycle.toString(16).padStart(32, '0')
+  const until = now + 120 * 60000
+  const hub = (local) => ({
+    local,
+    activeProject: current.project,
+    activeTask: noCurrentTask ? '' : current.id,
+    devices: local ? baseline.devices : [],
+    setup: local ? ticket() : '',
+    free: local ? 10 : 0,
+    projects: projects.map((project) => ({
+      project,
+      rights,
+      until: local && !enrolled && project !== current.project ? 0 : now + 30 * 86400000,
+      mode: project === current.project ? 'active' : local && !enrolled ? 'available' : 'trusted',
+      reason: '',
+      tasks: tasks
+        .filter((t) => t.project === project)
+        .map((t) => ({
+          task: t.id,
+          state: t.state,
+          current: !noCurrentTask && t === current,
+          approval: t === source && t === current,
+          selectable: !local && t !== current,
+        })),
+      ticket: local ? '' : ticket(),
+    })),
+  })
+  const status = (project, local) => {
+    const active = project === current.project
+    const interrupted = current.state === 'interrupted'
+    return {
+      ...baseline,
+      project,
+      local,
+      enabled: active,
+      resumed: active,
+      rights,
+      serverTime: Date.now(),
+      channel: 'example-hub',
+      until,
+      rev: 'example-' + cycle,
+      devices: local ? baseline.devices : [],
+      device: local ? baseline.devices[0].id : '',
+      trust: { id: 'project-rule', project, rights, device: '', until: now + 30 * 86400000 },
+      pick: active
+        ? { phase: 'ready', target: current.id, tasks: [], ticket: '', fromProject: '', fromTask: '' }
+        : null,
+      desktop: active
+        ? {
+            state: interrupted ? 'paused' : 'ready',
+            task: current.id,
+            token: 'selected-turn',
+            mobile: true,
+            selectable: true,
+            supported: true,
+            condition: 'locked',
+            lockReady: true,
+            lockAccess: true,
+            capabilities: interrupted ? ['recover'] : current === source ? ['approve'] : ['steer', 'suspend'],
+            approval: current === source ? { id: 'demo', detail: '核对星图图例间距' } : null,
+          }
+        : null,
+    }
+  }
+  async function setup(page, local) {
+    await page.route('**/api/board*', async (route) => {
+      const headers = route.request().headers()
+      delete headers['if-none-match']
+      delete headers['x-orbit-delta']
+      const response = await route.fetch({ headers })
+      if (response.status() !== 200) return route.fallback()
+      const value = await response.json()
+      return route.fulfill({ response, json: { ...value, tasks: [...extras, ...value.tasks] } })
+    })
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request()
+      const op = req.url().split('/api/control/')[1]
+      const fields = req.postDataJSON()
+      if (op === 'summary')
+        return route.fulfill({
+          json: {
+            hub: local,
+            projects: projects.map((project) => ({
+              project,
+              hub: !local,
+              enabled: project === current.project,
+              trusted: true,
+              automatic: true,
+              waiting: 0,
+              queued: 0,
+              running: 1,
+              canExecute: false,
+              rev: String(cycle),
+            })),
+          },
+        })
+      if (op === 'status') return route.fulfill({ json: status(fields.project, local) })
+      if (op === 'hub') {
+        reads++
+        assert.deepEqual(fields, {})
+        if (lostRead && !local) return route.abort()
+        return route.fulfill({ json: hub(local) })
+      }
+      sent.push({ op, fields, local, ticket: ticket() })
+      cycle++
+      if (op === 'trust/batch' && local) {
+        enrolled = true
+        return route.fulfill({ json: hub(true) })
+      }
+      if (dropped && !local) lostRead = true
+      if (op !== 'trust/switch' || local || dropped) return route.abort()
+      current = tasks.find((t) => t.id === fields.task)
+      return route.fulfill({ json: status(fields.project, false) })
+    })
+    await page.reload()
+    await page
+      .locator(local ? '.main-nav' : '.mobile-nav')
+      .getByText(local ? '远程控制' : '控制', { exact: true })
+      .click()
+    if (local) await button(page, '全项目任务台').click()
+    await page.locator('.hb-card').first().waitFor()
+  }
+  await setup(pc, true)
+  await setup(mobile, false)
+  await pc.setViewportSize({ width: 1440, height: 1160 })
+  await mobile.setViewportSize({ width: 390, height: 878 })
+  await check(pc, 'hubwide200')
+  await check(mobile, 'hubtasks200')
+  lostRead = true
+  await button(mobile, '同步任务台').click()
+  await mobile.getByText(/暂时无法同步任务台/).waitFor()
+  lostRead = false
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await mobile.getByText(/暂时无法同步任务台/).waitFor({ state: 'detached' })
+  await mobile.locator('.hb-current').click()
+  await button(mobile, '核对并批准').waitFor()
+  await button(mobile, '全项目任务台').click()
+  await mobile.locator('.hb-card').first().waitFor()
+  assert.equal(sent.length, 0)
+  assert.equal(await button(mobile, '批量信任项目').count(), 0)
+  await button(pc, '批量信任项目').click()
+  const batch = sheet(pc, '批量信任项目')
+  assert.equal(await batch.locator('input:checked').count(), 0)
+  await batch.getByLabel('选择已批准的手机').selectOption({ index: 1 })
+  await button(batch, '全选可用项目').click()
+  assert.equal(await batch.locator('.hb-scope input:checked').count(), 2)
+  assert.equal(await button(batch, '核对设置').isDisabled(), true)
+  await batch.getByLabel(/执行 · 必选/).check()
+  await batch.getByLabel(/允许中断本轮/).check()
+  await batch.getByLabel(/仅处理单次请求/).check()
+  await button(batch, '90 天').click()
+  await check(pc, 'hubgrant200', batch)
+  await button(batch, '核对设置').click()
+  assert.equal(sent.length, 0)
+  await button(sheet(pc, '核对项目信任'), '确认批量信任').click()
+  await pc.getByText(/已为 2 个项目设置/).waitFor()
+  assert.deepEqual(sent[0].fields, {
+    ticket: sent[0].ticket,
+    projects: [sea, museum],
+    device: baseline.devices[0].id,
+    rights,
+    days: 90,
+    confirm: true,
+  })
+  await button(mobile, '待审批').click()
+  assert.equal(await mobile.locator('.hb-card').count(), 1)
+  await button(mobile, '进行中').click()
+  assert.equal(await mobile.locator('.hb-card').count(), 4)
+  await button(mobile, '已中断').click()
+  assert.equal(await mobile.locator('.hb-card').count(), 2)
+  await mobile.locator('.theme-btn').click()
+  await check(mobile, 'hubfilter200')
+  const search = mobile.getByLabel('搜索全项目任务')
+  await search.fill('潮汐')
+  await search.press('ArrowDown')
+  await mobile.keyboard.press('Enter')
+  const review = sheet(mobile, '定位已中断的任务')
+  await review.getByText(/不会恢复执行/).waitFor()
+  await check(mobile, 'hubselect200')
+  assert.equal(sent.length, 1)
+  cycle++
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await review.getByText(/任务或授权已变化/).waitFor()
+  await mobile.keyboard.press('Escape')
+  await mobile.locator('.theme-btn').click()
+  await mobile.setViewportSize({ width: 390, height: 954 })
+  const choose = async () => {
+    await mobile.locator('.hb-entry').first().click()
+    await button(review, '确认定位').click()
+  }
+  await choose()
+  await button(mobile, '恢复任务').waitFor()
+  await check(mobile, 'hubresume200')
+  assert.deepEqual(sent[1].fields, { project: sea, task: stopped.id, ticket: sent[1].ticket, confirm: true })
+  assert.equal(sent.length, 2)
+  const idleReads = reads
+  await button(mobile, '全项目任务台').click()
+  await mobile.locator('.hb-card').first().waitFor()
+  assert.ok(reads > idleReads)
+  await button(mobile, '全部').click()
+  await search.fill('藏品')
+  for (const width of [320, 360, 430, 768, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  dropped = true
+  await mobile.locator('.hb-entry').first().click()
+  await button(sheet(mobile, '确认接管任务'), '确认接管').click()
+  await mobile.getByText(/未收到回执/).waitFor()
+  lostRead = false
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await mobile.getByText(/未收到回执/).waitFor()
+  assert.equal(sent.length, 3)
+  await button(sheet(mobile, '确认接管任务'), '返回').click()
+  dropped = false
+  noCurrentTask = true
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await mobile.locator('.hb-current').waitFor({ state: 'detached' })
+  await mobile.locator('.hb-entry').first().click()
+  await sheet(mobile, '确认接管任务')
+    .getByText(/切换后将结束「潮汐观测站」/)
+    .waitFor()
+  noCurrentTask = false
+  await button(sheet(mobile, '确认接管任务'), '确认接管').click()
+  await button(mobile, '追加指令').waitFor()
+  await button(mobile, '暂停任务').waitFor()
+  assert.equal(current.id, art.id)
+  assert.deepEqual(
+    sent.map((s) => s.op),
+    ['trust/batch', 'trust/switch', 'trust/switch', 'trust/switch'],
+  )
+  await Promise.all([mobile, pc].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ hub aggregation, batch scope, current approval, interrupted switch, lost reply, filter and keyboard, 320–1440 px',
   )
 }, 'control')

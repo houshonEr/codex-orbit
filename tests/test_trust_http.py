@@ -1,16 +1,18 @@
 """Remembered desktop-only access on a loopback server with simulated devices and Codex."""
 
 import json
+import tempfile
 import threading
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from server.accounts import Accounts
 from server.power import Awake
 from server.remote import Remote
-from server.settings import DesktopTrust, Settings
+from server.settings import MAX_TRUST, DesktopTrust, Settings
 from tests import test_locked_http as locked
 from tests.accounts_fixture import FakeCodex
 from tests.fixture import STATIC
@@ -434,6 +436,34 @@ class TrustHTTPTests(unittest.TestCase):
 
 
 class TrustSettingsTests(unittest.TestCase):
+    def test_full_batch_survives_restart_and_one_project_can_be_revoked(self):
+        with tempfile.TemporaryDirectory() as folder, patch("time.time", return_value=2):
+            path = Path(folder) / "prefs.json"
+            settings = Settings(path)
+            owner, device = "a" * 24, "b" * 24
+            settings.grant(owner, device, "device")
+            rules = {
+                f"{i:024x}": DesktopTrust(
+                    f"{i:024x}",
+                    device,
+                    "device",
+                    f"{i + 1:024x}",
+                    ("execute", "approve", "interrupt"),
+                    1,
+                    1 + 90 * DAY,
+                    automatic=True,
+                    pin="c" * 24,
+                )
+                for i in range(MAX_TRUST)
+            }
+            settings.add_trust(owner, {}, rules)
+            reopened = Settings(path)
+            self.assertEqual(reopened.trusted(owner), rules)
+            first = next(iter(rules))
+            reopened.change_trust(owner, first, rules.pop(first))
+            self.assertEqual(settings.trusted(owner), rules)
+            self.assertEqual(settings.devices(owner), {device: "device"})
+
     def test_reject_unsupported_policy_data_and_enforce_limit(self):
         settings = Settings()
         owner, device = "1" * 24, "2" * 24
@@ -463,11 +493,11 @@ class TrustSettingsTests(unittest.TestCase):
         rule = DesktopTrust.load(data, devices)
         self.assertIsNotNone(rule)
         with patch("time.time", return_value=2):
-            for i in range(12):
+            for i in range(MAX_TRUST):
                 settings.change_trust(owner, f"{i:024x}", None, replace(rule, id=f"{i:024x}"))
             with self.assertRaises(ValueError):
                 settings.change_trust(owner, "f" * 24, None, rule)
-            self.assertEqual(len(settings.trusted(owner)), 12)
+            self.assertEqual(len(settings.trusted(owner)), MAX_TRUST)
             self.assertFalse(settings.trusted("e" * 24))
             settings.switch_owner("e" * 24)
             self.assertFalse(settings.trusted(owner))

@@ -221,27 +221,16 @@ internal static class DesktopLink
         return raw=="" || raw=="\n" || raw=="\r\n";
     }
 
-    // A different document title alone is not evidence of another conversation.
-    // Keep this extra read-only probe separate from manual navigation. No text
-    // belonging to the other page is sent to the parent, including its title.
-    static string LocateSource(View v, string title)
+    // Check both the page we would leave and an interrupted turn before
+    // offering a separate, explicitly confirmed recovery on that turn.
+    static bool Unobstructed(View v, Element header, Element editor, string title)
     {
-        if (String.IsNullOrWhiteSpace(title) || title.Length>256 || title.Any(Char.IsControl)) return null;
-        var header=Header(v.doc,title);
-        if (!Active(header)) return null;
-        var editor=Composer(v.doc);
-        if (editor==null || !Blank(editor)) return null;
         var box=Tree.GetParent(editor);
-        var tools=Children(box,ControlType.Button,TreeScope.Children).Where(Shown).ToArray();
-        var stop=Only(tools,Stop);
-        var send=Only(tools,Send);
-        if ((stop==null ? send==null || Active(send) : !Active(stop) || send!=null) ||
-            tools.Any(b=>Steer.Contains(b.Current.Name) || Queue.Contains(b.Current.Name))) return null;
-        if (Children(box,ControlType.Image).Any(i=>Shown(i) && !HasParent(i,ControlType.Button))) return null;
+        if (Children(box,ControlType.Image).Any(i=>Shown(i) && !HasParent(i,ControlType.Button))) return false;
         foreach (var b in Children(v.doc,ControlType.Button).Where(Shown)) {
             string label=b.Current.Name.Trim();
             if (Allow.Contains(label) || Deny.Contains(label) || Approve.Contains(label) ||
-                Remove.Any(p=>label.StartsWith(p,StringComparison.OrdinalIgnoreCase))) return null;
+                Remove.Any(p=>label.StartsWith(p,StringComparison.OrdinalIgnoreCase))) return false;
         }
         // Cache names to avoid a cross-process round trip per history line.
         var cache=new CacheRequest();
@@ -249,12 +238,31 @@ internal static class DesktopLink
         cache.Add(Element.IsOffscreenProperty);
         using (cache.Activate())
             if (Children(v.doc,ControlType.Text).Any(t=>!t.Cached.IsOffscreen && ApprovalTitle.IsMatch(t.Cached.Name)))
-                return null;
-        if (!ActivePage.Matches(v.hwnd,title,true) || v.doc.Current.Name!=title || header.Current.Name!=title ||
-            !Active(header) || !Active(editor) || !Blank(editor) || IsIconic(v.hwnd)) return null;
+                return false;
+        return ActivePage.Matches(v.hwnd,title,true) && v.doc.Current.Name==title && header.Current.Name==title &&
+            Active(header) && Active(editor) && !IsIconic(v.hwnd);
+    }
+
+    // A different document title alone is not evidence of another conversation.
+    // Its controls describe the source page, independently of whether the
+    // requested turn is running or interrupted. Do not send its title upstream.
+    static string LocateSource(View v, string title)
+    {
+        if (String.IsNullOrWhiteSpace(title) || title.Length>256 || title.Any(Char.IsControl)) return null;
+        var header=Header(v.doc,title);
+        if (!Active(header)) return null;
+        var editor=Composer(v.doc);
+        if (editor==null || !Blank(editor)) return null;
+        var tools=Children(Tree.GetParent(editor),ControlType.Button,TreeScope.Children).Where(Shown).ToArray();
+        var stop=Only(tools,Stop);
+        var send=Only(tools,Send);
+        if ((stop==null ? send==null || Active(send) : !Active(stop) || send!=null) ||
+            tools.Any(b=>Steer.Contains(b.Current.Name) || Queue.Contains(b.Current.Name)) ||
+            !Unobstructed(v,header,editor,title) || !Blank(editor)) return null;
         // Fresh per helper process. The adapter compares this opaque marker on
         // its second scan, including changes between two otherwise clean pages.
-        string identity=v.anchor+Id(v.doc)+":"+Id(header)+":"+Id(editor)+":"+title;
+        string identity=v.anchor+Id(v.doc)+":"+Id(header)+":"+Id(editor)+":"+
+            (stop==null ? "send:"+Id(send) : "stop:"+Id(stop))+":"+title;
         return BitConverter.ToString(PageKey.ComputeHash(Encoding.UTF8.GetBytes(identity)),0,16)
             .Replace("-","").ToLowerInvariant();
     }
@@ -319,7 +327,7 @@ internal static class DesktopLink
         string current=v.doc.Current.Name;
         if (current!=q.title) {
             v.code="target";
-            if (v.locked && !q.paused && q.op=="check" &&
+            if (v.locked && q.op=="check" &&
                 !String.Equals(current.Trim(),q.title,StringComparison.OrdinalIgnoreCase)) {
                 try { v.locateKey=LocateSource(v,current); }
                 catch { /* An ambiguous or unreadable page stays manual. */ }
@@ -340,17 +348,23 @@ internal static class DesktopLink
         if (v.editor==null) return v;
         Element box=Tree.GetParent(v.editor);
         var tools=Children(box,ControlType.Button,TreeScope.Children).Where(Shown).ToArray();
-        if (Value(v.editor)!=(filled ? q.text : "") ||
+        if (Value(v.editor)!=(filled ? q.text : "") || (q.paused && !filled && !Blank(v.editor)) ||
             Children(box,ControlType.Button).Any(b=>Remove.Any(prefix=>b.Current.Name.StartsWith(prefix,StringComparison.Ordinal)))) {
             v.code="draft"; return v;
         }
         v.stop=Only(tools,Stop);
         v.submit=Only(tools, q.paused ? Send : Steer.Concat(Send).ToArray());
-        if (filled) {
-            if (!Active(v.submit) || Only(tools,Queue)!=null || (q.paused && v.stop!=null)) return v;
-        } else if (q.paused) {
-            if (v.stop!=null || v.submit==null || Active(v.submit)) return v;
-            v.recover=true;
+        if (q.paused) {
+            // A stopped conversation has one disabled Send button. It may
+            // only become enabled after the user approves specific text.
+            object pattern;
+            if (v.stop!=null || v.submit==null || Only(tools,Steer)!=null || Only(tools,Queue)!=null ||
+                !Unobstructed(v,v.header,v.editor,q.title) || !Shown(v.submit) ||
+                v.submit.Current.IsEnabled!=filled || !v.submit.TryGetCurrentPattern(InvokePattern.Pattern,out pattern) ||
+                (filled ? Value(v.editor)!=q.text : !Blank(v.editor))) return v;
+            v.recover=!filled;
+        } else if (filled) {
+            if (!Active(v.submit) || Only(tools,Queue)!=null) return v;
         } else {
             if (!Active(v.stop)) return v;
             v.suspend=true;
@@ -419,6 +433,7 @@ internal static class DesktopLink
                 || q.text.TrimStart().StartsWith("/") || !Verify() || !Bound(q,v) || Value(v.editor)!="") return denied;
             var empty=Scan(q,false);
             if (!Bound(q,empty) || empty.editor==null || !empty.editor.Equals(v.editor)
+                || (q.paused && (!empty.submit.Equals(v.submit) || !Blank(empty.editor)))
                 || empty.steer!=v.steer || empty.recover!=v.recover || Value(empty.editor)!="") return denied;
             var editor=(ValuePattern)empty.editor.GetCurrentPattern(ValuePattern.Pattern);
             if (!SameDesktop(q,empty)) return denied;

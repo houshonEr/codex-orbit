@@ -247,7 +247,8 @@ class AdapterTests(unittest.TestCase):
             self.assertNotIn("canLocate", self.adapter.scan(head))
             self.adapter.allow_locked = True
             helper.return_value = source.copy()
-            self.assertNotIn("canLocate", self.adapter.scan(dict(head, state="interrupted")))
+            self.assertEqual(self.adapter.scan(dict(head, state="interrupted")), source)
+            self.assertEqual(self.adapter.scan(dict(head, state="completed")), {"code": "stale"})
             for change in (
                 dict(code="minimized"),
                 dict(code="ok"),
@@ -263,11 +264,12 @@ class AdapterTests(unittest.TestCase):
                 dict(approval="sample"),
                 dict(request="sample"),
             ):
-                with self.subTest(change=change):
-                    helper.return_value = source | change
-                    screen = self.adapter.scan(head)
-                    self.assertNotIn("canLocate", screen)
-                    self.assertNotIn("locateKey", screen)
+                for state in ("inProgress", "interrupted"):
+                    with self.subTest(change=change, state=state):
+                        helper.return_value = source | change
+                        screen = self.adapter.scan(dict(head, state=state))
+                        self.assertNotIn("canLocate", screen)
+                        self.assertNotIn("locateKey", screen)
             helper.return_value = source.copy()
             self.assertEqual(self.adapter.scan(head), source)
 
@@ -298,3 +300,82 @@ class AdapterTests(unittest.TestCase):
             self.assertTrue(self.adapter.perform(head, source, "locate", "", lambda: True))
             launch.assert_called_once_with("codex://threads/" + self.tid)
             self.assertTrue(all(call.args == (head, "check") for call in helper.call_args_list))
+
+    def interrupted(self):
+        self.history.execute(
+            "UPDATE thread_turns SET status='interrupted',completed_at=4 WHERE turn_id='two'"
+        )
+        head = self.adapter.read()
+        self.assertEqual(head["state"], "interrupted")
+        self.adapter.allow_locked = True
+        return head
+
+    def test_switching_to_an_interrupted_turn_never_sends_input(self):
+        head = self.interrupted()
+        source = dict(code="target", locked=True, anchor="11:22:33:", canLocate=True, locateKey="a" * 32)
+        paused = dict(code="ok", locked=True, anchor="11:22:33:doc", recover=True)
+        output = b"".join(json.dumps(row).encode() + b"\n" for row in (source, source, paused))
+        self.adapter.child = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(output))
+        with patch("os.startfile", create=True) as launch:
+            screen = self.adapter.scan(head)
+            self.assertEqual(screen, source)
+            self.assertTrue(self.adapter.perform(head, screen, "locate", "", lambda: True))
+            launch.assert_called_once_with("codex://threads/" + self.tid)
+            self.assertEqual(self.adapter.scan(head), paused)
+        commands = [json.loads(line) for line in self.adapter.child.stdin.getvalue().splitlines()]
+        self.assertEqual(
+            commands,
+            [dict(op="check", title="示例分镜", paused=True, allowLocked=True)] * 3,
+        )
+
+    def test_interrupted_switch_stops_on_changed_source_or_new_turn(self):
+        head = self.interrupted()
+        source = dict(code="target", locked=True, anchor="11:22:33:", canLocate=True, locateKey="a" * 32)
+        with (
+            patch("os.startfile", create=True) as launch,
+            patch.object(self.adapter, "_call") as helper,
+        ):
+            for change in (dict(locateKey="b" * 32), dict(locked=False), dict(code="draft")):
+                helper.return_value = source | change
+                self.assertFalse(self.adapter.perform(head, source, "locate", "", lambda: True))
+
+            def newer(*args):
+                self.history.execute(
+                    "INSERT INTO thread_turns VALUES(?, 'three', 'inProgress', 5, NULL, 3)", (self.sid,)
+                )
+                return source
+
+            helper.side_effect = newer
+            self.assertFalse(self.adapter.perform(head, source, "locate", "", lambda: True))
+            self.assertNotEqual(self.adapter.read()["task"], head["task"])
+            launch.assert_not_called()
+
+    def test_interrupted_recovery_is_a_separate_explicit_action(self):
+        head = self.interrupted()
+        paused = dict(code="ok", locked=True, anchor="11:22:33:doc", recover=True)
+        child = Mock(
+            stdin=io.BytesIO(),
+            stdout=io.BytesIO(b'{"code":"verify"}\n{"code":"verify"}\n{"code":"sent"}\n'),
+        )
+        self.adapter.child = child
+        with (
+            patch("os.startfile", create=True) as launch,
+            patch.object(self.adapter, "scan", return_value=paused) as scan,
+        ):
+            for action in ("steer", "suspend", "accept", "decline", "locate"):
+                self.assertFalse(self.adapter.perform(head, paused, action, "sample", lambda: True))
+            for text in ("", "   ", None):
+                self.assertFalse(self.adapter.perform(head, paused, "recover", text, lambda: True))
+            for change in (dict(recover=False), dict(approval="question"), dict(request="one")):
+                scan.return_value = paused | change
+                self.assertFalse(
+                    self.adapter.perform(head, scan.return_value, "recover", "sample", lambda: True)
+                )
+            self.assertFalse(child.stdin.getvalue())
+            scan.return_value = paused
+            self.assertTrue(self.adapter.perform(head, paused, "recover", "sample", lambda: True))
+            launch.assert_not_called()
+        command, first, second = map(json.loads, child.stdin.getvalue().splitlines())
+        self.assertEqual((command["op"], command["text"]), ("recover", "sample"))
+        self.assertTrue(command["paused"] and command["allowLocked"] and command["expectedLocked"])
+        self.assertEqual((first, second), ({"go": True}, {"go": True}))

@@ -15,6 +15,7 @@ import { backgroundAlerts } from './Signals'
 import './command-links.css'
 
 type Summary = {
+  hub?: boolean
   project: string
   trusted?: boolean
   automatic?: boolean
@@ -40,7 +41,13 @@ function preferredProject(projects: Summary[]) {
     projects.find((p) => p.available || p.running || p.queued || p.paused)
   )
 }
-type Route = { open?: (s: ControlSeed) => void; projects: Summary[]; local: boolean; board: Board }
+type Route = {
+  open?: (s: ControlSeed) => void
+  projects: Summary[]
+  hub: boolean
+  local: boolean
+  board: Board
+}
 export const CommandContext = createContext<Route | null>(null)
 export function useCommands(project = '') {
   const route = useContext(CommandContext)
@@ -61,16 +68,19 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
   const { api, view } = useFeed()
   const [projects, set] = useState<Summary[]>([])
   const [ready, setReady] = useState(false)
+  const [hub, setHub] = useState(false)
   const version = useRef(0)
   const pending = useRef(false)
   const refresh = useCallback(() => {
     if (!allowed) return
     const serial = ++version.current
     pending.current = true
-    void api<{ projects: Summary[] }>('control/summary', {}, AbortSignal.timeout(10000))
+    void api<{ projects: Summary[]; hub?: boolean }>('control/summary', {}, AbortSignal.timeout(10000))
       .then((r) => {
-        if (version.current === serial)
+        if (version.current === serial) {
+          setHub(r.hub === true || r.projects.some((p) => p.hub === true))
           set((prev) => (JSON.stringify(prev) === JSON.stringify(r.projects) ? prev : r.projects))
+        }
       })
       .catch(() => {
         if (version.current === serial) set([])
@@ -85,6 +95,7 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
   useEffect(() => {
     if (!allowed) {
       set([])
+      setHub(false)
       setReady(false)
       return
     }
@@ -107,7 +118,7 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
     }
   }, [refresh, allowed, auto, view])
   const first = preferredProject(projects)
-  return { ready, projects, refresh, first, waiting: projects.reduce((n, p) => n + p.waiting, 0) }
+  return { ready, projects, refresh, first, hub, waiting: projects.reduce((n, p) => n + p.waiting, 0) }
 }
 
 export function CommandStrip() {
