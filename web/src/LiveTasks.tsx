@@ -17,7 +17,7 @@ import { fullDate, pad, relative, when, type Project, type Task, type TaskAction
 import { active, type Gate, type NativeMessage } from './controlState'
 import { Sheet } from './ControlParts'
 import { LiveRoute, queueRisk } from './LiveTools'
-import { DesktopConnect, DesktopPair, DetailTitle, OfficialGuide } from './Desktop'
+import { DesktopConnect, DesktopPair, DetailTitle, MobileCodex, OfficialGuide } from './Desktop'
 import './Live.css'
 
 type Props = {
@@ -234,7 +234,7 @@ function LiveSheet({
                 </div>
                 <DetailTitle task={task} />
                 <OfficialGuide />
-                {status.local && <DesktopPair />}
+                {status.local ? <DesktopPair /> : <MobileCodex />}
               </div>
               <p className="ct-note">
                 {gate.desktop

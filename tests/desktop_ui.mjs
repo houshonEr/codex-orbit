@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.lv-clipboard',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.lv-clipboard',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -19,17 +19,20 @@ async function check(page, label, scope = page) {
   )
   assert.deepEqual(overflow, [])
   const current = label?.endsWith('150')
+  const lockShot = label?.endsWith('160')
   if (
     label &&
-    (process.env.ORBIT_PROJECT_SHOTS === '1' ||
-      (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+    (lockShot
+      ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
+      : process.env.ORBIT_PROJECT_SHOTS === '1' ||
+        (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
   ) {
-    const dir = current ? '.local/v150' : '.local/v140'
+    const dir = lockShot ? '.local/v160' : current ? '.local/v150' : '.local/v140'
     await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
       .webp({ quality: 93 })
-      .toFile(dir + '/' + label + (current ? '' : '140') + '.webp')
+      .toFile(dir + '/' + label + (current || lockShot ? '' : '140') + '.webp')
   }
 }
 
@@ -49,6 +52,8 @@ await fixture(async ({ pc, phone, call }) => {
     capabilities: [],
     note: '',
     selectable: false,
+    lockAccess: false,
+    lockReady: false,
     mobile: false,
   }
   let desktop = off
@@ -58,6 +63,7 @@ await fixture(async ({ pc, phone, call }) => {
     desktop = {
       ...off,
       selectable: desktop.selectable,
+      lockAccess: desktop.lockAccess,
       mobile: desktop.mobile,
       task,
       state,
@@ -82,20 +88,44 @@ await fixture(async ({ pc, phone, call }) => {
       background: 'external',
       backgroundNote: '当前轮次由独立客户端执行，官方后台服务未托管这一轮。',
     })
-  const ask = (id) =>
+  const secure = { condition: 'locked', lockReady: true }
+  const ask = (id, fields = {}) =>
     update('ready', ['approve'], {
       approval: {
         id,
         detail: '允许执行本次检查？\nnpm run check:mobile -- --width 390\n检查星图画布在窄屏上的文字间距。',
       },
+      ...fields,
     })
   function receive(name, fields, local) {
     writes.push({ name, fields, before: desktop, local })
+    if (name === 'locked') {
+      assert.ok(local)
+      cycle++
+      desktop = { ...desktop, lockAccess: fields.allowed }
+      if (!fields.allowed && desktop.condition === 'locked') locked()
+      return
+    }
+    if (desktop.lockReady) {
+      if (name === 'suspend')
+        update('paused', ['recover', 'handoff'], {
+          ...secure,
+          receipt: receipt('电脑已确认本轮中断，已有文件改动保留。'),
+        })
+      else
+        ready({
+          ...secure,
+          receipt: receipt(name === 'steer' ? '已在原轮次核对追加内容。' : '电脑已处理本次操作。'),
+        })
+      return
+    }
     if (name === 'allow') {
       cycle++
       desktop = { ...(!fields.allowed && desktop.mobile ? off : desktop), selectable: fields.allowed }
-    } else if (name === 'connect') ready({ mobile: !local })
-    else if (name === 'disconnect') desktop = { ...off, selectable: desktop.selectable }
+    } else if (name === 'connect') ready({ mobile: !local, ...(desktop.lockAccess && secure) })
+    else if (name === 'disconnect')
+      desktop = { ...off, selectable: desktop.selectable, lockAccess: desktop.lockAccess }
+    else if (name === 'locate' && desktop.condition === 'locked') ready(secure)
     else if (name === 'steer')
       update('sending', [], { receipt: receipt('正在核对电脑是否收到追加指令。', 'pending') })
     else if (name === 'suspend')
@@ -179,6 +209,7 @@ await fixture(async ({ pc, phone, call }) => {
   await open(mobile, false)
   await open(pc, true)
   await mobile.locator('.ct-locked').waitFor()
+  assert.equal(await mobile.locator('.ct-locked a[href^="chatgpt:"]').getAttribute('href'), 'chatgpt://codex')
   assert.equal(await mobile.locator('.dt-card,.dt-start').count(), 0)
   await button(pc, '为手机授权').click()
   const permission = sheet(pc, '手机控制授权')
@@ -191,6 +222,7 @@ await fixture(async ({ pc, phone, call }) => {
   const outside = sheet(mobile, '原客户端任务')
   assert.equal(await button(outside, '连接桌面任务').count(), 0)
   assert.equal(await outside.locator('a[href^="codex:"]').count(), 0)
+  assert.equal(await outside.locator('a[href^="chatgpt:"]').getAttribute('href'), 'chatgpt://codex')
   await button(outside, '返回').click()
   await button(pc, '连接桌面任务').click()
   const connect = sheet(pc, '连接桌面任务')
@@ -414,6 +446,116 @@ await fixture(async ({ pc, phone, call }) => {
   ready({ mobile: true, selectable: true })
   await pc.locator('.dt-card[data-desktop=ready]').waitFor()
   await mobile.locator('.dt-card[data-desktop=ready]').waitFor()
+
+  // Only the PC can opt in. A phone can still choose an active conversation after lock.
+  await button(mobile, '断开接管').click()
+  await button(mobile, '确认断开').click()
+  await button(pc, '连接桌面任务').waitFor()
+  await button(pc, '允许锁屏接管').click()
+  const lockGrant = sheet(pc, '允许锁屏接管')
+  await lockGrant.getByText(/Windows 保持锁定/).waitFor()
+  await lockGrant.getByText(/已允许手机选任务/).waitFor()
+  await check(pc, 'lockgrant160')
+  assert.equal(writes.at(-1).name, 'disconnect')
+  await button(lockGrant, '确认允许锁屏接管').click()
+  await button(pc, '收起回执').click()
+  assert.equal(writes.at(-1).fields.allowed, true)
+  assert.equal(await button(mobile, '允许锁屏接管').count(), 0)
+  await mobile.getByText(/本设备已获锁屏接管许可/).waitFor()
+  await button(mobile, '连接桌面任务').click()
+  await remote.getByText('已允许锁屏接管').waitFor()
+  await button(remote, '确认连接').click()
+  await card.getByText('锁屏接管中').waitFor()
+  await pc.locator('.dt-card[data-lock=true]').waitFor()
+  await pc.evaluate(() => window.scrollTo(0, 0))
+  await check(pc, 'lockdesk160')
+  await mobile.evaluate(() => window.scrollTo(0, 0))
+  await check(mobile, 'lockphone160')
+  assert.equal(await card.locator('.dt-background,.dt-alt').count(), 0)
+  await button(mobile, '追加指令').click()
+  await draft.fill(text)
+  await button(mobile, '预览指令').click()
+  await sheet(mobile, '追加指令')
+    .getByText(/原桌面应用权限/)
+    .waitFor()
+  await check(mobile, 'locksteer160')
+  assert.equal(writes.at(-1).name, 'connect')
+  await button(mobile, '确认追加').click()
+  await card.getByText(/已在原轮次核对/).waitFor()
+  assert.equal(writes.at(-1).fields.text, text)
+  await button(mobile, '暂停任务').click()
+  await button(mobile, '确认暂停任务').click()
+  await button(mobile, '恢复任务').waitFor()
+  assert.equal(await button(mobile, '转到后台继续').count(), 0)
+  await button(mobile, '恢复任务').click()
+  await button(mobile, '预览指令').click()
+  await sheet(mobile, '恢复桌面任务')
+    .getByText(/另起一轮/)
+    .waitFor()
+  await check(mobile, 'lockrecover160')
+  await button(mobile, '确认恢复任务').click()
+  await card.getByText('锁屏接管中').waitFor()
+  ask('locked-request', secure)
+  await button(mobile, '核对并批准').click()
+  await sheet(mobile, '核对桌面审批')
+    .getByText(/Windows 保持锁定/)
+    .waitFor()
+  await check(mobile, 'lockapproval160')
+  for (const width of [320, 360, 430, 768, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await button(mobile, '仅允许这一次').click()
+  await card.getByText('锁屏接管中').waitFor()
+  assert.equal(writes.at(-1).fields.decision, 'accept')
+  ask('locked-second', secure)
+  await button(mobile, '拒绝本次').click()
+  await button(mobile, '确认拒绝').click()
+  await card.getByText('锁屏接管中').waitFor()
+  assert.equal(writes.at(-1).fields.decision, 'decline')
+  // If proof is missing, never render actionable approvals or stale controls.
+  ask('locked-invalid', { condition: 'locked', lockReady: false })
+  await card.getByText('桌面已锁定').waitFor()
+  assert.equal(await card.getByText(/npm run/).count(), 0)
+  assert.equal(await button(mobile, '核对并批准').count(), 0)
+  update('blocked', ['locate', 'probe'], {
+    condition: 'locked',
+    note: '当前窗口显示其他对话。请先定位并核对原对话。',
+    background: 'external',
+    backgroundNote: '当前轮次由独立客户端执行。',
+  })
+  await button(card, '在电脑打开原对话').waitFor()
+  assert.equal(await button(card, '追加指令').count(), 0)
+  assert.equal(await button(card, '还原最小化窗口').count(), 0)
+  await card.getByText(/当前窗口显示其他对话/).waitFor()
+  const launcher = card.locator('a[href^="chatgpt:"]')
+  assert.equal(await launcher.getAttribute('href'), 'chatgpt://codex')
+  assert.equal(await launcher.getAttribute('referrerpolicy'), 'no-referrer')
+  await card.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await check(mobile, 'lockhelp160')
+  await button(mobile, '在电脑打开原对话').click()
+  await sheet(mobile, '在电脑打开原对话')
+    .getByText(/不会发送消息/)
+    .waitFor()
+  await button(mobile, '确认切换对话').click()
+  await card.getByText('锁屏接管中').waitFor()
+  await mobile.locator('.theme-btn').click()
+  for (const width of [320, 360, 430, 768, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await mobile.locator('.theme-btn').click()
+  await button(mobile, '暂停任务').click()
+  await button(pc, '关闭锁屏接管').click()
+  await button(pc, '确认关闭锁屏接管').click()
+  await mobile.getByText(/原操作已失效/).waitFor()
+  await button(mobile, '返回').click()
+  assert.equal(writes.at(-1).fields.allowed, false)
+  assert.equal(await button(mobile, '确认暂停任务').count(), 0)
+  assert.equal(desktop.selectable, true)
+  ready({ mobile: true, selectable: true })
+  await pc.locator('.dt-card[data-desktop=ready]').waitFor()
+  await mobile.locator('.dt-card[data-desktop=ready]').waitFor()
   await button(mobile, '追加指令').click()
   await draft.fill('这个草稿在撤权时不得送出。')
   await button(mobile, '预览指令').click()
@@ -447,18 +589,29 @@ await fixture(async ({ pc, phone, call }) => {
       'join',
       'handoff',
       'branch',
+      'disconnect',
+      'locked',
+      'connect',
+      'steer',
+      'suspend',
+      'recover',
+      'decide',
+      'decide',
+      'locate',
+      'locked',
       'allow',
     ],
   )
   const nonces = new Set()
   for (const { name, fields, before, local } of writes) {
-    if (name !== 'allow') assert.equal(fields.task, task)
+    const option = name === 'allow' || name === 'locked'
+    if (!option) assert.equal(fields.task, task)
     assert.equal(fields.project, project)
     assert.equal(fields.confirm, true)
-    if (name === 'connect' || name === 'allow') {
+    if (name === 'connect' || option) {
       assert.equal(fields.device, local ? granted.device : '')
       assert.equal(fields.until, granted.until)
-      if (name === 'allow') assert.equal(local, true)
+      if (option) assert.equal(local, true)
       else if (!local) assert.equal(before.selectable, true)
     } else if (name === 'disconnect') assert.equal(local, !before.mobile)
     else assert.equal(fields.token, before.token)
@@ -468,6 +621,6 @@ await fixture(async ({ pc, phone, call }) => {
   }
   assert.equal(nonces.size, writes.length)
   console.log(
-    '✓ desktop grant, same-turn follow-up, receipt, locate, restore, lock, queued message, probe, join, handoff, pause, resume, single decisions, stale requests, disconnect and 320–1920 px layouts',
+    '✓ desktop grants, lock opt-in, revocation and same-turn actions, mobile app link, receipt, locate, restore, queued message, probe, join, handoff, pause, resume, single decisions, stale requests, disconnect and 320–1920 px layouts',
   )
 }, 'control')

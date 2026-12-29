@@ -89,6 +89,8 @@ export type LiveStatus = {
 export type DesktopStatus = {
   supported: boolean
   selectable: boolean
+  lockAccess?: boolean
+  lockReady?: boolean
   mobile: boolean
   state: 'off' | 'checking' | 'ready' | 'blocked' | 'sending' | 'paused' | 'ended'
   task: string

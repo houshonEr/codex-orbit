@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -30,16 +31,95 @@ internal static class DesktopLink
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern int GetPackageFamilyName(IntPtr handle, ref int size, StringBuilder name);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr handle, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("user32.dll")] static extern IntPtr GetProcessWindowStation();
+    [DllImport("wtsapi32.dll", CharSet=CharSet.Unicode)] static extern bool WTSQuerySessionInformation(IntPtr server, uint session, int type, out IntPtr data, out int size);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr data);
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int type, IntPtr result, int size, out int required);
 
-    static bool Unlocked()
+    static readonly uint LocalSession = (uint)Process.GetCurrentProcess().SessionId;
+    const uint WTS_CURRENT_SESSION = 0xffffffff;
+    const int WTSSessionInfoEx=25, WTSClientProtocolType=16;
+    const int WTSActive=0, WTSDisconnected=4, WTS_SESSIONSTATE_LOCK=0, WTS_SESSIONSTATE_UNLOCK=1;
+    enum Desk { Unavailable, Unlocked, Locked }
+
+    static bool Named(IntPtr obj, string expected)
     {
-        var desktop = OpenInputDesktop(0, false, 1);
-        if (desktop == IntPtr.Zero) return false;
+        int needed;
+        var name = new StringBuilder(80);
+        return obj != IntPtr.Zero && GetUserObjectInformation(obj,2,name,160,out needed) && name.ToString()==expected;
+    }
+
+    static bool LocalConsole()
+    {
+        if (LocalSession==0 || WTSGetActiveConsoleSessionId()!=LocalSession) return false;
+        IntPtr data;
+        int size;
+        if (!WTSQuerySessionInformation(IntPtr.Zero,WTS_CURRENT_SESSION,WTSClientProtocolType,out data,out size)) return false;
+        try { return data!=IntPtr.Zero && size>=2 && Marshal.ReadInt16(data)==0; }
+        finally { WTSFreeMemory(data); }
+    }
+
+    // Only query the calling session. Failure to open the input desktop (e.g.
+    // during UAC) is never proof of a locked session and grants no access.
+    static Desk Status()
+    {
+        if (!Named(GetProcessWindowStation(),"WinSta0") ||
+            !Named(GetThreadDesktop(GetCurrentThreadId()),"Default")) return Desk.Unavailable;
+        IntPtr data;
+        int size;
+        if (!WTSQuerySessionInformation(IntPtr.Zero,WTS_CURRENT_SESSION,WTSSessionInfoEx,out data,out size)) return Desk.Unavailable;
         try {
-            var name = new StringBuilder(80);
-            int needed;
-            return GetUserObjectInformation(desktop, 2, name, 160, out needed) && name.ToString() == "Default";
-        } finally { CloseDesktop(desktop); }
+            // x64 WTSINFOEXW: the Level 1 union is 8-byte aligned.
+            if (IntPtr.Size!=8 || data==IntPtr.Zero || size<20 || Marshal.ReadInt32(data)!=1 ||
+                (uint)Marshal.ReadInt32(data,8)!=LocalSession) return Desk.Unavailable;
+            int state=Marshal.ReadInt32(data,12), flags=Marshal.ReadInt32(data,16);
+            if (flags==WTS_SESSIONSTATE_LOCK && (state==WTSActive || state==WTSDisconnected) && LocalConsole())
+                return Desk.Locked;
+            if (flags!=WTS_SESSIONSTATE_UNLOCK || state!=WTSActive) return Desk.Unavailable;
+        } finally { WTSFreeMemory(data); }
+        var desktop = OpenInputDesktop(0, false, 1);
+        if (desktop == IntPtr.Zero) return Desk.Unavailable;
+        try { return Named(desktop,"Default") ? Desk.Unlocked : Desk.Unavailable; }
+        finally { CloseDesktop(desktop); }
+    }
+
+    // Compare only the user SID of the already verified package process.
+    // No impersonation, desktop switching, or access to logon UI.
+    static bool SameUser(View v)
+    {
+        int pid;
+        uint tid=GetWindowThreadProcessId(v.hwnd,out pid);
+        if (tid==0 || pid!=v.pid || !Named(GetThreadDesktop(tid),"Default")) return false;
+        using (var process=Process.GetProcessById(pid))
+            if (process.SessionId!=LocalSession) return false;
+        var handle=OpenProcess(0x1000,false,pid);
+        if (handle==IntPtr.Zero) return false;
+        IntPtr token;
+        try { if (!OpenProcessToken(handle,8,out token)) return false; } // TOKEN_QUERY
+        finally { CloseHandle(handle); }
+        try {
+            int size;
+            GetTokenInformation(token,1,IntPtr.Zero,0,out size); // TokenUser
+            if (size<IntPtr.Size || size>1024) return false;
+            var info=Marshal.AllocHGlobal(size);
+            try {
+                int needed;
+                if (!GetTokenInformation(token,1,info,size,out needed)) return false;
+                using (var current=WindowsIdentity.GetCurrent())
+                    return new SecurityIdentifier(Marshal.ReadIntPtr(info)).Equals(current.User);
+            } finally { Marshal.FreeHGlobal(info); }
+        } finally { CloseHandle(token); }
+    }
+
+    static bool SameDesktop(Request q, View v)
+    {
+        if ((v.locked && !q.allowLocked) || (q.op!="check" && q.expectedLocked!=v.locked)) return false;
+        if (v.locked && v.pid!=0 && (Owner(v.hwnd)!=v.pid || !SameUser(v))) return false;
+        return Status()==(v.locked ? Desk.Locked : Desk.Unlocked);
     }
 
     static int Owner(IntPtr hwnd)
@@ -77,6 +157,8 @@ internal static class DesktopLink
         public string title {get;set;}
         public string op {get;set;}
         public bool paused {get;set;}
+        public bool allowLocked {get;set;}
+        public bool expectedLocked {get;set;}
         public string text {get;set;}
         public string anchor {get;set;}
         public string request {get;set;}
@@ -85,7 +167,7 @@ internal static class DesktopLink
     sealed class View
     {
         public string code="controls", anchor="", approval="", request="";
-        public bool steer, suspend, recover;
+        public bool steer, suspend, recover, locked;
         internal IntPtr hwnd;
         internal int pid;
         internal Element doc, header, editor, stop, submit, yes, no;
@@ -145,15 +227,20 @@ internal static class DesktopLink
 
     // Include minimized windows in the uniqueness check. The minimized anchor
     // identifies only the window, never a conversation or a permission to send.
-    static View Window()
+    static View Window(Request q)
     {
         var v = new View();
-        if (!Unlocked()) { v.code="locked"; return v; }
+        var desk=Status();
+        if (desk==Desk.Unavailable || (desk==Desk.Locked && !q.allowLocked))
+            return new View {code="locked"};
+        v.locked=desk==Desk.Locked;
+        if (q.op!="check" && q.expectedLocked!=v.locked) return new View {code="locked"};
         var candidates = new List<IntPtr>();
         if (!EnumWindows((h,d) => { if (Owner(h)!=0) candidates.Add(h); return true; }, IntPtr.Zero)
             || candidates.Count!=1) { v.code="window"; return v; }
         v.hwnd=candidates[0]; v.pid=Owner(v.hwnd);
         if (v.pid == 0 || IsHungAppWindow(v.hwnd)) { v.code="window"; return v; }
+        if (!SameDesktop(q,v)) return new View {code="locked"};
         using (var process=Process.GetProcessById(v.pid))
             v.anchor=v.pid+":"+v.hwnd.ToInt64()+":"+process.StartTime.ToUniversalTime().Ticks+":";
         if (IsIconic(v.hwnd)) v.code="minimized";
@@ -162,7 +249,7 @@ internal static class DesktopLink
 
     static View Scan(Request q, bool filled)
     {
-        var v=Window();
+        var v=Window(q);
         if (v.code!="controls") return v;
         var root=Element.FromHandle(v.hwnd);
         var docs=Children(root,ControlType.Document).Where(Shown).ToArray();
@@ -218,26 +305,26 @@ internal static class DesktopLink
     }
     static bool Bound(Request q, View v)
     {
-        return v.code=="ok" && v.anchor==q.anchor && Owner(v.hwnd)==v.pid && !IsIconic(v.hwnd) && Unlocked() &&
-            v.doc.Current.Name==q.title && v.header.Current.Name==q.title && Shown(v.header);
+        return v.code=="ok" && v.anchor==q.anchor && Owner(v.hwnd)==v.pid && !IsIconic(v.hwnd) &&
+            v.doc.Current.Name==q.title && v.header.Current.Name==q.title && Shown(v.header) && SameDesktop(q,v);
     }
 
     static object Restore(Request q)
     {
         var denied=new { code="blocked" };
-        if (String.IsNullOrEmpty(q.anchor) || !String.IsNullOrEmpty(q.text) ||
+        if (q.expectedLocked || String.IsNullOrEmpty(q.anchor) || !String.IsNullOrEmpty(q.text) ||
             !String.IsNullOrEmpty(q.request)) return denied;
-        var v=Window();
-        if (v.code!="minimized" || v.anchor!=q.anchor || !Verify()) return denied;
-        var current=Window();
+        var v=Window(q);
+        if (v.locked || v.code!="minimized" || v.anchor!=q.anchor || !Verify()) return denied;
+        var current=Window(q);
         if (current.code!="minimized" || current.anchor!=q.anchor || current.hwnd!=v.hwnd ||
-            Owner(v.hwnd)!=v.pid || !IsIconic(v.hwnd) || !Unlocked()) return denied;
+            Owner(v.hwnd)!=v.pid || !IsIconic(v.hwnd) || Status()!=Desk.Unlocked) return denied;
         // ShowWindow's return value describes prior visibility, not success.
         // Never focus a control or retry. The caller will rescan the original
         // conversation and permissions before offering any subsequent action.
         changed=true;
         ShowWindow(v.hwnd,SW_SHOWNOACTIVATE);
-        if (!Unlocked() || Owner(v.hwnd)!=v.pid || IsIconic(v.hwnd))
+        if (Status()!=Desk.Unlocked || Owner(v.hwnd)!=v.pid || IsIconic(v.hwnd))
             return new { code="uncertain" };
         return new {code="sent"};
     }
@@ -246,7 +333,7 @@ internal static class DesktopLink
     {
         if (q.op=="restore") return Restore(q);
         var v=Scan(q,false);
-        if (q.op=="check") return v;
+        if (q.op=="check") return SameDesktop(q,v) ? v : new View {code="locked"};
         var denied=new { code="blocked" };
         var uncertain=new { code="uncertain" };
         if (!Bound(q,v) || v.request!=q.request) return denied;
@@ -257,8 +344,10 @@ internal static class DesktopLink
             var empty=Scan(q,false);
             if (!Bound(q,empty) || empty.editor==null || !empty.editor.Equals(v.editor)
                 || empty.steer!=v.steer || empty.recover!=v.recover || Value(empty.editor)!="") return denied;
+            var editor=(ValuePattern)empty.editor.GetCurrentPattern(ValuePattern.Pattern);
+            if (!SameDesktop(q,empty)) return denied;
             changed=true;
-            ((ValuePattern)empty.editor.GetCurrentPattern(ValuePattern.Pattern)).SetValue(q.text);
+            editor.SetValue(q.text);
             Thread.Sleep(240);
             var filled=Scan(q,true);
             if (!Bound(q,filled) || filled.submit==null || !filled.editor.Equals(v.editor)) return uncertain;
@@ -282,9 +371,11 @@ internal static class DesktopLink
             button=q.op=="accept" ? card.yes : card.no;
             if (!(q.op=="accept" ? Allow : Deny).Contains(button.Current.Name)) return denied;
         } else return denied;
+        var invoke=(InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern);
         if (!Active(button) || !Bound(q,v)) return changed ? uncertain : denied;
         changed=true;
-        ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        invoke.Invoke();
+        if (!SameDesktop(q,v) || Owner(v.hwnd)!=v.pid) return uncertain;
         return new {code="sent"};
     }
     static bool changed;

@@ -56,7 +56,7 @@ import { CommandContext } from './CommandLinks'
 import './control.css'
 import { LiveTasks } from './LiveTasks'
 import { TerminalCard, MessagePermission, ResumePoint } from './LiveTools'
-import { DesktopCard, DesktopPermission, OfficialGuide } from './Desktop'
+import { DesktopCard, DesktopPermission, MobileCodex, OfficialGuide } from './Desktop'
 
 export type { ControlSeed } from './controlState'
 
@@ -274,8 +274,9 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
           </Empty>
           <div className="lv-locked-info">
             <p className="ct-note">
-              桌面任务需要在电脑上确认连接，或另行开启「允许手机选任务」。也可用 ChatGPT 手机应用配对。
+              锁屏接管需在电脑上单独开启。已与官方应用配对时，可打开手机 Codex 选择主机和原对话。
             </p>
+            {!status.local && <MobileCodex />}
             <OfficialGuide />
           </div>
         </div>
@@ -426,7 +427,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
               </section>
               <p className="ct-note ct-about">
                 <LockKeyhole size={15} />
-                桌面接管仅对电脑确认的对话生效。无法核对的审批请回原窗口处理。重启会清空星轨队列、暂停点和操作记录。
+                桌面接管仅对已连接的对话生效。无法核对的审批请回原窗口处理。重启会清空星轨队列、暂停点和操作记录。
               </p>
             </aside>
           </div>
@@ -700,7 +701,7 @@ function AccessSheet({
             MCP 也可能生效。
           </div>
           <p className="ct-note">
-            到期或撤销后，手机发起的星轨执行会请求中断，排队任务会取消。桌面任务保持运行。桌面接管、允许手机选任务和下一轮留言都需在电脑另行确认。
+            到期或撤销后，手机发起的星轨执行会请求中断，排队任务会取消。桌面任务保持运行。桌面连接、手机选任务、锁屏接管和下一轮留言都需在电脑另行确认。
           </p>
         </>
       )}

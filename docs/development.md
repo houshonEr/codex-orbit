@@ -70,9 +70,15 @@ $env:ORBIT_STAGE = '1'
 - 运行 `python -m scripts.desktop` 使用系统 .NET Framework 4.x x64 编译 `scripts/DesktopLink.cs` 到 `build/orbit/DesktopLink.exe`。源码版按固定位置寻找助手。正式打包自动编译并内嵌，不需要额外安装服务。未编译时其他功能仍可使用。
 - `server/desktop.py` 在项目控制授权上增加本机选择与可选的手机自选许可。仍使用既有设备、账号、项目、工作目录身份、三项权限、过期时间和幂等回执。监听线程与控制锁分离。独立桌面连接不创建星轨执行任务，不接入私有 IPC，也不会修改 Codex 的数据库。
 - `server/desktop_adapter.py` 在只读投影中核对归属、对话所在项目、标题唯一性以及最新轮次。窗口助手仅使用匿名标准流，固定操作集。定位只打开由本机核验的 [Codex 桌面链接](https://learn.chatgpt.com/docs/app/commands#deep-links)。可执行文件位置、句柄、选择器和消息路由不由网页提供。
-- 辅助进程要求可用的 Windows 输入桌面和唯一的官方应用主窗口，校验包标识、文档、标题栏、当前侧栏项和目标控件。通过 UI Automation 的 ValuePattern 与 InvokePattern 操作，填写和提交前做额外往返校验。拒绝模糊、隐藏、排队或需长期授权的控件。不支持的表单交给原窗口。辅助功能和应用处理不是原子事务，确认操作时请勿并发操作桌面。
+- 辅助进程要求可核验的 Windows 会话和唯一的官方应用主窗口，校验包标识、文档、标题栏、当前侧栏项和目标控件。通过 UI Automation 的 ValuePattern 与 InvokePattern 操作，填写和提交前做额外往返校验。拒绝模糊、隐藏、排队或需长期授权的控件。不支持的表单交给原窗口。辅助功能和应用处理不是原子事务，确认操作时请勿并发操作桌面。
 - 追加回执依赖同轮用户消息，暂停需要中断状态，恢复要在相邻新轮次核对消息。审批只能确认点击及原卡片消失，无法由此判断命令是否成功。投影更新延迟、设置变化或窗口切换时保持结果不明且不自动重发。
 - 使用 `python -m unittest tests.test_desktop_adapter tests.test_desktop_http` 测试合成投影、双端权限、失效、撤销与回执。运行 `npm run test:desktop` 检查电脑、手机和窄屏布局，已纳入 `test:ui`。浏览器测试用合成窗口响应，不点击本机应用。实机兼容性需用专用测试项目单独验证。不要把真实账号、对话或敏感审批放入测试截图。
+
+### 锁屏接管验证
+
+- 仅电脑可通过 `desktop/locked` 为当前控制授权临时开启锁屏接管。它独立于 `desktop/allow`。手机只提交任务标识与操作确认，不能传入锁屏状态、窗口句柄、授权开关或 UI 选择器。锁屏切换、撤销再授权和审批更换会使旧确认失效。
+- 助手依据 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w) 判断锁屏，校验物理控制台、同用户、同会话、普通用户桌面和官方应用窗口。操作请求携带独立的允许标志与预期锁态。可使用的 [UI Automation 控件模式](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation) 取决于应用版本。禁止全局输入、切换系统桌面或自动解除锁定。锁屏时最小化窗口只能请求通过官方链接定位，需重新核验目标。
+- `python -m unittest tests.test_locked_http tests.test_desktop_adapter` 模拟手机和锁屏窗口，覆盖锁后选择、同轮操作、原对话恢复、换卡、授权范围、重复提交、预期状态变化与撤销。测试不锁定电脑。实机验收只用无敏感内容的测试项目，先确认原轮次，再锁屏。在获准的手机上选择目标并检查追加进入同一轮，批准或拒绝单次测试请求，暂停后核对中断记录与相邻恢复轮次。撤销权限后验证旧确认不可用。
 
 ## 后台接管
 

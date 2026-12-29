@@ -119,6 +119,53 @@
   margin-top: 6px;
   justify-self: start;
 }
+.dt-lock {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 5px 11px;
+  padding: 12px;
+  min-width: 0;
+  border-radius: 11px;
+  border: 1px solid var(--ct-forest);
+  background: linear-gradient(113deg, var(--soft-green), var(--card));
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--forest);
+}
+.dt-lock svg {
+  align-self: start;
+  box-sizing: content-box;
+  padding: 9px;
+  color: var(--teal);
+  background: var(--card);
+  border: 1px solid var(--ct-forest);
+  border-radius: 50%;
+}
+.dt-lock p,
+.dt-lock time {
+  color: var(--muted);
+  font-size: 13px;
+}
+.dt-lock time {
+  grid-column: 2;
+  font: 12px var(--mono);
+  color: var(--teal);
+}
+.dt-card[data-lock='true'] {
+  border-color: color-mix(in srgb, var(--teal) 48%, var(--line));
+}
+.dt-card[data-lock='true'][data-waiting='true'] {
+  border-color: var(--ct-copper);
+}
+@container command (min-width: 940px) {
+  .dt-card .dt-lock {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .dt-lock time {
+    grid-column: 3;
+  }
+}
 @container command (max-width: 645px) {
   .dt-start {
     grid-template-columns: auto minmax(0, 1fr);

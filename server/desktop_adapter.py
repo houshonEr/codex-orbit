@@ -29,6 +29,7 @@ class Adapter:
     def __init__(self, spec):
         self.spec = spec
         self.target = self.child = None
+        self.allow_locked = False
 
     def read(self):
         """Resolve the latest durable turn from the signed-in user's main thread only."""
@@ -112,7 +113,13 @@ class Adapter:
         timer.daemon = True
         timer.start()
         try:
-            request = dict(op=op, title=self.target[1], paused=head["state"] == "interrupted", **fields)
+            request = dict(
+                op=op,
+                title=self.target[1],
+                paused=head["state"] == "interrupted",
+                allowLocked=self.allow_locked,
+                **fields,
+            )
             for _ in range(3):
                 child.stdin.write(json.dumps(request).encode("ascii") + b"\n")
                 child.stdin.flush()
@@ -136,10 +143,20 @@ class Adapter:
         def current():
             return self.read() == head and valid()
 
+        locked = screen.get("locked") is True
+        if locked and (not self.allow_locked or action == "restore"):
+            return False
         if not current() or self.scan(head) != screen or not current():
             return False
         if action == "locate":
-            if screen["code"] != "target" or not valid():
+            if locked:
+                if screen["code"] not in ("target", "minimized") or not screen.get("anchor", "").endswith(
+                    ":"
+                ):
+                    return False
+            elif screen["code"] != "target":
+                return False
+            if text or not valid():
                 return False
             os.startfile("codex://threads/" + self.target[0])
             return True
@@ -149,7 +166,13 @@ class Adapter:
         elif screen["code"] != "ok" or action not in ("steer", "suspend", "recover", "accept", "decline"):
             return False
         result = self._call(
-            head, action, current, text=text, anchor=screen["anchor"], request=screen.get("request", "")
+            head,
+            action,
+            current,
+            expectedLocked=locked,
+            text=text,
+            anchor=screen["anchor"],
+            request=screen.get("request", ""),
         )
         if result["code"] == "uncertain":
             raise CodexError("detached")

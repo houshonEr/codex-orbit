@@ -77,12 +77,41 @@ export function DesktopPair() {
   )
 }
 
+export function MobileCodex() {
+  // The public iOS QR on the Remote connections guide opens the host picker.
+  // Never put a thread ID, project, pairing code or a prompt into the URL.
+  return (
+    <a className="text-link" href="chatgpt://codex" referrerPolicy="no-referrer">
+      <Smartphone size={15} />
+      打开手机 Codex
+    </a>
+  )
+}
+
 export function DesktopPermission({ gate, project }: Pick<Props, 'gate' | 'project'>) {
+  const { status, enabled } = gate
+  if (!status.desktop?.supported || !enabled) return null
+  if (!status.local)
+    return status.desktop.lockAccess ? (
+      <p className="ct-note">
+        <LockKeyhole size={15} />
+        本设备已获锁屏接管许可，操作范围以原对话和上方权限为准。
+      </p>
+    ) : null
+  return (
+    <>
+      {status.rights.includes('execute') && <DesktopOption gate={gate} project={project} lock={false} />}
+      {typeof status.desktop.lockAccess === 'boolean' && <DesktopOption gate={gate} project={project} lock />}
+    </>
+  )
+}
+
+function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> & { lock: boolean }) {
   const { status, enabled, busy, clear, act } = gate
   const [intent, setIntent] = useState<{ device: string; until: number; allowed: boolean }>()
-  if (!status.local || !status.desktop?.supported || !enabled || !status.rights.includes('execute'))
-    return null
-  const { selectable, mobile } = status.desktop
+  if (!status.local || !status.desktop || !enabled) return null
+  const { selectable, mobile, lockAccess } = status.desktop
+  const allowed = lock ? lockAccess : selectable
   const { device, until } = status
   const peer = status.devices.find((d) => d.id === device)
   const close = () => {
@@ -90,44 +119,58 @@ export function DesktopPermission({ gate, project }: Pick<Props, 'gate' | 'proje
     setIntent(undefined)
   }
   const valid =
-    intent && peer && intent.device === device && intent.until === until && intent.allowed !== selectable
+    intent && peer && intent.device === device && intent.until === until && intent.allowed !== allowed
   async function confirm() {
     if (!intent || !valid || busy) return
     if (
       await act(
-        'desktop/allow',
+        lock ? 'desktop/locked' : 'desktop/allow',
         { ...intent, confirm: true },
-        intent.allowed ? '已允许手机选择本项目的桌面任务。' : '已关闭手机选任务。',
+        lock
+          ? intent.allowed
+            ? '已允许本设备限时接管锁屏中的桌面对话。'
+            : '已关闭锁屏接管。'
+          : intent.allowed
+            ? '已允许手机选择本项目的桌面任务。'
+            : '已关闭手机选任务。',
       )
     )
       setIntent(undefined)
   }
-  const title = selectable ? '关闭手机选任务' : '允许手机选任务'
+  const name = lock ? '锁屏接管' : '手机选任务'
+  const title = (allowed ? '关闭' : '允许') + name
+  const Icon = lock ? LockKeyhole : MonitorSmartphone
   return (
     <div className="lv-permission">
       <div className="ct-between">
         <span className="ct-line">
-          <MonitorSmartphone size={16} />
-          <b>桌面接管</b>
+          <Icon size={16} />
+          <b>{lock ? '锁屏接管' : '桌面接管'}</b>
         </span>
         <button
           className="text-link"
           disabled={busy}
           onClick={() => {
             clear()
-            setIntent({ device, until, allowed: !selectable })
+            setIntent({ device, until, allowed: !allowed })
           }}
         >
           {title}
         </button>
       </div>
       <p className="ct-note">
-        {selectable ? '手机可在有效期内选择本项目的桌面对话。' : '只需接管一条对话时，在电脑连接该任务即可。'}
+        {lock
+          ? allowed
+            ? '仅本次授权有效。锁屏后仍需核对原对话和控件。'
+            : '单独允许这台手机在 Windows 锁定时操作原对话。'
+          : selectable
+            ? '手机可在有效期内选择本项目的桌面对话。'
+            : '只需接管一条对话时，在电脑连接该任务即可。'}
       </p>
       {intent && (
         <Sheet
-          title={intent.allowed ? '允许手机选任务' : '关闭手机选任务'}
-          icon={MonitorSmartphone}
+          title={(intent.allowed ? '允许' : '关闭') + name}
+          icon={Icon}
           close={close}
           error={gate.error}
           busy={busy}
@@ -138,7 +181,8 @@ export function DesktopPermission({ gate, project }: Pick<Props, 'gate' | 'proje
               </button>
               {valid && (
                 <button className="primary" disabled={busy} onClick={confirm}>
-                  {intent.allowed ? '确认允许选任务' : '确认关闭选任务'}
+                  {intent.allowed ? '确认允许' : '确认关闭'}
+                  {lock ? '锁屏接管' : '选任务'}
                 </button>
               )}
             </>
@@ -153,13 +197,52 @@ export function DesktopPermission({ gate, project }: Pick<Props, 'gate' | 'proje
                 <Smartphone size={16} />
                 {peer.name || peer.os} · {when(until)} 到期
               </h3>
-              {intent.allowed ? (
+              {lock && (
+                <div className="ct-pills">
+                  {status.rights.map((r) => (
+                    <span key={r}>
+                      <Check size={13} />
+                      {rights[r]}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {lock && intent.allowed ? (
+                <>
+                  <div className="dt-lock">
+                    <LockKeyhole size={18} />
+                    <div>
+                      <b>Windows 保持锁定</b>
+                      <p>仅在能核对原对话、轮次和控件时使用。授权到期或撤销后失效。</p>
+                    </div>
+                  </div>
+                  <p>
+                    {selectable
+                      ? '已允许手机选任务。锁屏后，手机可在此项目选择一条正在运行的桌面对话。'
+                      : '请在电脑点「连接桌面任务」指定一条对话。' +
+                        (status.rights.includes('execute')
+                          ? '想在锁屏后再选，可另行开启「允许手机选任务」。'
+                          : '')}
+                  </p>
+                  <div className="ct-alert">
+                    <CircleAlert size={16} />
+                    锁屏期间，持有这台手机的人仍可使用以上权限。操作沿用原桌面应用权限，可能包括完全访问。请仅授权本人保管的设备。
+                  </div>
+                </>
+              ) : lock ? (
+                <p>
+                  关闭后，手机将无法在锁屏期间操作桌面窗口。已提交的操作、正在执行的任务和其他授权保持不变。
+                </p>
+              ) : intent.allowed ? (
                 <>
                   <p>
                     这台手机可在授权期内自行选择本项目当前或随后运行的桌面对话，一次连接一条。手机可按已授予的权限操作，也可让电脑切换到所选对话。
                   </p>
                   <p>
-                    可还原最小化窗口、接入已核验的后台任务，或在中断后转到星轨后台继续。撤销选任务许可会断开由手机建立的窗口连接，已开始的后台任务仍会运行。
+                    {lockAccess
+                      ? '已开启锁屏接管，手机也可在锁屏时操作能核对的对话。'
+                      : '锁屏接管需单独授权。'}
+                    撤销选任务许可会断开由手机建立的窗口连接，已开始的后台任务仍会运行。
                   </p>
                   <div className="ct-alert">
                     <CircleAlert size={16} />
@@ -318,19 +401,19 @@ export function DesktopConnect({ gate, project, candidates, close }: Setup & { c
               <div>
                 <b>{status.local ? '在桌面应用里打开这条对话' : '核对原窗口和轮次'}</b>
                 <p>
-                  窗口操作需要 Windows
-                  解锁、对话可见、输入框为空。建议把后续消息设为「引导」。断开连接后任务仍会运行。
+                  保留一个 Codex 主窗口，展开侧栏，确保对话标题唯一、输入框为空。建议把后续消息设为「引导」。
                 </p>
               </div>
             </div>
             <div>
-              <Server size={18} />
+              <LockKeyhole size={18} />
               <div>
-                <b>离开电脑前</b>
+                <b>{status.desktop?.lockAccess ? '已允许锁屏接管' : '锁屏接管未开启'}</b>
                 <p>
-                  连接后会检查本机 Codex
-                  后台服务。若无法接入本轮，可先暂停任务，再转到星轨后台继续，锁屏后仍可控制。
-                  接电时可在电脑「手机访问 → 外出访问」开启临时保持唤醒。
+                  {status.desktop?.lockAccess
+                    ? 'Windows 锁定时会重新核对原对话和控件，核对通过后可按授权操作。'
+                    : '需要锁屏操作时，请在电脑「手机控制」单独开启「允许锁屏接管」。'}
+                  电脑需保持唤醒、联网，且星轨和 Codex 正在运行。
                 </p>
               </div>
             </div>
@@ -362,6 +445,10 @@ type Command = keyof typeof commands
 type Action = Command | 'probe'
 type Selection = { action: Command; snapshot: DesktopStatus }
 
+function verifiedLock(desktop: DesktopStatus) {
+  return desktop.condition === 'locked' && desktop.lockAccess === true && desktop.lockReady === true
+}
+
 function permits(gate: Gate, action: Action, target: DesktopStatus) {
   const { status, enabled, can } = gate
   const desktop = status.desktop
@@ -377,6 +464,8 @@ function permits(gate: Gate, action: Action, target: DesktopStatus) {
     desktop.token !== target.token ||
     desktop.state !== target.state ||
     desktop.condition !== target.condition ||
+    desktop.lockAccess !== target.lockAccess ||
+    desktop.lockReady !== target.lockReady ||
     desktop.receipt?.state === 'pending'
   )
     return false
@@ -395,7 +484,11 @@ function permits(gate: Gate, action: Action, target: DesktopStatus) {
       desktop.background === target.background &&
       (action !== 'join' || desktop.background === 'available')
     )
-  if (desktop.condition === 'locked') return false
+  if (
+    desktop.condition === 'locked' &&
+    (!desktop.lockAccess || (action !== 'locate' && !verifiedLock(desktop)))
+  )
+    return false
   if (action === 'restore')
     return desktop.condition === 'minimized' && can('execute') && available.includes('restore')
   if (desktop.condition === 'minimized') return false
@@ -442,6 +535,9 @@ function DesktopReview({
   const [title, label, Icon] = commands[action]
   const approval = action === 'accept' || action === 'decline'
   const handoff = action === 'handoff'
+  const locked =
+    snapshot.condition === 'locked' &&
+    ['steer', 'suspend', 'recover', 'locate', 'accept', 'decline'].includes(action)
   const [branch, setBranch] = useState(true)
   const queued = action === 'message'
   const compose = action === 'steer' || action === 'recover' || handoff || queued
@@ -520,6 +616,19 @@ function DesktopReview({
       ) : (
         <>
           {task && <TaskHeader task={task} />}
+          {locked && (
+            <div className="dt-lock">
+              <LockKeyhole size={18} />
+              <div>
+                <b>Windows 保持锁定</b>
+                <p>
+                  {action === 'locate'
+                    ? '只定位并核对原对话，不会发送消息。'
+                    : '本次操作沿用原桌面应用权限。请核对项目、对话和轮次。'}
+                </p>
+              </div>
+            </div>
+          )}
           {compose ? (
             <>
               {handoff && (
@@ -612,7 +721,9 @@ function DesktopReview({
                       ? '将通过桌面输入框发送。若后续消息设为排队，指令可能进入原生队列。请核对回执和原对话，避免重复发送。'
                       : '将在原对话中另起一轮，保留已完成的操作。其他排队任务仍按各自队列处理。'}
                   </p>
-                  <p className="ct-note">沿用桌面当前权限和账号额度。请保持对话可见、输入框为空。</p>
+                  {!locked && (
+                    <p className="ct-note">沿用桌面当前权限和账号额度。请保持对话可见、输入框为空。</p>
+                  )}
                 </>
               )}
             </>
@@ -634,7 +745,11 @@ function DesktopReview({
               <p className="ct-note">其他排队任务可能继续执行。请另行检查队列。</p>
             </>
           ) : action === 'locate' ? (
-            <p>电脑上的 Codex 将切换到这条对话。此操作会改变电脑当前显示的内容，不会发送消息。</p>
+            <p>
+              {locked
+                ? '电脑上的 Codex 将尝试定位这条对话。解锁后可能显示其内容。请等星轨确认原轮次，再选择操作。'
+                : '电脑上的 Codex 将切换到这条对话。此操作会改变电脑当前显示的内容，不会发送消息。'}
+            </p>
           ) : action === 'restore' ? (
             <>
               <p>电脑将显示最小化前的 Codex 窗口。不会切换对话或发送指令，还原后将重新核对当前任务。</p>
@@ -769,8 +884,9 @@ export function DesktopCard(props: Props) {
   }
   const can = (action: Command) => !!task && permits(gate, action, desktop)
   const canDecide = can('accept')
+  const direct = verifiedLock(desktop) && (canDecide || can('steer') || can('suspend') || can('recover'))
   const needsReview =
-    !locked &&
+    (!locked || direct) &&
     !minimized &&
     !!approval?.id &&
     !!approval.detail.trim() &&
@@ -795,9 +911,13 @@ export function DesktopCard(props: Props) {
             <h2>桌面接管</h2>
             <p className="ct-note">
               {!local
-                ? '选择正在运行的对话，检查原窗口和后台接入状态。'
+                ? desktop.lockAccess
+                  ? '已获锁屏接管许可。选择正在执行的任务，核对原对话和轮次。'
+                  : '选择正在运行的对话，检查原窗口和后台接入状态。'
                 : enabled
-                  ? '连接正在执行的对话。离开前可先暂停，再转到星轨后台继续。'
+                  ? desktop.lockAccess
+                    ? '已允许锁屏接管。连接一条对话，或允许手机自行选取。'
+                    : '连接正在执行的对话。需要锁屏接管时，在「手机控制」单独开启。'
                   : '先授权手机，再连接桌面应用中正在执行的对话。无需共享终端。'}
             </p>
           </div>
@@ -820,6 +940,7 @@ export function DesktopCard(props: Props) {
             className="ct-panel dt-card ct-active"
             data-waiting={needsReview || state === 'blocked'}
             data-desktop={state}
+            data-lock={direct}
             aria-label="桌面接管"
           >
             <div className="ct-between">
@@ -831,11 +952,15 @@ export function DesktopCard(props: Props) {
                 <i />
                 {needsReview
                   ? '等待审批'
-                  : locked
-                    ? '桌面已锁定'
-                    : minimized
-                      ? '窗口已最小化'
-                      : labels[state]}
+                  : direct
+                    ? state === 'paused'
+                      ? '已暂停'
+                      : '锁屏接管中'
+                    : locked
+                      ? '桌面已锁定'
+                      : minimized
+                        ? '窗口已最小化'
+                        : labels[state]}
               </span>
             </div>
             {task ? <TaskHeader task={task} /> : <p className="ct-note">正在核对原对话的轮次…</p>}
@@ -845,11 +970,31 @@ export function DesktopCard(props: Props) {
                 <p>{progress}</p>
               </div>
             )}
-            {locked ? (
-              <p className="ct-alert">
+            {direct ? (
+              <div className="dt-lock">
+                <LockKeyhole size={18} />
+                <div>
+                  <b>Windows 保持锁定</b>
+                  <p>
+                    {needsReview
+                      ? '原对话正在等待单次审批。'
+                      : state === 'paused'
+                        ? '原轮次已中断。恢复将在同一对话开启下一轮。'
+                        : '已核对原对话和轮次，操作沿用桌面权限。'}
+                  </p>
+                </div>
+                <time title={fullDate(status.until)}>{when(status.until)} 到期</time>
+              </div>
+            ) : locked ? (
+              <div className="ct-alert">
                 <LockKeyhole size={16} />
-                电脑锁屏或桌面不可用。解锁后不会自动发送指令或处理审批。
-              </p>
+                <div>
+                  {note || '电脑锁屏或桌面不可用。解锁后不会自动发送指令或处理审批。'}
+                  {!desktop.lockAccess && state === 'blocked' && (
+                    <p>锁屏接管需要在电脑「手机控制」中单独授权。</p>
+                  )}
+                </div>
+              </div>
             ) : (
               !!note && <p className={state === 'blocked' ? 'ct-alert' : 'ct-note'}>{note}</p>
             )}
@@ -919,7 +1064,9 @@ export function DesktopCard(props: Props) {
                 )}
               </div>
             )}
-            {task && state !== 'ended' && <BackgroundPanel gate={gate} desktop={desktop} open={open} />}
+            {task && !direct && state !== 'ended' && (
+              <BackgroundPanel gate={gate} desktop={desktop} open={open} />
+            )}
             {!local &&
               task &&
               !needsReview &&
@@ -947,13 +1094,13 @@ export function DesktopCard(props: Props) {
             {state === 'blocked' && (
               <div className="dt-alt">
                 <p className="ct-note">
-                  已配对？在 ChatGPT 手机应用的 Codex
-                  或「远程」中找到原对话，可尝试引导与审批。锁屏支持以官方应用为准，操作 Windows 桌面需解锁。
+                  已与官方应用配对？打开手机 ChatGPT 的 Codex
+                  或「远程」，选择这台电脑和原对话。可用操作以官方应用为准。
                 </p>
                 {task && <DetailTitle key={task.id} task={task} />}
                 <div className="ct-between">
                   <OfficialGuide />
-                  {local && <DesktopPair />}
+                  {local ? <DesktopPair /> : <MobileCodex />}
                 </div>
               </div>
             )}

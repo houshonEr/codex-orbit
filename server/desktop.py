@@ -16,6 +16,7 @@ from .text import clean
 
 OPS = {
     "desktop/allow": {"allowed", "device", "until", "confirm"},
+    "desktop/locked": {"allowed", "device", "until", "confirm"},
     "desktop/connect": {"task", "device", "until", "confirm"},
     "desktop/disconnect": {"task", "confirm"},
     "desktop/message": {"task", "token", "text", "confirm"},
@@ -30,7 +31,7 @@ OPS = {
     "desktop/recover": {"task", "token", "text", "confirm"},
     "desktop/decide": {"task", "token", "request", "decision", "confirm"},
 }
-PC_ONLY = {"desktop/allow"}
+PC_ONLY = {"desktop/allow", "desktop/locked"}
 RIGHT = {
     "message": "execute",
     "restore": "execute",
@@ -53,7 +54,7 @@ LABEL = {
     "decline": "桌面审批 · 拒绝",
 }
 NOTES = {
-    "locked": "电脑已锁定或桌面不可用，窗口操作已停用。解锁后不会自动重发。",
+    "locked": "电脑已锁定或桌面不可用。本次未获锁屏接管许可，无法操作窗口。",
     "minimized": "Codex 主窗口已最小化。还原会在电脑上显示窗口内容。",
     "window": "请保持一个可见的 Codex 桌面主窗口，取消最小化。",
     "target": "桌面没有选中目标对话。请打开原对话并让它在侧栏可见。",
@@ -78,7 +79,7 @@ BACKGROUND = {
     "idle": "",
     "checking": "正在检查原轮次能否在后台接入。",
     "available": "官方服务已加载原轮次。接入时还会复核实际权限。",
-    "offline": "未连上兼容的官方后台服务，无法在锁屏时直接接入这个窗口。",
+    "offline": "未连上兼容的官方后台服务。桌面接管可用时，可以直接操作原对话。",
     "external": "当前轮次由独立客户端执行，官方后台服务未托管这一轮。",
     "restricted": "账号、目录或执行策略不符合后台接入条件。",
 }
@@ -108,12 +109,14 @@ class Desktop:
         self.control = control
         self.supported = available()
         self.selectable = None
+        self.lock_lease = None
         self.session = None
         self.worker = None
         self.mutex = threading.Lock()
 
     def reset(self):
         self.selectable = None
+        self.lock_lease = None
         self.disconnect()
 
     def disconnect(self):
@@ -127,11 +130,14 @@ class Desktop:
     def status(self, project, lease, mobile):
         row = self.bound(project)
         selectable = bool(lease and self.selectable is lease)
+        access = bool(lease and self.lock_lease is lease)
         if not row or not lease or row.lease is not lease:
             return dict(
                 supported=self.supported,
                 state="off",
                 condition="",
+                lockAccess=access,
+                lockReady=False,
                 background="idle",
                 backgroundNote="",
                 mobile=False,
@@ -141,14 +147,14 @@ class Desktop:
                 capabilities=[],
                 note="请先断开其他项目中的桌面连接。" if self.session and not mobile else "",
             )
-        return row.status() | dict(mobile=row.mobile, selectable=selectable)
+        return row.status() | dict(mobile=row.mobile, selectable=selectable, lockAccess=access)
 
     def mutate(self, op, fields, actor, scope, view):
         c = self.control
         pid, task = fields["project"], fields.get("task")
         row = self.bound(pid)
         target = c.lease
-        if op in ("desktop/connect", "desktop/allow"):
+        if op in ("desktop/connect", "desktop/allow", "desktop/locked"):
             if not self.supported:
                 raise ValueError("此版本未安装 Windows 桌面连接组件。")
             if (
@@ -161,6 +167,14 @@ class Desktop:
                 or fields["until"] != target.until
             ):
                 raise CodexError("stale")
+            if op == "desktop/locked":
+                enabled = fields["allowed"]
+                if enabled != (self.lock_lease is target):
+                    self.lock_lease = target if enabled else None
+                    if row:
+                        row.permission_changed()
+                    c._log(pid, "允许锁屏接管" if enabled else "关闭锁屏接管")
+                return
             if op == "desktop/allow":
                 if "execute" not in target.rights:
                     raise ValueError("手机选取桌面任务需要执行权限。")
@@ -239,11 +253,14 @@ class Desktop:
             kind = fields["decision"]
             if kind not in ("accept", "decline") or fields["request"] != data["approval"]["id"]:
                 raise CodexError("stale")
-        row.action = (kind, fields.get("text", ""), row.head, row.screen)
+        if row.screen.get("locked") and (self.lock_lease is not target or kind == "restore"):
+            raise CodexError("stale")
+        locked = row.screen.get("locked") is True
+        row.action = (kind, fields.get("text", ""), row.head, row.screen, row.permission)
         row.publish("sending", "正在重新核对桌面控件和最新轮次。")
         row.receipt = dict(state="pending", text="等待电脑确认。", created=ms())
         row.wake.set()
-        c._log(pid, LABEL[kind], bool(actor))
+        c._log(pid, ("锁屏 · " if locked else "") + LABEL[kind], bool(actor))
 
 
 class Binding:
@@ -252,6 +269,7 @@ class Binding:
         self.c = service.control
         self.task = spec["task"]
         self.mobile = False
+        self.permission = object()
         self.wake = threading.Event()
         self.action = self.head = self.screen = self.receipt = None
         self.window_prefix = ""
@@ -263,6 +281,14 @@ class Binding:
         self.probing = None
         self.background = "checking" if "execute" in lease.rights else "idle"
         self.publish("checking", "正在确认电脑上选中的对话。")
+
+    def permission_changed(self):
+        # Permission epochs keep a revoked confirmation invalid even after a new opt-in.
+        self.permission = object()
+        self.mark = None
+        if not self.action and not self.joining and self.data["state"] != "ended":
+            self.publish("checking", "接管许可已更新，正在重新核对窗口与轮次。")
+        self.wake.set()
 
     def retry(self):
         # No new turn has been submitted. Resume observation only, never replay an action.
@@ -295,6 +321,7 @@ class Binding:
                 state="checking",
                 capabilities=[],
                 token="",
+                lockReady=False,
                 note="正在更新桌面状态。",
                 approval=None,
             )
@@ -302,7 +329,12 @@ class Binding:
 
     def publish(self, state, note, head=None, screen=None, caps=()):
         self.head, self.screen = head, screen
-        condition = (screen or {}).get("code", "")
+        code = (screen or {}).get("code", "")
+        locked = (screen or {}).get("locked") is True
+        condition = "locked" if locked else code
+        lock_ready = (
+            locked and code == "ok" and state in ("ready", "paused") and self.service.lock_lease is self.lease
+        )
         background = "idle"
         options = list(caps)
         if head and head["task"] == self.task and state in ("blocked", "ready", "paused"):
@@ -313,7 +345,8 @@ class Binding:
                 if background == "available":
                     options.append("join")
                 elif (
-                    condition in ("minimized", "locked")
+                    not lock_ready
+                    and condition in ("minimized", "locked")
                     and background in ("external", "offline")
                     and self.c.links.allowed is self.lease
                 ):
@@ -328,6 +361,8 @@ class Binding:
             self.task,
             tuple(caps),
             condition,
+            code,
+            lock_ready,
             background,
             (screen or {}).get("anchor"),
             (screen or {}).get("request"),
@@ -346,6 +381,7 @@ class Binding:
             token=self.token,
             capabilities=caps,
             condition=condition,
+            lockReady=lock_ready,
             background=background,
             backgroundNote=BACKGROUND[background],
         )
@@ -356,14 +392,21 @@ class Binding:
         if not head or head["task"] != self.task or head["state"] not in ("inProgress", "interrupted"):
             self.publish("ended", NOTES["stale"])
             return
+        locked = (screen or {}).get("locked") is True
+        if locked and self.service.lock_lease is not self.lease:
+            self.publish("blocked", NOTES["locked"], head, {"code": "locked"})
+            return
         anchor = (screen or {}).get("anchor", "")
         if self.window_prefix and anchor and not anchor.startswith(self.window_prefix):
             self.publish("blocked", NOTES["changed"])
             return
         if not screen or screen["code"] != "ok":
             code = screen["code"] if screen else "unavailable"
-            caps = ["locate"] if code == "target" else []
-            if code == "minimized":
+            caps = ["locate"] if code == "target" and not locked else []
+            note = NOTES.get(code, NOTES["unavailable"])
+            if code == "locked" and self.service.lock_lease is self.lease:
+                note = "无法核实本机锁屏会话。请在电脑检查登录状态和桌面窗口。"
+            if code == "minimized" or (locked and code == "target"):
                 anchor = screen.get("anchor", "")
                 if (
                     not anchor
@@ -374,8 +417,18 @@ class Binding:
                     self.publish("blocked", NOTES["changed"])
                     return
                 self.window_prefix = anchor
-                caps.append("restore")
-            self.publish("blocked", NOTES.get(code, NOTES["unavailable"]), head, screen, caps)
+                if locked:
+                    # Ask Codex to open this exact thread through its public link.
+                    # Never manipulate the locked window's visual state directly.
+                    caps.append("locate")
+                    note = (
+                        "窗口已最小化。可尝试通过 Codex 打开原对话，若仍无法核对须等解锁。"
+                        if code == "minimized"
+                        else "桌面未选中这条对话。请先核对标题，再在电脑打开原对话。"
+                    )
+                else:
+                    caps.append("restore")
+            self.publish("blocked", note, head, screen, caps)
             return
         if not screen.get("anchor") or self.anchor and self.anchor != screen["anchor"]:
             self.publish("blocked", NOTES["changed"])
@@ -403,7 +456,7 @@ class Binding:
                     for ch in detail
                 )
             ):
-                self.publish("blocked", NOTES["approval"])
+                self.publish("blocked", NOTES["approval"], head, screen)
                 return
             self.publish("ready", "桌面正在等待一次性审批。", head, screen, ["approve"])
             return
@@ -413,10 +466,10 @@ class Binding:
         else:
             self.publish("ready", "当前桌面对话已核对，操作沿用桌面权限。", head, screen, caps)
 
-    def _verify(self, adapter, kind, text, before, screen):
+    def _verify(self, adapter, kind, text, before, screen, valid):
         """Only acknowledge an observed effect, never infer delivery from a successful UI invocation."""
         deadline = time.monotonic() + 9
-        while self.valid() and time.monotonic() < deadline:
+        while valid() and time.monotonic() < deadline:
             head = adapter.read()
             same = head["task"] == before["task"]
             if kind == "steer" and same and head["messages"][len(before["messages"]) :] == (text,):
@@ -440,6 +493,10 @@ class Binding:
                     return head
             if kind in ("locate", "accept", "decline"):
                 after = adapter.scan(head)
+                if bool(after.get("locked")) != bool(screen.get("locked")):
+                    return None
+                if self.window_prefix and not after.get("anchor", "").startswith(self.window_prefix):
+                    return None
                 if after["code"] == "ok" and (not self.anchor or self.anchor == after["anchor"]):
                     if kind == "locate" or after.get("request") != screen.get("request"):
                         return head
@@ -447,14 +504,23 @@ class Binding:
         return None
 
     def _send(self, adapter, action):
-        kind, text, before, screen = action
+        kind, text, before, screen, permission = action
+
+        def valid():
+            with self.c.lock:
+                return (
+                    permission is self.permission
+                    and (not screen.get("locked") or self.service.lock_lease is self.lease)
+                    and self.valid()
+                )
+
         outcome, message = "uncertain", UNCERTAIN
         updated = None
         try:
-            if self.valid() and adapter.perform(before, screen, kind, text, self.valid):
+            if valid() and adapter.perform(before, screen, kind, text, valid):
                 if kind in ("accept", "decline"):
                     self.handled = screen["request"]
-                updated = self._verify(adapter, kind, text, before, screen)
+                updated = self._verify(adapter, kind, text, before, screen, valid)
                 if updated:
                     outcome = "confirmed"
                     message = VERIFY.get(kind, "已点击所选选项，原审批卡已消失。请核对执行结果。")
@@ -481,6 +547,8 @@ class Binding:
                         self.wake.clear()
                         todo = self.action
                         joining = self.joining
+                        permission = self.permission
+                        allow_locked = self.service.lock_lease is self.lease
                     if joining:
                         self.wake.wait(2)
                         continue
@@ -518,6 +586,7 @@ class Binding:
                             if not self.valid():
                                 break
                         try:
+                            adapter.allow_locked = allow_locked
                             screen = adapter.scan(head) if head["task"] == self.task else None
                         except Exception:
                             # A window outage cannot invalidate a separately verified daemon.
@@ -525,13 +594,13 @@ class Binding:
                         if not self.valid():
                             break
                         with self.c.lock:
-                            if not self.action and not self.joining:
+                            if not self.action and not self.joining and permission is self.permission:
                                 self.update(head, screen)
                                 if self.data["state"] == "ended":
                                     break
                     except Exception:
                         with self.c.lock:
-                            if not self.action and not self.joining:
+                            if not self.action and not self.joining and permission is self.permission:
                                 self.publish("blocked", NOTES["unavailable"])
                     self.wake.wait(2)
             finally:

@@ -168,3 +168,45 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(first["op"], "restore")
         self.assertFalse(first.get("text"))
         self.assertEqual((refusal, confirmed), ({"go": False}, {"go": True}))
+
+    def test_locked_pipe_requires_a_fresh_opt_in_and_the_same_lock_state(self):
+        head = self.adapter.read()
+        screen = dict(code="ok", locked=True, anchor="101:202:303:doc", suspend=True)
+        child = Mock(
+            stdin=io.BytesIO(),
+            stdout=io.BytesIO(b'{"code":"verify"}\n{"code":"sent"}\n'),
+        )
+        self.adapter.child = child
+        with patch.object(self.adapter, "scan", return_value=screen) as scan:
+            self.assertFalse(self.adapter.perform(head, screen, "suspend", "", lambda: True))
+            self.assertFalse(child.stdin.getvalue())
+            self.adapter.allow_locked = True
+            scan.return_value = dict(screen, locked=False)
+            self.assertFalse(self.adapter.perform(head, screen, "suspend", "", lambda: True))
+            self.assertFalse(child.stdin.getvalue())
+            scan.return_value = screen
+            self.assertTrue(self.adapter.perform(head, screen, "suspend", "", lambda: True))
+        command, reply = map(json.loads, child.stdin.getvalue().splitlines())
+        self.assertTrue(command["allowLocked"] and command["expectedLocked"])
+        self.assertEqual(command["op"], "suspend")
+        self.assertEqual(reply, {"go": True})
+
+    def test_locked_location_uses_only_verified_local_thread_and_never_restores(self):
+        head = self.adapter.read()
+        initial = dict(code="minimized", locked=True, anchor="11:22:33:")
+        with (
+            patch("os.startfile", create=True) as launch,
+            patch.object(self.adapter, "scan", return_value=initial) as scan,
+        ):
+            self.assertFalse(self.adapter.perform(head, initial, "locate", "", lambda: True))
+            self.adapter.allow_locked = True
+            self.assertFalse(self.adapter.perform(head, initial, "restore", "", lambda: True))
+            self.assertFalse(self.adapter.perform(head, initial, "locate", "extra", lambda: True))
+            self.assertFalse(self.adapter.perform(head, initial, "locate", "", lambda: False))
+            for change in [dict(locked=False), dict(anchor="11:22:44:"), dict(code="window")]:
+                scan.return_value = initial | change
+                self.assertFalse(self.adapter.perform(head, initial, "locate", "", lambda: True))
+            launch.assert_not_called()
+            scan.return_value = initial
+            self.assertTrue(self.adapter.perform(head, initial, "locate", "", lambda: True))
+            launch.assert_called_once_with("codex://threads/" + self.tid)
