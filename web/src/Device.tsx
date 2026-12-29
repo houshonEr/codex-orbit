@@ -282,6 +282,7 @@ export function Phone({
 }
 
 export function Preferences({
+  storage,
   info,
   last,
   board,
@@ -292,6 +293,7 @@ export function Preferences({
   auto,
   setAuto,
 }: {
+  storage?: () => void
   info: Info
   last: number
   board: Board
@@ -302,7 +304,7 @@ export function Preferences({
   auto: boolean
   setAuto: (v: boolean) => void
 }) {
-  const { computer } = useFeed()
+  const { computer, lite, toggleLite } = useFeed()
   const [confirm, ask] = useState(false)
   const [error, setError] = useState('')
   const local = info.role === 'local'
@@ -367,6 +369,31 @@ export function Preferences({
               <i />
             </button>
           </div>
+          {!local && (
+            <div className="preference">
+              <div>
+                <strong>省流量模式</strong>
+                <p>用小图浏览和对照，手动下载仍为原尺寸。</p>
+              </div>
+              <button
+                className="switch"
+                role="switch"
+                aria-label="省流量模式"
+                aria-checked={lite}
+                onClick={toggleLite}
+              >
+                <i />
+              </button>
+            </div>
+          )}
+          {storage && (
+            <button className="storage-setting" onClick={storage}>
+              <HardDrive size={17} />
+              <strong>成果存储</strong>
+              <span>{board.archive?.items.length} 个版本</span>
+              <ChevronDown size={16} />
+            </button>
+          )}
           {local && <PowerControl status={info.awake} />}
           <div className="button-row">
             <button
@@ -400,7 +427,7 @@ export function Preferences({
             <p>
               进展来自 Codex
               公开的过程说明。长时间没有新活动或后续已开启新一轮的运行记录会标为“待确认”。已完成表示这一轮已返回，不代表所有目标都达成。文件增减统计限于
-              Codex 记录的补丁，逐次累计，不代表 Git 净变化。图片读取当前仍在项目中的文件。
+              Codex 记录的补丁，逐次累计，不代表 Git 净变化。有快照时优先显示对应版本，其余图片取自当前文件。
             </p>
           </details>
           {error && <p className="form-error">{error}</p>}

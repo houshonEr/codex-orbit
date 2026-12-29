@@ -10,9 +10,23 @@ const { version } = JSON.parse(read('package.json'))
 const repo = 'https://github.com/houshonEr/codex-orbit'
 const docs = repo + '/blob/v' + version + '/docs/'
 const images = new Set(
-  ['account', 'approval', 'login', 'overview', 'timeline', 'compare', 'phone', 'updates', 'reply'].map(
-    (n) => n + '.webp',
-  ),
+  [
+    'account',
+    'approval',
+    'login',
+    'overview',
+    'timeline',
+    'compare',
+    'phone',
+    'updates',
+    'reply',
+    'archive',
+    'storage',
+    'slider',
+    'album',
+    'versions',
+    'mobile-compare',
+  ].map((n) => n + '.webp'),
 )
 const targets = new Set()
 const anchors = new Set()

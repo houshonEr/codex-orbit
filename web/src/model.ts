@@ -1,6 +1,6 @@
 export type Kind = 'terminal' | 'research' | 'network' | 'draft' | 'report'
 export type State = 'running' | 'done' | 'interrupted' | 'failed' | 'unknown'
-export type View = 'home' | 'projects' | 'history' | 'saved' | 'project'
+export type View = 'home' | 'projects' | 'history' | 'saved' | 'project' | 'archive'
 export type Filter = State | 'all'
 export type Layout = 'grid' | 'list'
 export type Tab = 'result' | 'progress' | 'changes' | 'thread'
@@ -13,6 +13,30 @@ export interface Photo {
   name: string
   role: 'result' | 'review' | 'input'
   time: number
+  snapshot?: SnapshotInfo
+  source?: string
+}
+export interface SnapshotInfo {
+  series: string
+  captured: number
+  width: number
+  height: number
+  origin: 'auto' | 'baseline' | 'manual'
+  version: number
+  digest: string
+}
+export interface ArchiveItem extends Photo {
+  task: string
+  project: string
+  snapshot: SnapshotInfo
+}
+export interface ArchiveState {
+  items: ArchiveItem[]
+  enabled: boolean
+  review: boolean
+  bytes: number
+  files: number
+  warning?: string
 }
 export interface News {
   kind: 'started' | 'progress' | 'question' | 'done' | 'interrupted' | 'failed' | 'unknown'
@@ -75,6 +99,7 @@ export interface Detail extends Task {
   artifacts: { id: string; name: string; relative: string }[]
 }
 export interface Board {
+  archive?: ArchiveState
   view?: string
   projects: Project[]
   tasks: Task[]

@@ -32,7 +32,14 @@ PLAN = {
     "turnPlanUpdated",
     "turn_plan_updated",
 }
-PUBLIC = {"userMessage", "agentMessage", "fileChange", "imageView"} | PLAN
+PUBLIC = {
+    "userMessage",
+    "agentMessage",
+    "fileChange",
+    "imageView",
+    "imageGeneration",
+    "image_generation",
+} | PLAN
 LOG_ITEMS = {kind.lower() for kind in PUBLIC | {"commandExecution"}}
 OTHER = "unassigned"
 

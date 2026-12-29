@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw, ShieldAlert, WifiOff } from 'lucide-react'
-import { api, HttpError, type Info } from './model'
+import { api, HttpError, type Info, getPref, pref } from './model'
 import { FeedContext, createFeed } from './feed'
 import { Pair } from './Device'
 import { Brand, Empty, Spinner } from './ui'
@@ -28,7 +28,16 @@ export default function Connection() {
   const connected = status === 'connected'
   const stamp = stampOf(info)
   const computer = !!info?.account && info.role === 'local' && library === (stamp || info.account.state)
-  const feed = useMemo(() => createFeed(computer, computer ? '' : stamp), [computer, stamp])
+  const [lite, setLite] = useState(() => getPref('lite', false))
+  const phone = info?.role === 'mobile'
+  const feed = useMemo(
+    () =>
+      createFeed(computer, computer ? '' : stamp, phone && lite, () => {
+        pref('lite', !lite)
+        setLite(!lite)
+      }),
+    [computer, stamp, phone, lite],
+  )
 
   const refreshInfo = useCallback(async (scheduled = false) => {
     if (stopped.current || (scheduled && request.current)) return

@@ -276,7 +276,9 @@ export function Cover({
           title={roles[photo.role] + ' · ' + photo.name}
         >
           <Images size={13} />
-          {roles[photo.role]} · {task.imageCount}
+          {photo.snapshot
+            ? (photo.snapshot.origin === 'baseline' ? '初始快照' : '已归档') + ' · V' + photo.snapshot.version
+            : roles[photo.role] + ' · ' + task.imageCount}
         </button>
       )}
       {!photo && !compact && <span className="art-caption">示意图</span>}

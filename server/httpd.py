@@ -7,17 +7,20 @@ import hashlib
 import json
 import re
 import socket
+import sqlite3
 import threading
+import zipfile
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from urllib.parse import urlsplit
+from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote, urlsplit
 
 from . import VERSION
 from .accounts import Accounts
+from .archive import StoredPhoto
 from .board import Board, encode_json
 from .codex import CodexError
-from .media import project_file
+from .media import MAX_BYTES, project_file
 from .pairing import COOKIE, SESSION_TTL, Pairing, addresses, allowed, qr_url
 from .power import Awake, platform_driver
 from .remote import Remote, RemoteDenied
@@ -123,8 +126,10 @@ class App:
         *,
         accounts: Accounts | None = None,
         remote: Remote | None = None,
+        archive_dir: Path | None = None,
     ):
-        self.board = Board(home)
+        self.archiving = bool(archive_dir and accounts)
+        self.board = Board(home, archive_dir, accounts.current if accounts else None)
         # Explicit desktop-only history and the linked view must not share projections.
         self.computer = Board(home) if accounts else self.board
         self.awake = Awake(platform_driver())
@@ -233,9 +238,27 @@ class App:
                         self.disable()
             self.sync_remote()
 
+    def collect(self):
+        # Independent of browser tabs, visibility and UI refresh preferences.
+        while not self.stopping.is_set():
+            try:
+                scope = self.accounts.current()
+                if scope:
+                    self.accounts.interest()
+                    self.board.account(scope)
+                elif self.board.archive:
+                    self.board.forget_account()
+            except Exception as exc:
+                print("Orbit archive:", type(exc).__name__, flush=True)
+            self.stopping.wait(1.05)
+
     def run(self):
         if self.accounts:
             self.accounts.start()
+        worker = None
+        if self.archiving:
+            worker = threading.Thread(target=self.collect, name="orbit-archive", daemon=True)
+            worker.start()
         threading.Thread(target=self.reaper, name="orbit-access", daemon=True).start()
         try:
             self.local.serve_forever(0.2)
@@ -246,6 +269,8 @@ class App:
             with self.remote_guard:
                 self._close_outside()
             self.local.server_close()
+            if worker:
+                worker.join(timeout=4)
             if self.accounts:
                 self.accounts.close()
 
@@ -410,6 +435,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, page.encode("utf8"), "text/html; charset=utf-8")
         return self.error("此设备未获授权或已断开。请在电脑上检查外出访问设置。", 403)
 
+    def _export_archive(self, snapshot, current):
+        """Stream a portable export without writing a second copy of the archive to disk."""
+        self.send_response(200)
+        for name, value in WEB_HEADERS.items():
+            self.send_header(name, value)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", 'attachment; filename="Orbit-archive.zip"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            with zipfile.ZipFile(self.wfile, "w") as bundle:
+                index = []
+                files = set()
+                for image in snapshot.manifest["archive"]["items"]:
+                    if not current():
+                        return
+                    photo = snapshot.photos[image["id"]]
+                    filename = "images/" + image["snapshot"]["digest"] + ".png"
+                    if filename not in files:
+                        data = photo.full()
+                        if not data or not current():
+                            return
+                        bundle.writestr(filename, data)
+                        files.add(filename)
+                    task = snapshot.details[image["task"]]
+                    index.append({**image, "file": filename, "turn": task["number"]})
+                if current():
+                    bundle.writestr("index.json", encode_json({"format": 1, "versions": index}))
+        except (OSError, sqlite3.Error, ValueError):
+            return
+
     def _read_data(self, path, query, post, body, grant, raw):
         app = self.server.app
         local = self.server.local
@@ -418,7 +476,14 @@ class Handler(BaseHTTPRequestHandler):
             if not local:
                 return self.error("接口不存在", 404)
             path = "/api/" + path[len("/api/computer/") :]
-        if post and path != "/api/search":
+        manage = (
+            local
+            and app.archiving
+            and not machine
+            and path
+            in ("/api/archive/settings", "/api/archive/save", "/api/archive/remove", "/api/archive/import")
+        )
+        if post and path != "/api/search" and not manage:
             return self.error("接口不存在", 404)
         if path == "/api/search":
             term = body.get("q")
@@ -455,8 +520,37 @@ class Handler(BaseHTTPRequestHandler):
             return self.error("访问权限已变化，请重新连接。", 401)
         if not local and snapshot.manifest.get("warning"):
             return self.error("暂时无法读取电脑上的记录。", 503)
+        if manage and post and scope:
+            if self.headers.get("X-Orbit-View") != scope.stamp:
+                return self.error("请刷新后再操作。", 409)
+            with app.board.lock:
+                if not current() or not app.board.archive or snapshot.manifest.get("warning"):
+                    return self.error("资料已变化，请刷新重试。", 409)
+                try:
+                    app.board.archive.change(snapshot, path.rsplit("/", 1)[1], body)
+                except ValueError as exc:
+                    return self.error(str(exc))
+                except (OSError, sqlite3.Error):
+                    return self.error("无法保存更改，请检查磁盘空间和图像是否可读。", 503)
+            return self.json({"ok": True})
         if post:
             return self.json(snapshot.search(term))
+        if scope and path == "/api/archive/export" and local and "archive" in snapshot.manifest:
+            if query != "view=" + scope.stamp:
+                return self.error("当前账号已切换，请刷新。", 409)
+            return self._export_archive(snapshot, current)
+        download = re.fullmatch("/api/archive/file/" + ID, path)
+        if scope and download:
+            archived = snapshot.photos.get(download[1])
+            data = archived.full() if isinstance(archived, StoredPhoto) else None
+            if not current() or not data:
+                return self.error("快照不可用。", 404)
+            return self.reply(
+                200,
+                data,
+                "image/png",
+                headers={"Content-Disposition": f'attachment; filename="Orbit-{download[1]}.png"'},
+            )
         if path == "/api/board":
             headers = {"ETag": snapshot.etag, "Vary": "Accept-Encoding, X-Orbit-View, X-Orbit-Delta"}
             previous = self.headers.get("If-None-Match")
@@ -549,7 +643,29 @@ class Handler(BaseHTTPRequestHandler):
             if not path.startswith("/api/"):
                 return self.error("接口不存在", 404) if post else self.static(path, url.query)
             body = {}
-            if post:
+            if post and local and app.archiving and path == "/api/archive/import":
+                scope = app.accounts.current()
+                if not scope or self.headers.get("X-Orbit-View") != scope.stamp:
+                    return self.error("当前账号已切换，请刷新。", 409)
+                if (
+                    self.headers.get("X-Orbit") != "1"
+                    or self.headers.get_content_type() != "application/octet-stream"
+                    or self.headers.get("Transfer-Encoding")
+                    or self.headers.get("Sec-Fetch-Site") == "cross-site"
+                    or len(self.headers.get_all("Content-Length", [])) != 1
+                ):
+                    return self.error("仅支持本机选择图片。", 403)
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= MAX_BYTES:
+                    return self.error("图片文件需在 30 MB 以内。", 413)
+                name = PureWindowsPath(unquote(self.headers.get("X-Orbit-Name", ""))).name
+                task = self.headers.get("X-Orbit-Task", "")
+                if not re.fullmatch(ID, task) or not name or len(name) > 255:
+                    return self.error("请选择图片和当前轮次。")
+                body = dict(task=task, name=name, raw=self.rfile.read(size))
+                if len(body["raw"]) != size:
+                    return self.error("图片传输不完整。")
+            elif post:
                 if (
                     self.headers.get("X-Orbit") != "1"
                     or self.headers.get_content_type() != "application/json"

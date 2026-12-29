@@ -26,16 +26,25 @@ class TestApp(App):
 
 
 class Linked:
-    def __init__(self, root: Path, history: int = 0):
+    def __init__(self, root: Path, history: int = 0, *, archive_dir: Path | None = None, prepare=None):
         if not 0 <= history <= 10000:
             raise ValueError("Invalid sample size")
         self.fixture = Fixture(root, 3)
         if history:
             self.add_history(history)
         self.identity = MockAccount(self.fixture, ALICE, path=root / "orbit" / "prefs.json")
+        if prepare:
+            prepare(self)
         self.net = MockTailnet(loopback=True)
         self.remote = Remote(self.identity.api, self.net, DemoVerification)
-        self.app = TestApp(self.fixture.home, STATIC, 0, accounts=self.identity.api, remote=self.remote)
+        self.app = TestApp(
+            self.fixture.home,
+            STATIC,
+            0,
+            accounts=self.identity.api,
+            remote=self.remote,
+            archive_dir=archive_dir,
+        )
         self.app.awake = Awake(PowerFixture())
         self.worker = threading.Thread(target=self.app.run, daemon=True)
         self.worker.start()

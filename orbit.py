@@ -40,8 +40,10 @@ def main():
         sys.exit("请先运行 npm run build 构建前端。")
     home = Path(args.home).expanduser().resolve()
     accounts = None if args.local_only else Accounts(home, Settings(settings_path(home)))
+    profile = settings_path(home)
+    archive_dir = profile.parent / "archives" / profile.stem if accounts else None
     try:
-        app = App(home, static, args.port, accounts=accounts)
+        app = App(home, static, args.port, accounts=accounts, archive_dir=archive_dir)
     except OSError:
         url = f"http://127.0.0.1:{args.port}/"
         if already_running(url):
@@ -51,7 +53,7 @@ def main():
             return
         if args.port != PORT:
             raise
-        app = App(home, static, 0, accounts=accounts)
+        app = App(home, static, 0, accounts=accounts, archive_dir=archive_dir)
     url = f"http://127.0.0.1:{app.local.server_port}/"
     print("星轨  ·  Codex 任务看板\n\n  " + url + "\n\n关闭窗口或按 Ctrl+C 停止服务。\n", flush=True)
     tray = None

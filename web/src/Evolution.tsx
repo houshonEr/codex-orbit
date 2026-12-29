@@ -46,13 +46,25 @@ function summary(task: Task) {
   return task.brief?.focus || task.step || task.summary || '暂时没有公开回复'
 }
 
+function sameImage(a?: Photo | null, b?: Photo | null) {
+  if (!a || !b) return false
+  if (a.snapshot && b.snapshot) return a.snapshot.digest === b.snapshot.digest
+  return a.id === b.id || a.source === b.id || b.source === a.id
+}
+
+function pictureLabel(photo: Photo) {
+  const s = photo.snapshot
+  if (!s) return roles[photo.role] + ' · ' + photo.name
+  return (s.origin === 'baseline' ? '现存版' : '已归档') + ' V' + s.version + ' · ' + photo.name
+}
+
 // Use the overview only. A comparison never needs to fetch a project's whole history.
 function recommend(tasks: Task[], anchor?: Task): Pair {
   const visual = tasks.filter((t) => t.cover && t.cover.role !== 'input')
   const results = visual.filter((t) => t.state === 'done' && t.cover?.role === 'result')
   const subject = anchor ?? results[0] ?? visual[0] ?? tasks[0]
   const others = tasks.filter((t) => t.id !== subject.id)
-  const distinct = (t: Task) => t.id !== subject.id && t.cover?.id !== subject.cover?.id
+  const distinct = (t: Task) => t.id !== subject.id && !sameImage(t.cover, subject.cover)
   const candidates = [results.filter(distinct), visual.filter(distinct), others].find((list) => list.length)!
   const other =
     candidates.find((t) => t.updated < subject.updated && t.thread === subject.thread) ??
@@ -214,8 +226,8 @@ function choosePictures(left: Photo[], right: Photo[], chosen: Pair) {
   const a = left.find((img) => img.id === chosen[0])
   const b = right.find((img) => img.id === chosen[1])
   const pick = (images: Photo[], except?: Photo) =>
-    images.find((img) => img.role === 'result' && img.id !== except?.id) ??
-    images.find((img) => img.role === 'review' && img.id !== except?.id) ??
+    images.find((img) => img.role === 'result' && !sameImage(img, except)) ??
+    images.find((img) => img.role === 'review' && !sameImage(img, except)) ??
     images.find((img) => img.role !== 'input')
   const first = a ?? pick(left, b)
   const second = b ?? pick(right, first)
@@ -243,7 +255,9 @@ function Comparison({
   const [gallery, show] = useState<Photo[]>()
   const [first, second] = choosePictures(left.detail?.images ?? [], right.detail?.images ?? [], chosen)
   const missing = first && second && (failed.includes(first.id) || failed.includes(second.id))
-  const same = first && second && first.id === second.id
+  const same = sameImage(first, second)
+  const archived = first?.snapshot && second?.snapshot
+  const baseline = first?.snapshot?.origin === 'baseline' || second?.snapshot?.origin === 'baseline'
   const ready = first && second && !same && !missing
   const shared = new Set(left.detail?.changes.map((c) => c.name))
   const common = new Set(right.detail?.changes.filter((c) => shared.has(c.name)).map((c) => c.name))
@@ -337,7 +351,7 @@ function Comparison({
                       </div>
                       {!!detail.images.length && (
                         <label className="select-input">
-                          <span>{photo ? roles[photo.role] + ' · ' + photo.name : '选择输入图'}</span>
+                          <span>{photo ? pictureLabel(photo) : '选择输入图'}</span>
                           <ChevronDown size={14} />
                           <select
                             aria-label={'选择图片 ' + side}
@@ -354,7 +368,7 @@ function Comparison({
                             )}
                             {detail.images.map((img) => (
                               <option key={img.id} value={img.id}>
-                                {roles[img.role]} · {img.name}
+                                {pictureLabel(img)}
                               </option>
                             ))}
                           </select>
@@ -374,10 +388,16 @@ function Comparison({
               </button>
             )}
             <span>
-              {same ? '两轮引用同一文件，请换图。' : ''}
-              {first || second
-                ? '图片取自当前文件，覆盖后的旧图无法还原。'
-                : '可选择同项目的其他轮次查看记录。'}
+              {same && (archived ? '两份归档的图片内容相同，请换图。' : '两轮引用同一文件，请换图。')}
+              {baseline
+                ? '现存版仅记录开始归档时的文件，无法还原覆盖前的内容。'
+                : archived
+                  ? ready
+                    ? '两图均已归档，打开对照可查看采集时间。'
+                    : '两图均已归档。'
+                  : first || second
+                    ? '未归档图片取自当前文件，覆盖后的旧图无法还原。'
+                    : '可选择同项目的其他轮次查看记录。'}
             </span>
           </div>
           <div className="evo-files">

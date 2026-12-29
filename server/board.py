@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .archive import Archive
 from .codex import Scope
 from .media import key, safe_root
 from .source import OTHER, Reader
@@ -73,7 +74,12 @@ class Snapshot:
             else:
                 pieces.append([index, 1])
         fields = {k: v for k, v in self.manifest.items() if k != "tasks"}
-        data = encode_json({"base": previous.etag, "size": len(after), "fields": fields, "pieces": pieces})
+        delta = {"base": previous.etag, "size": len(after), "fields": fields, "pieces": pieces}
+        # Progress on an unrelated task need not retransmit the entire photo catalogue.
+        if "archive" in fields and fields["archive"] == previous.manifest.get("archive"):
+            del fields["archive"]
+            delta["keepArchive"] = True
+        data = encode_json(delta)
         if len(data) >= len(self.encoded) * 0.9:
             return
         compressed = gzip.compress(data, compresslevel=4)
@@ -126,8 +132,11 @@ class Snapshot:
 class Board:
     """Keep only the latest snapshot in memory, reuse unchanged projections."""
 
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, archive_dir: Path | None = None, active=None):
         self.reader = Reader(home)
+        self._archive_dir = archive_dir
+        self._active = active
+        self.archive: Archive | None = None
         self.current = None
         self.lock = threading.RLock()
         self.checked = -100
@@ -140,12 +149,20 @@ class Board:
             previous = self._restricted
             full = self._read(force, scope)
             cached = self._restricted
-            if cached and cached[0] is full and cached[1] == scope:
-                return cached[2]
-            selection = full.restricted(scope)
-            if previous and previous[1] == scope:
+            same = cached and cached[0] is full and cached[1] == scope
+            raw = cached[3] if same else full.restricted(scope)
+            selection = raw
+            if self._archive_dir and scope.principal:
+                if not self.archive:
+                    self.archive = Archive(
+                        self._archive_dir,
+                        scope.principal,
+                        lambda: not self._active or self._active() == self._scope,
+                    )
+                selection = self.archive.project(raw, force)
+            if previous and previous[1] == scope and selection is not previous[2]:
                 selection.compare_to(previous[2])
-            self._restricted = (full, scope, selection)
+            self._restricted = (full, scope, selection, raw)
             return selection
 
     def forget_account(self):
@@ -155,6 +172,7 @@ class Board:
             self.current = None
             self.reader.cache = {}
             self._scope = None
+            self.archive = None
 
     def get(self, force=False) -> Snapshot:
         return self._read(force, None)
@@ -169,7 +187,7 @@ class Board:
                 self.current = None
                 self._restricted = None
             now = time.monotonic()
-            if self.current and now - self.checked < (0.5 if force else 2):
+            if self.current and now - self.checked < (0.5 if force else 1 if self._archive_dir else 2):
                 return self.current
             try:
                 snapshot = self._build(force)
@@ -225,7 +243,14 @@ class Board:
                     not force
                     and old
                     and old[0] is turn
-                    and now - old[1] < 120000
+                    and now - old[1]
+                    < (
+                        1100
+                        if self._archive_dir
+                        and turn.candidates
+                        and (old[2]["state"] == "running" or now - old[2]["updated"] < 120000)
+                        else 120000
+                    )
                     and not (old[2]["state"] == "running" and now - old[2]["updated"] > 5400000)
                 ):
                     _, _, data, detail, images, full, paths = old

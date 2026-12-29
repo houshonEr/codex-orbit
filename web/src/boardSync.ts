@@ -6,6 +6,7 @@ type Transition = {
   base: string
   size: number
   fields: Omit<Board, 'tasks'>
+  keepArchive?: boolean
   pieces: (Task | [number, number])[]
 }
 
@@ -46,7 +47,8 @@ function expand(patch: Transition, previous: BoardVersion): Board {
   }
   if (tasks.length !== patch.size || new Set(tasks.map((t) => t.id)).size !== tasks.length)
     throw new Error('任务数量不匹配')
-  return { ...patch.fields, tasks }
+  if (patch.keepArchive && !previous.data.archive) throw new Error('缺少对应图片档案')
+  return { ...patch.fields, ...(patch.keepArchive && { archive: previous.data.archive }), tasks }
 }
 
 export async function readBoard(

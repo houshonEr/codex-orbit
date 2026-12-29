@@ -127,10 +127,25 @@ class Turn:
                 self.candidates.extend(("result", m[2], stamp) for m in LINK.finditer(raw))
                 self.candidates.extend(("result", m[1], stamp) for m in ATTACHMENT.finditer(raw))
             elif msg and (not self.notes or self.notes[-1]["text"] != msg):
+                # A published preview may be replaced before the final message.
+                # Treat it as a process image, subject to the separate opt-in.
+                self.candidates.extend(
+                    ("review", m[2], stamp) for m in LINK.finditer(raw) if FILE.search(m[2])
+                )
+                self.candidates.extend(
+                    ("review", m[1], stamp) for m in ATTACHMENT.finditer(raw) if FILE.search(m[1])
+                )
                 self.notes.append(
                     {"time": stamp, "text": msg, "kind": "question" if questions else "message"}
                 )
                 self.events.append((stamp, "notes"))
+        elif kind == "imagegeneration" and item.get("status", "completed") == "completed":
+            # Accept saved workspace files only. Never load remote or embedded tool payloads.
+            for field_name in ("savedPath", "saved_path", "path"):
+                raw = item.get(field_name)
+                if isinstance(raw, str) and FILE.search(raw):
+                    self.candidates.append(("result", raw, stamp))
+                    break
         elif kind == "imageview":
             self.candidates.append(("review", item.get("path", ""), stamp))
         elif kind == "filechange" and item.get("status", "completed") == "completed":
@@ -141,6 +156,9 @@ class Turn:
                 row = file_stats(entry, cwd)
                 if not row:
                     continue
+                path = entry.get("path")
+                if row["kind"] != "delete" and isinstance(path, str) and FILE.search(path):
+                    self.candidates.append(("result", path, stamp))
                 old = self.changes.get(row["name"])
                 if old:
                     if old["kind"] == "add" and row["kind"] == "update":

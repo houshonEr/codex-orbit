@@ -49,6 +49,7 @@ import {
 import { Close, Empty, Modal, ProjectLabel, SaveButton, Spinner, StateBadge, StateGlyph } from './ui'
 import TaskLink from './TaskLink'
 import Gallery, { ImageStrip } from './Gallery'
+import { TaskArchive, type ArchiveControl } from './Storage'
 import Trace, { ActivityOverview } from './Trace'
 import './brief.css'
 
@@ -452,11 +453,13 @@ function Deliverables({ items, local }: { items: Detail['artifacts']; local: boo
 
 function Result({
   detail: d,
+  archive,
   openImage,
   tab,
   local,
 }: {
   detail: Detail
+  archive?: ArchiveControl
   openImage: (index: number, compare?: boolean) => void
   tab: (tab: Tab) => void
   local: boolean
@@ -508,6 +511,7 @@ function Result({
         <Deliverables items={d.artifacts} local={local} />
       </div>
       <ImageStrip images={d.images} open={openImage} />
+      {archive && <TaskArchive detail={d} control={archive} />}
       {!d.images.length && <ActivityOverview detail={d} open={() => tab('progress')} />}
       {hasResult && (
         <section className="reply">
@@ -540,6 +544,7 @@ function Result({
 }
 
 interface Props {
+  archive?: ArchiveControl
   task: Task
   actions: TaskActions
   tasks: Task[]
@@ -553,6 +558,7 @@ interface Props {
   canLink: boolean
 }
 export default function DetailPanel({
+  archive,
   task,
   actions,
   tasks,
@@ -709,6 +715,7 @@ export default function DetailPanel({
           ) : tab === 'result' ? (
             <Result
               detail={d}
+              archive={archive}
               local={local}
               openImage={(start, paired = false) => show({ start, paired, images: d.images })}
               tab={setTab}

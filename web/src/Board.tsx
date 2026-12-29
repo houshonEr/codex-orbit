@@ -152,7 +152,17 @@ function Tasks({
   )
 }
 
-export function Home({ board, actions, now, layout, setLayout, navigate }: Common) {
+export function Home({
+  board,
+  actions,
+  now,
+  layout,
+  setLayout,
+  navigate,
+  pickArchive,
+}: Common & { pickArchive: (photo: string) => void }) {
+  const { imageUrl } = useFeed()
+  const recent = board.archive?.items.slice(0, 3) ?? []
   const running = board.tasks
     .filter((t) => t.state === 'running')
     .sort(
@@ -253,6 +263,33 @@ export function Home({ board, actions, now, layout, setLayout, navigate }: Commo
         </div>
         <aside className="mission-rail" aria-label="活动与项目">
           <ActivityPanel actions={actions} tasks={board.tasks} now={now} />
+          {!!recent.length && (
+            <section className="recent-art">
+              <SectionHead
+                right={
+                  <button className="text-link" onClick={() => navigate('archive')}>
+                    进入画廊
+                    <ArrowRight size={15} />
+                  </button>
+                }
+              >
+                <Images className="section-icon" size={19} />
+                最新快照
+              </SectionHead>
+              <div>
+                {recent.map((im) => (
+                  <button
+                    key={im.id}
+                    onClick={() => pickArchive(im.id)}
+                    title={im.name + ' · ' + fullDate(im.snapshot.captured)}
+                  >
+                    <img loading="lazy" src={imageUrl(im.id, 'tile')} alt={im.name} />
+                    <span>V{im.snapshot.version}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <ProjectPulse board={board} now={now} navigate={navigate} />
         </aside>
       </div>
@@ -347,7 +384,7 @@ export function Records({
   setFilter,
   navigate,
 }: RecordsProps) {
-  const { api } = useFeed()
+  const { api, imageUrl: apiImage } = useFeed()
   const [more, setMore] = useState(PAGE)
   const [timeline, setTimeline] = useState(true)
   const projectTasks = useMemo(
@@ -416,6 +453,7 @@ export function Records({
   const refined = !!(photos || period || projectId || filter !== 'all')
   const title = isQuery ? '搜索结果' : project ? project.name : saved ? '我的收藏' : '任务记录'
   const subtitle = isQuery ? 'SEARCH' : project ? 'PROJECT' : saved ? 'BOOKMARKS' : 'TASK HISTORY'
+  const archiveItems = project ? board.archive?.items.filter((p) => p.project === project.id) : undefined
   const loading = isQuery && (!hits || (waiting && !candidates.length))
   return (
     <div className="content subpage records">
@@ -443,6 +481,25 @@ export function Records({
           </button>
         )}
       </header>
+      {archiveItems && archiveItems.length > 0 && project && (
+        <button className="project-files" onClick={() => navigate('archive', project.id)}>
+          <span className="project-roll">
+            {archiveItems.slice(0, 3).map((im) => (
+              <img key={im.id} src={apiImage(im.id, 'tile')} alt="" />
+            ))}
+          </span>
+          <span>
+            <strong>项目成果</strong>
+            <small>
+              {new Set(archiveItems.map((im) => im.snapshot.series)).size} 组图片 · {archiveItems.length}{' '}
+              个版本
+            </small>
+          </span>
+          <span>
+            查看画廊 <ChevronRight size={14} />
+          </span>
+        </button>
+      )}
       <div className="tabs filters" role="group" aria-label="任务状态">
         {statuses.map((f) => {
           const count = f === 'all' ? candidates.length : candidates.filter((t) => t.state === f).length

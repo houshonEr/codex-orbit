@@ -166,6 +166,7 @@ def archives(with_codex=False):
         "docs/changes-0.2.0.md",
         "docs/changes-0.2.1.md",
         "docs/changes-0.3.0.md",
+        "docs/changes-0.4.0.md",
         "docs/guide.md",
         "docs/development.md",
         "docs/account.webp",
@@ -177,6 +178,12 @@ def archives(with_codex=False):
         "docs/phone.webp",
         "docs/updates.webp",
         "docs/reply.webp",
+        "docs/archive.webp",
+        "docs/storage.webp",
+        "docs/slider.webp",
+        "docs/album.webp",
+        "docs/versions.webp",
+        "docs/mobile-compare.webp",
     ]
     for pattern in [
         "server/*.py",

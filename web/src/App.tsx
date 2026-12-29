@@ -9,6 +9,7 @@ import {
   Clock3,
   FolderKanban,
   HardDrive,
+  Images,
   LayoutDashboard,
   Menu,
   PanelLeft,
@@ -41,6 +42,8 @@ import {
   type View,
 } from './model'
 import { Home, Projects, Records } from './Board'
+import { Archive } from './Archive'
+import { StorageDialog } from './Storage'
 import { Phone, Preferences } from './Device'
 import { AccountDialog } from './Account'
 import { useFeed } from './feed'
@@ -54,6 +57,7 @@ const navigation: [View, string, string, LucideIcon][] = [
   ['projects', '项目一览', '项目', FolderKanban],
   ['history', '任务记录', '记录', Clock3],
   ['saved', '我的收藏', '收藏', Bookmark],
+  ['archive', '成果画廊', '画廊', Images],
 ]
 const taskInHash = () => location.hash.match(/^#task=([0-9a-f]{24})$/)?.[1] || ''
 const days = '日一二三四五六'
@@ -88,7 +92,9 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const [drawer, showDrawer] = useState(false)
   const [search, showSearch] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
-  const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | ''>(() => {
+  const [archiveFocus, focusImage] = useState('')
+  const [archiveProject, focusProject] = useState('')
+  const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | 'storage' | ''>(() => {
     if (isMobile) return ''
     return location.hash === '#phone' ? 'phone' : location.hash === '#settings' ? 'settings' : ''
   })
@@ -234,8 +240,10 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     pref('auto', m)
   }
   const navigate = (to: View, p = '', f: Filter = 'all') => {
+    focusImage('')
     setView(to)
-    setProject(p)
+    setProject(to === 'archive' ? '' : p)
+    focusProject(to === 'archive' ? p : '')
     setFilter(f)
     showDrawer(false)
     setQuery('')
@@ -280,6 +288,17 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     },
   }
   const common = { board, layout, setLayout, actions, now, navigate }
+  const sections = navigation.filter(([id]) => id !== 'archive' || !!board.archive)
+  const editArchive = !isMobile && !!feed.view && !feed.computer
+  const pickArchive = (photo: string) => {
+    if (selected) closeDetail()
+    navigate('archive')
+    focusImage(photo)
+  }
+  const updateArchive = async () => {
+    while (working.current) await new Promise((resolve) => setTimeout(resolve, 80))
+    await sync()
+  }
   const err = offline || board.warning || board.mode === 'missing'
   const current = board.tasks.find((t) => t.id === selected)
   const keyword = query.trim()
@@ -314,7 +333,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
         )}
       </header>
       <nav className="main-nav" aria-label="主导航">
-        {navigation.map(([id, label, , Icon]) => (
+        {sections.map(([id, label, , Icon]) => (
           <button
             key={id}
             onClick={() => navigate(id)}
@@ -322,6 +341,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           >
             <Icon size={18} />
             <span>{label}</span>
+            {id === 'archive' && <small>{board.archive?.items.length}</small>}
             {id === 'saved' && !!saved.size && (
               <small>{board.tasks.filter((t) => saved.has(t.id)).length}</small>
             )}
@@ -532,6 +552,17 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
             ) : (
               <Spinner />
             )
+          ) : !keyword && view === 'archive' && board.archive ? (
+            <Archive
+              key={epoch}
+              board={board}
+              actions={actions}
+              now={now}
+              local={editArchive}
+              settings={() => setModal('storage')}
+              initial={archiveFocus}
+              initialProject={archiveProject}
+            />
           ) : !board.tasks.length ? (
             <Empty
               icon={HardDrive}
@@ -569,7 +600,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
               )}
             </Empty>
           ) : !keyword && view === 'home' ? (
-            <Home {...common} />
+            <Home {...common} pickArchive={pickArchive} />
           ) : !keyword && view === 'projects' ? (
             <Projects {...common} />
           ) : (
@@ -586,7 +617,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           )}
         </main>
         <nav className="mobile-nav" aria-label="底部导航">
-          {navigation.map(([id, , label, Icon]) => (
+          {sections.map(([id, , label, Icon]) => (
             <button
               key={id}
               aria-current={
@@ -634,6 +665,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       )}
       {modal === 'settings' && (
         <Preferences
+          storage={editArchive && board.archive ? () => setModal('storage') : undefined}
           last={last}
           info={info}
           board={board}
@@ -645,8 +677,19 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           stop={stop}
         />
       )}
+      {modal === 'storage' && editArchive && board.archive && (
+        <StorageDialog board={board} refresh={updateArchive} close={() => setModal('')} />
+      )}
       {current && (
         <DetailPanel
+          archive={
+            board.archive && {
+              state: board.archive,
+              jump: pickArchive,
+              refresh: updateArchive,
+              edit: editArchive,
+            }
+          }
           key={current.id}
           task={current}
           actions={actions}
