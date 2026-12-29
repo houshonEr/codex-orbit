@@ -47,7 +47,9 @@ class Window:
         self.actions.append((action, text))
         if self.lost_reply:
             raise CodexError("detached")
-        if action == "locate":
+        if action == "restore":
+            self.screen = getattr(self, "after_restore", self.selected).copy()
+        elif action == "locate":
             self.screen = self.selected.copy()
         elif action == "steer":
             self.head = dict(head, messages=(*head["messages"], text))
@@ -76,6 +78,7 @@ class DesktopHTTPTests(unittest.TestCase):
     denied = live.LiveTests.denied
 
     def setUp(self):
+        self.enterContext(patch("server.desktop.probe_background", return_value="offline"))
         self.adapter = self.enterContext(patch("server.desktop.Adapter"))
         live.LiveTests.setUp(self)
         self.app.control.desktop.supported = True
@@ -317,7 +320,7 @@ class DesktopHTTPTests(unittest.TestCase):
         self.denied("desktop/locate", **self.action(row))
         self.window.screen = {"code": "target"}
         blocked = self.wait(lambda d: d["state"] == "blocked")
-        self.assertEqual(blocked["capabilities"], ["locate"])
+        self.assertCountEqual(blocked["capabilities"], ["locate", "probe"])
         self.denied("desktop/steer", **self.action(row, text="不能投递到另一窗口"))
         self.denied("desktop/suspend", **self.action(blocked))
         self.call("desktop/locate", mobile=True, **self.action(blocked))
@@ -379,3 +382,87 @@ class DesktopHTTPTests(unittest.TestCase):
         self.call("desktop/decide", mobile=True, **fields)
         self.receipt("confirmed")
         self.assertEqual(self.window.actions, [("accept", "")])
+
+    def minimize(self):
+        window = "101:202:303:"
+        self.window.selected["anchor"] = window + "document"
+        self.window.screen = self.window.selected.copy()
+        original = self.connect()
+        self.denied("desktop/restore", **self.action(original))
+        self.window.screen = dict(code="minimized", anchor=window)
+        row = self.wait(lambda d: d["token"] != original["token"] and "restore" in d["capabilities"])
+        self.assertNotIn(window, json.dumps(row))
+        self.assertFalse({"steer", "suspend", "approve", "recover", "locate"} & set(row["capabilities"]))
+        return row
+
+    def test_restore_once_does_not_submit_or_open_other_conversations(self):
+        row = self.minimize()
+        self.denied("desktop/restore", **self.action(row, confirm=False))
+        self.denied("desktop/restore", **self.action(row, anchor="other"))
+        self.denied("desktop/restore", **self.action(row, task=self.image["task"]))
+        self.denied("desktop/locate", **self.action(row))
+        self.denied("desktop/steer", **self.action(row, text="不可在最小化时填写"))
+        self.denied("desktop/suspend", **self.action(row))
+        fields = self.action(row, nonce=uuid4().hex)
+        for _ in range(2):
+            self.call("desktop/restore", mobile=True, **fields)
+        self.receipt("confirmed")
+        ready = self.wait(lambda d: d["state"] == "ready")
+        self.assertIn("steer", ready["capabilities"])
+        self.assertNotEqual(row["token"], ready["token"])
+        self.denied("desktop/restore", **self.action(row))
+        self.assertEqual(self.window.actions, [("restore", "")])
+
+    def test_restore_to_different_conversation_requires_separate_locate(self):
+        row = self.minimize()
+        self.window.after_restore = dict(code="target", anchor=self.window.screen["anchor"])
+        self.call("desktop/restore", mobile=True, **self.action(row))
+        self.receipt("confirmed")
+        target = self.wait(lambda d: "locate" in d["capabilities"])
+        self.assertNotIn("steer", target["capabilities"])
+        self.assertNotIn("restore", target["capabilities"])
+        self.assertEqual(self.window.actions, [("restore", "")])
+
+    def test_restore_denied_without_execute_or_with_lock_screen(self):
+        self.grant["rights"] = ["approve", "interrupt"]
+        self.window.screen = dict(code="minimized", anchor="101:202:303:")
+        self.enable()
+        self.call("desktop/connect", **self.binding())
+        row = self.wait(lambda d: d["state"] == "blocked")
+        self.assertNotIn("restore", row["capabilities"])
+        self.denied("desktop/restore", **self.action(row))
+        self.call("disable")
+        self.assertTrue(self.window.closed.wait(3))
+        self.grant["rights"] = ["execute"]
+        self.window.screen = {"code": "locked"}
+        self.enable()
+        self.call("desktop/connect", **self.binding())
+        locked = self.wait(lambda d: d["state"] == "blocked")
+        self.assertNotIn("restore", locked["capabilities"])
+        self.denied("desktop/restore", **self.action(locked))
+        self.assertEqual(self.window.actions, [])
+
+    def test_restore_rechecks_window_identity_during_confirmation(self):
+        row = self.minimize()
+        self.window.release.clear()
+        self.call("desktop/restore", mobile=True, **self.action(row))
+        self.assertTrue(self.window.invoked.wait(3))
+        self.window.screen = dict(code="minimized", anchor="101:202:999:")
+        self.window.release.set()
+        self.receipt("failed")
+        blocked = self.wait(lambda d: d["state"] == "blocked")
+        self.assertNotIn("restore", blocked["capabilities"])
+        self.denied("desktop/restore", **self.action(row))
+        self.denied("desktop/restore", **self.action(blocked))
+        self.assertEqual(self.window.actions, [])
+
+    def test_restore_cannot_run_after_revocation(self):
+        row = self.minimize()
+        self.window.release.clear()
+        self.call("desktop/restore", mobile=True, **self.action(row))
+        self.assertTrue(self.window.invoked.wait(3))
+        self.call("disable")
+        self.window.release.set()
+        self.assertTrue(self.window.closed.wait(3))
+        self.denied("desktop/restore", **self.action(row))
+        self.assertEqual(self.window.actions, [])

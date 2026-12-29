@@ -203,6 +203,7 @@ def verify():
             "server.live_host",
             "server.live_engine",
             "server.native_queue",
+            "server.background",
             "server.desktop",
             "server.desktop_adapter",
         } <= set(inner.toc)

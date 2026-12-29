@@ -27,6 +27,7 @@ import {
   Plus,
   Radio,
   RotateCw,
+  Server,
   ShieldCheck,
   Smartphone,
   Square,
@@ -943,10 +944,29 @@ function Metadata({ job }: { job: Job }) {
     <div className="ct-meta">
       <span>
         {job.mobile ? <Smartphone size={14} /> : <Monitor size={14} />}
-        {job.mobile ? '手机' : '电脑'}发起
+        {job.mobile ? '手机' : '电脑'}
+        {job.mode === 'attach' ? '接入' : '发起'}
       </span>
-      <span>{job.mode === 'attach' ? '共享终端' : modes[job.mode]}</span>
-      <span>{job.mode === 'attach' ? '沿用终端权限' : job.write ? '项目可写' : '只读分析'}</span>
+      <span>
+        {job.background
+          ? 'Codex 后台'
+          : job.handoff
+            ? job.mode === 'fork'
+              ? '星轨后台分支'
+              : '星轨后台续接'
+            : job.mode === 'attach'
+              ? '共享终端'
+              : modes[job.mode]}
+      </span>
+      <span>
+        {job.mode === 'attach'
+          ? job.background
+            ? '沿用原权限'
+            : '沿用终端权限'
+          : job.write
+            ? '项目可写'
+            : '只读分析'}
+      </span>
       {job.caption && (
         <span>
           <FileImage size={14} />
@@ -988,6 +1008,12 @@ function Active({
       <div className="ct-stack">
         <h3>{job.title}</h3>
         <Metadata job={job} />
+        {!job.shared && (job.mode !== 'attach' || job.background) && (
+          <p className="ct-note">
+            <Server size={15} />
+            后台控制 · 可锁屏或最小化，请保持电脑唤醒、联网。操作 Windows 桌面仍需解锁。
+          </p>
+        )}
         {job.title !== job.prompt && (
           <details>
             <summary>查看完整要求</summary>
@@ -1080,7 +1106,8 @@ function Result({
                 ? gate.can('execute')
                   ? '恢复后会从原对话另起一轮。已完成的操作仍然保留。'
                   : '请在电脑恢复，此设备需要执行权限。'
-                : '暂时无法恢复。请检查原对话是否已同步、是否出现新轮次，以及共享终端是否在线。'}
+                : '暂时无法恢复。请检查原对话是否已同步、是否出现新轮次。' +
+                  (job.shared ? '请保持共享终端在线。' : '')}
             </p>
           )}
           <div className="ct-line">

@@ -183,7 +183,6 @@ export function MessagePermission({ gate }: { gate: Gate }) {
   const allow = intent?.allow
   if (!status.live || !enabled || !status.rights.includes('execute')) return null
   const granted = status.live.nativeAllowed
-  if (gate.desktop && !granted) return null
   if (!status.local)
     return granted ? (
       <div className="ct-pills">

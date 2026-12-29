@@ -443,6 +443,10 @@ class ControlEngine:
             error = event.get("error")
             if error is not None:
                 self._submitted = False
+                if method == "thread/resume" and "already has an active writer" in str(
+                    error.get("message", "")
+                ):
+                    raise CodexError("writerBusy")
                 if error.get("code") in (-32601, -32602):
                     raise CodexError("upgrade")
                 if (error.get("data") or {}).get("type") == "modelProviderMismatch":
@@ -513,6 +517,8 @@ class ControlEngine:
             raise CodexError("unsupported")
         if row["status"] not in ("completed", "interrupted", "failed") or row["completed_at"] is None:
             raise CodexError("foreign")
+        if self.spec.get("handoff") and row["status"] != "interrupted":
+            raise CodexError("stale")
         if row["turn_id"] != turn:
             raise CodexError("stale")
 

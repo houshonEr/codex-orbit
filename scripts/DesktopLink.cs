@@ -18,6 +18,9 @@ internal static class DesktopLink
     delegate bool WindowCallback(IntPtr hwnd, IntPtr data);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);
+    const int SW_SHOWNOACTIVATE=4;
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder buffer, int length);
     [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
@@ -42,7 +45,7 @@ internal static class DesktopLink
     static int Owner(IntPtr hwnd)
     {
         int pid;
-        if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || GetWindowThreadProcessId(hwnd, out pid) == 0) return 0;
+        if (!IsWindowVisible(hwnd) || GetWindowThreadProcessId(hwnd, out pid) == 0) return 0;
         var name = new StringBuilder(160);
         if (GetClassName(hwnd, name, name.Capacity) == 0 || name.ToString() != "Chrome_WidgetWin_1") return 0;
         var handle = OpenProcess(0x1000, false, pid);
@@ -140,15 +143,27 @@ internal static class DesktopLink
         }
     }
 
-    static View Scan(Request q, bool filled)
+    // Include minimized windows in the uniqueness check. The minimized anchor
+    // identifies only the window, never a conversation or a permission to send.
+    static View Window()
     {
         var v = new View();
         if (!Unlocked()) { v.code="locked"; return v; }
         var candidates = new List<IntPtr>();
-        EnumWindows((h,d) => { if (Owner(h)!=0) candidates.Add(h); return true; }, IntPtr.Zero);
-        if (candidates.Count!=1) { v.code="window"; return v; }
+        if (!EnumWindows((h,d) => { if (Owner(h)!=0) candidates.Add(h); return true; }, IntPtr.Zero)
+            || candidates.Count!=1) { v.code="window"; return v; }
         v.hwnd=candidates[0]; v.pid=Owner(v.hwnd);
-        if (v.pid == 0) return v;
+        if (v.pid == 0 || IsHungAppWindow(v.hwnd)) { v.code="window"; return v; }
+        using (var process=Process.GetProcessById(v.pid))
+            v.anchor=v.pid+":"+v.hwnd.ToInt64()+":"+process.StartTime.ToUniversalTime().Ticks+":";
+        if (IsIconic(v.hwnd)) v.code="minimized";
+        return v;
+    }
+
+    static View Scan(Request q, bool filled)
+    {
+        var v=Window();
+        if (v.code!="controls") return v;
         var root=Element.FromHandle(v.hwnd);
         var docs=Children(root,ControlType.Document).Where(Shown).ToArray();
         if (docs.Length!=1 || !Value(docs[0]).StartsWith("app://",StringComparison.Ordinal)) return v;
@@ -159,7 +174,7 @@ internal static class DesktopLink
         v.header = v.doc.FindAll(TreeScope.Descendants,exact).Cast<Element>()
               .Where(b=>Shown(b) && HasParent(b,ControlType.ToolBar)).SingleOrDefault();
         if (v.header==null || !ActivePage.Matches(v.hwnd,q.title)) { v.code="target"; return v; }
-        v.anchor=v.pid+":"+v.hwnd.ToInt64()+":"+Id(v.doc);
+        v.anchor+=Id(v.doc);
         var buttons=Children(v.doc,ControlType.Button).Where(Shown).ToArray();
         Element yes=Only(buttons, Allow), no=Only(buttons,Deny);
         if (yes!=null || no!=null || buttons.Any(b=>Approve.Contains(b.Current.Name))) {
@@ -203,12 +218,33 @@ internal static class DesktopLink
     }
     static bool Bound(Request q, View v)
     {
-        return v.code=="ok" && v.anchor==q.anchor && Owner(v.hwnd)==v.pid && Unlocked() &&
+        return v.code=="ok" && v.anchor==q.anchor && Owner(v.hwnd)==v.pid && !IsIconic(v.hwnd) && Unlocked() &&
             v.doc.Current.Name==q.title && v.header.Current.Name==q.title && Shown(v.header);
+    }
+
+    static object Restore(Request q)
+    {
+        var denied=new { code="blocked" };
+        if (String.IsNullOrEmpty(q.anchor) || !String.IsNullOrEmpty(q.text) ||
+            !String.IsNullOrEmpty(q.request)) return denied;
+        var v=Window();
+        if (v.code!="minimized" || v.anchor!=q.anchor || !Verify()) return denied;
+        var current=Window();
+        if (current.code!="minimized" || current.anchor!=q.anchor || current.hwnd!=v.hwnd ||
+            Owner(v.hwnd)!=v.pid || !IsIconic(v.hwnd) || !Unlocked()) return denied;
+        // ShowWindow's return value describes prior visibility, not success.
+        // Never focus a control or retry. The caller will rescan the original
+        // conversation and permissions before offering any subsequent action.
+        changed=true;
+        ShowWindow(v.hwnd,SW_SHOWNOACTIVATE);
+        if (!Unlocked() || Owner(v.hwnd)!=v.pid || IsIconic(v.hwnd))
+            return new { code="uncertain" };
+        return new {code="sent"};
     }
 
     static object Act(Request q)
     {
+        if (q.op=="restore") return Restore(q);
         var v=Scan(q,false);
         if (q.op=="check") return v;
         var denied=new { code="blocked" };

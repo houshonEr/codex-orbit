@@ -87,6 +87,38 @@
 .dt-alt a {
   min-height: 36px;
 }
+.dt-alt .lv-clipboard {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px;
+}
+.dt-alt .lv-clipboard b {
+  font-size: 13px;
+}
+.dt-background {
+  display: grid;
+  gap: 4px;
+  padding: 8px 13px 11px;
+  font-size: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.dt-background[data-available='true'] {
+  background: var(--soft-green);
+  border-color: var(--ct-forest);
+  padding-block: 13px;
+}
+.dt-background[data-available='true'] b {
+  color: var(--teal);
+}
+.dt-background > button {
+  margin-top: 6px;
+  justify-self: start;
+}
 @container command (max-width: 645px) {
   .dt-start {
     grid-template-columns: auto minmax(0, 1fr);
@@ -104,6 +136,9 @@
   }
 }
 @container command (max-width: 475px) {
+  .dt-background > button {
+    justify-self: stretch;
+  }
   .dt-actions > button {
     flex: 1 1 auto;
   }

@@ -18,6 +18,12 @@ OPS = {
     "desktop/allow": {"allowed", "device", "until", "confirm"},
     "desktop/connect": {"task", "device", "until", "confirm"},
     "desktop/disconnect": {"task", "confirm"},
+    "desktop/message": {"task", "token", "text", "confirm"},
+    "desktop/restore": {"task", "token", "confirm"},
+    "desktop/probe": {"task", "token", "confirm"},
+    "desktop/join": {"task", "token", "confirm"},
+    "desktop/handoff": {"task", "token", "text", "write", "confirm"},
+    "desktop/branch": {"task", "token", "text", "write", "confirm"},
     "desktop/locate": {"task", "token", "confirm"},
     "desktop/steer": {"task", "token", "text", "confirm"},
     "desktop/suspend": {"task", "token", "confirm"},
@@ -26,6 +32,11 @@ OPS = {
 }
 PC_ONLY = {"desktop/allow"}
 RIGHT = {
+    "message": "execute",
+    "restore": "execute",
+    "probe": "execute",
+    "join": "execute",
+    "handoff": "execute",
     "locate": "execute",
     "steer": "execute",
     "suspend": "interrupt",
@@ -33,6 +44,7 @@ RIGHT = {
     "approve": "approve",
 }
 LABEL = {
+    "restore": "还原 Codex 桌面窗口",
     "locate": "定位桌面对话",
     "steer": "向桌面追加指令",
     "suspend": "停止桌面当前轮次",
@@ -41,7 +53,8 @@ LABEL = {
     "decline": "桌面审批 · 拒绝",
 }
 NOTES = {
-    "locked": "请解锁电脑，并保持应用窗口可见。",
+    "locked": "电脑已锁定或桌面不可用，窗口操作已停用。解锁后不会自动重发。",
+    "minimized": "Codex 主窗口已最小化。还原会在电脑上显示窗口内容。",
     "window": "请保持一个可见的 Codex 桌面主窗口，取消最小化。",
     "target": "桌面没有选中目标对话。请打开原对话并让它在侧栏可见。",
     "changed": "窗口或对话已改变。请在电脑重新连接。",
@@ -52,12 +65,40 @@ NOTES = {
     "stale": "该轮次已经结束或有新的轮次。请断开后重新选择。",
 }
 VERIFY = {
+    "restore": "已核对窗口还原。请确认当前对话后再操作。",
     "locate": "已在桌面核对原对话。",
     "steer": "已在原轮次核对追加内容。",
     "suspend": "电脑已确认本轮中断，已有文件改动保留。",
     "recover": "已在原对话核对恢复指令和新轮次。",
 }
 UNCERTAIN = "未能确认执行结果，请核对桌面、草稿及原生队列。避免重复提交。"
+
+
+BACKGROUND = {
+    "idle": "",
+    "checking": "正在检查原轮次能否在后台接入。",
+    "available": "官方服务已加载原轮次。接入时还会复核实际权限。",
+    "offline": "未连上兼容的官方后台服务，无法在锁屏时直接接入这个窗口。",
+    "external": "当前轮次由独立客户端执行，官方后台服务未托管这一轮。",
+    "restricted": "账号、目录或执行策略不符合后台接入条件。",
+}
+
+
+def probe_background(spec):
+    """An independent server's copy of a history entry is never evidence of a live turn."""
+    from .background import BackgroundHost
+
+    try:
+        state = BackgroundHost(spec).probe()
+    except CodexError as exc:
+        if exc.code in ("notHosted", "stale", "foreign"):
+            return "external"
+        if exc.code in ("protected", "changed", "target"):
+            return "restricted"
+        return "offline"
+    except Exception:
+        return "offline"
+    return state if state in ("input", "approval") else "available" if state == "running" else "external"
 
 
 class Desktop:
@@ -90,6 +131,9 @@ class Desktop:
             return dict(
                 supported=self.supported,
                 state="off",
+                condition="",
+                background="idle",
+                backgroundNote="",
                 mobile=False,
                 selectable=selectable,
                 task="",
@@ -123,6 +167,9 @@ class Desktop:
                 self.selectable = target if fields["allowed"] else None
                 if row and row.mobile and not self.selectable:
                     self.disconnect()
+                job = c.active.get(pid)
+                if not self.selectable and job and job.desktop_selected and job.attached_by is target:
+                    c._revoke(job)
                 c._log(pid, "允许手机选择桌面任务" if self.selectable else "关闭手机选择桌面任务")
                 return
             if (
@@ -147,6 +194,8 @@ class Desktop:
             return
         if not row or row.task != task or target is not row.lease:
             raise CodexError("stale")
+        if row.joining:
+            raise CodexError("busy")
         if op == "desktop/disconnect":
             if actor and (self.selectable is not actor or not row.mobile):
                 raise CodexError("stale")
@@ -154,7 +203,7 @@ class Desktop:
             c._log(pid, "断开桌面对话", bool(actor))
             return
         kind = op.split("/")[1]
-        name = "approve" if kind == "decide" else kind
+        name = {"decide": "approve", "branch": "handoff"}.get(kind, kind)
         data = row.status()
         if (
             not fields["token"]
@@ -164,6 +213,28 @@ class Desktop:
             or row.action
         ):
             raise CodexError("stale")
+        if kind == "message":
+            if c.links.allowed is not row.lease:
+                raise CodexError("stale")
+            c.links.native("native/add", fields, actor, scope, view)
+            row.mark = None
+            row.publish("checking", "已请求提交到下一轮，请核对下方留言记录。")
+            row.wake.set()
+            return
+        if kind == "probe":
+            if time.monotonic() < row.retry_at:
+                raise ValueError("请稍后再检查后台服务。")
+            row.retry_at = time.monotonic() + 5
+            row.background = "checking"
+            row.publish("checking", BACKGROUND["checking"])
+            row.wake.set()
+            return
+        if name in ("join", "handoff"):
+            # Do not run two controllers against one turn. No UI action is in flight.
+            c._connect(op, fields, scope, view, actor)
+            row.joining = True
+            row.publish("checking", "正在核对后台权限，已暂停窗口操作。")
+            return
         if name == "approve":
             kind = fields["decision"]
             if kind not in ("accept", "decline") or fields["request"] != data["approval"]["id"]:
@@ -183,9 +254,35 @@ class Binding:
         self.mobile = False
         self.wake = threading.Event()
         self.action = self.head = self.screen = self.receipt = None
+        self.window_prefix = ""
         self.mark = self.anchor = self.handled = None
-        self.stamp = 0
+        self.stamp = self.retry_at = 0
+        self.probed = ""
+        self.pending = self.joining = False
+        self.probe_at = 0
+        self.probing = None
+        self.background = "checking" if "execute" in lease.rights else "idle"
         self.publish("checking", "正在确认电脑上选中的对话。")
+
+    def retry(self):
+        # No new turn has been submitted. Resume observation only, never replay an action.
+        self.joining = False
+        self.background = "checking"
+        self.mark = None
+        self.publish("checking", "未接入后台，正在重新核对原任务。")
+        self.wake.set()
+
+    def check_host(self, task):
+        result = probe_background(dict(self.spec, task=task, latest=task))
+        with self.c.lock:
+            self.probing = None
+            if self.service.session is not self or self.task != task or self.joining:
+                return
+            self.pending = result in ("input", "approval")
+            self.background = "available" if self.pending else result
+            self.probed = task
+            self.probe_at = time.monotonic() + (20 if self.background == "available" else 90)
+            self.wake.set()
 
     def valid(self):
         with self.c.lock:
@@ -205,11 +302,33 @@ class Binding:
 
     def publish(self, state, note, head=None, screen=None, caps=()):
         self.head, self.screen = head, screen
-        caps = [cap for cap in caps if RIGHT[cap] in self.lease.rights]
+        condition = (screen or {}).get("code", "")
+        background = "idle"
+        options = list(caps)
+        if head and head["task"] == self.task and state in ("blocked", "ready", "paused"):
+            if head["state"] == "interrupted":
+                options.append("handoff")
+            elif head["state"] == "inProgress":
+                background = self.background
+                if background == "available":
+                    options.append("join")
+                elif (
+                    condition in ("minimized", "locked")
+                    and background in ("external", "offline")
+                    and self.c.links.allowed is self.lease
+                ):
+                    options.append("message")
+                if background not in ("idle", "checking"):
+                    options.append("probe")
+        elif state == "checking":
+            background = self.background
+        caps = [cap for cap in options if RIGHT[cap] in self.lease.rights]
         mark = (
             state,
             self.task,
             tuple(caps),
+            condition,
+            background,
             (screen or {}).get("anchor"),
             (screen or {}).get("request"),
             (screen or {}).get("approval"),
@@ -220,7 +339,15 @@ class Binding:
             self.mark = mark
         self.stamp = time.monotonic()
         self.data = dict(
-            supported=True, state=state, task=self.task, note=note, token=self.token, capabilities=caps
+            supported=True,
+            state=state,
+            task=self.task,
+            note=note,
+            token=self.token,
+            capabilities=caps,
+            condition=condition,
+            background=background,
+            backgroundNote=BACKGROUND[background],
         )
         if "approve" in caps:
             self.data["approval"] = dict(id=self.token, detail=screen["approval"])
@@ -229,15 +356,26 @@ class Binding:
         if not head or head["task"] != self.task or head["state"] not in ("inProgress", "interrupted"):
             self.publish("ended", NOTES["stale"])
             return
+        anchor = (screen or {}).get("anchor", "")
+        if self.window_prefix and anchor and not anchor.startswith(self.window_prefix):
+            self.publish("blocked", NOTES["changed"])
+            return
         if not screen or screen["code"] != "ok":
             code = screen["code"] if screen else "unavailable"
-            self.publish(
-                "blocked",
-                NOTES.get(code, NOTES["unavailable"]),
-                head,
-                screen,
-                ["locate"] if code == "target" else [],
-            )
+            caps = ["locate"] if code == "target" else []
+            if code == "minimized":
+                anchor = screen.get("anchor", "")
+                if (
+                    not anchor
+                    or not anchor.endswith(":")
+                    or self.anchor
+                    and not self.anchor.startswith(anchor)
+                ):
+                    self.publish("blocked", NOTES["changed"])
+                    return
+                self.window_prefix = anchor
+                caps.append("restore")
+            self.publish("blocked", NOTES.get(code, NOTES["unavailable"]), head, screen, caps)
             return
         if not screen.get("anchor") or self.anchor and self.anchor != screen["anchor"]:
             self.publish("blocked", NOTES["changed"])
@@ -245,7 +383,7 @@ class Binding:
         self.anchor = screen["anchor"]
         if head["state"] == "interrupted":
             if not screen.get("recover"):
-                self.publish("blocked", NOTES["controls"])
+                self.publish("blocked", NOTES["controls"], head, screen)
                 return
             self.publish("paused", "原轮次已中断，恢复将在桌面原对话开启下一轮。", head, screen, ["recover"])
             return
@@ -271,7 +409,7 @@ class Binding:
             return
         caps = [k for k in ("steer", "suspend") if screen.get(k)]
         if not caps:
-            self.publish("blocked", NOTES["controls"])
+            self.publish("blocked", NOTES["controls"], head, screen)
         else:
             self.publish("ready", "当前桌面对话已核对，操作沿用桌面权限。", head, screen, caps)
 
@@ -294,6 +432,12 @@ class Binding:
                 return head
             if not same and kind != "recover":
                 return None
+            if kind == "restore":
+                after = adapter.scan(head)
+                if after["code"] in ("ok", "target", "draft", "approval", "controls") and after.get(
+                    "anchor", ""
+                ).startswith(screen["anchor"]):
+                    return head
             if kind in ("locate", "accept", "decline"):
                 after = adapter.scan(head)
                 if after["code"] == "ok" and (not self.anchor or self.anchor == after["anchor"]):
@@ -336,6 +480,10 @@ class Binding:
                     with self.c.lock:
                         self.wake.clear()
                         todo = self.action
+                        joining = self.joining
+                    if joining:
+                        self.wake.wait(2)
+                        continue
                     if todo:
                         self._send(adapter, todo)
                         continue
@@ -343,17 +491,47 @@ class Binding:
                         if adapter is None:
                             adapter = Adapter(self.spec)
                         head = adapter.read()
-                        screen = adapter.scan(head) if head["task"] == self.task else None
+                        if (
+                            head["task"] == self.task
+                            and head["state"] == "inProgress"
+                            and "execute" in self.lease.rights
+                            and (
+                                self.probed != self.task
+                                or self.background == "checking"
+                                or time.monotonic() >= self.probe_at
+                            )
+                        ):
+                            with self.c.lock:
+                                if not self.probing and not self.joining and not self.action:
+                                    probe = threading.Thread(
+                                        target=self.check_host,
+                                        args=(self.task,),
+                                        name="orbit-probe",
+                                        daemon=True,
+                                    )
+                                    probe.start()
+                                    self.probing = probe
+                                else:
+                                    probe = None
+                            if probe:
+                                probe.join(timeout=0.3)
+                            if not self.valid():
+                                break
+                        try:
+                            screen = adapter.scan(head) if head["task"] == self.task else None
+                        except Exception:
+                            # A window outage cannot invalidate a separately verified daemon.
+                            screen = {"code": "unavailable"}
                         if not self.valid():
                             break
                         with self.c.lock:
-                            if not self.action:
+                            if not self.action and not self.joining:
                                 self.update(head, screen)
                                 if self.data["state"] == "ended":
                                     break
                     except Exception:
                         with self.c.lock:
-                            if not self.action:
+                            if not self.action and not self.joining:
                                 self.publish("blocked", NOTES["unavailable"])
                     self.wake.wait(2)
             finally:

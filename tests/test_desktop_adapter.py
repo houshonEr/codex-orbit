@@ -134,3 +134,37 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn(self.tid, json.dumps(msg))
         self.assertEqual((first, last), ({"go": True}, {"go": False}))
         self.assertEqual(grant.call_count, 4)
+
+    def test_minimized_restore_requires_exact_window_and_fresh_grant(self):
+        head = self.adapter.read()
+        window = {"code": "minimized", "anchor": "101:202:303:"}
+        child = Mock(
+            stdin=io.BytesIO(),
+            stdout=io.BytesIO(b'{"code":"verify"}\n{"code":"blocked"}\n{"code":"verify"}\n{"code":"sent"}\n'),
+        )
+        self.adapter.child = child
+        with (
+            patch("os.startfile", create=True) as launch,
+            patch.object(self.adapter, "scan", return_value=window) as scan,
+        ):
+            for state in (
+                {"code": "locked"},
+                {"code": "ok", "anchor": window["anchor"] + "doc"},
+                dict(window, anchor="101:202:404:"),
+            ):
+                scan.return_value = state
+                self.assertFalse(self.adapter.perform(head, window, "restore", "", lambda: True))
+            scan.return_value = window
+            self.assertFalse(self.adapter.perform(head, window, "suspend", "", lambda: True))
+            self.assertFalse(self.adapter.perform(head, window, "locate", "", lambda: True))
+            self.assertFalse(child.stdin.getvalue())
+            expired = Mock(side_effect=[True, True, False])
+            self.assertFalse(self.adapter.perform(head, window, "restore", "", expired))
+            self.assertTrue(self.adapter.perform(head, window, "restore", "", lambda: True))
+            launch.assert_not_called()
+        first, refusal, second, confirmed = map(json.loads, child.stdin.getvalue().splitlines())
+        self.assertEqual(first, second)
+        self.assertEqual(first["anchor"], window["anchor"])
+        self.assertEqual(first["op"], "restore")
+        self.assertFalse(first.get("text"))
+        self.assertEqual((refusal, confirmed), ({"go": False}, {"go": True}))

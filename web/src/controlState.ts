@@ -54,6 +54,8 @@ export type Job = {
   mode: Mode | 'attach'
   point?: string
   shared?: boolean
+  background?: boolean
+  handoff?: boolean
   recovered?: boolean
   recoverable?: boolean
   title: string
@@ -92,7 +94,21 @@ export type DesktopStatus = {
   task: string
   token: string
   note: string
-  capabilities: ('steer' | 'suspend' | 'recover' | 'approve' | 'locate')[]
+  condition?: string
+  background?: 'checking' | 'available' | 'offline' | 'external' | 'restricted' | 'idle'
+  backgroundNote?: string
+  capabilities: (
+    | 'steer'
+    | 'suspend'
+    | 'recover'
+    | 'approve'
+    | 'locate'
+    | 'restore'
+    | 'probe'
+    | 'join'
+    | 'handoff'
+    | 'message'
+  )[]
   approval?: { id: string; detail: string } | null
   receipt?: {
     state: 'pending' | 'confirmed' | 'uncertain' | 'failed'

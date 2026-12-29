@@ -74,6 +74,12 @@ $env:ORBIT_STAGE = '1'
 - 追加回执依赖同轮用户消息，暂停需要中断状态，恢复要在相邻新轮次核对消息。审批只能确认点击及原卡片消失，无法由此判断命令是否成功。投影更新延迟、设置变化或窗口切换时保持结果不明且不自动重发。
 - 使用 `python -m unittest tests.test_desktop_adapter tests.test_desktop_http` 测试合成投影、双端权限、失效、撤销与回执。运行 `npm run test:desktop` 检查电脑、手机和窄屏布局，已纳入 `test:ui`。浏览器测试用合成窗口响应，不点击本机应用。实机兼容性需用专用测试项目单独验证。不要把真实账号、对话或敏感审批放入测试截图。
 
+## 后台接管
+
+- `server/background.py` 仅对已绑定且有执行权限的任务，调用官方 CLI 的 `app-server daemon version` 与 `app-server proxy`。代理子进程通过标准流承载 WebSocket，不配置新监听器。检查阶段只读，要求服务已加载指定对话，核对归属、当前轮次和活动状态。实际接入通过 `LiveEngine` 再次核对沙箱和审批策略，不向原任务写入新配置。
+- `server/desktop.py` 将窗口、后台服务和授权状态分别核对。还原只允许已解锁的唯一最小化主窗口，操作前后核对进程与窗口身份。接入期间暂停窗口操作，若在确认接入前失败则恢复原授权范围内的观察。无自动重试提交。中断后转入星轨后台时，再次检查最新轮次与已中断状态。由用户选择通过 `thread/fork` 创建分支，或通过 `thread/resume` 续接原对话。原窗口仍持有写入权时保留绑定，不自动改选分支。
+- 运行 `python -m unittest tests.test_background tests.test_background_http` 检查身份、过期、撤权、原生留言和失效操作。设置 `ORBIT_CONTROL_TEST=1` 并安装兼容的官方 CLI 后可运行隔离的双客户端验证。测试使用临时目录和本地模型响应，覆盖先前已有的提问、审批、实时追加、中断和恢复，不需要真实账号。真实锁屏、设备休眠和特定桌面版本的行为需分别验证。
+
 ## 共享终端与原生队列
 
 - `server/live_host.py` 使用原生 CLI 的 `--remote` 模式。只有电脑用户确认后才为单项目打开独立服务，依赖 `websockets` 同步客户端。App Server 自行绑定回环动态端口，启动时设置本次认证摘要，交互式 CLI 通过进程环境取得临时凭据。应用不会搜索其他服务端点。完整包内置组件只提供 App Server，终端另需安装兼容的 Codex CLI。

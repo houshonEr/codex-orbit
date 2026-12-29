@@ -2,10 +2,8 @@ import { useState } from 'react'
 import {
   Activity,
   ArrowUpRight,
-  Check,
   ChevronRight,
   CircleAlert,
-  Copy,
   ListOrdered,
   MessagesSquare,
   Monitor,
@@ -15,11 +13,11 @@ import {
   Smartphone,
   Undo2,
 } from 'lucide-react'
-import { copyText, fullDate, pad, relative, when, type Project, type Task, type TaskActions } from './model'
+import { fullDate, pad, relative, when, type Project, type Task, type TaskActions } from './model'
 import { active, type Gate, type NativeMessage } from './controlState'
 import { Sheet } from './ControlParts'
 import { LiveRoute, queueRisk } from './LiveTools'
-import { DesktopConnect, DesktopPair, OfficialGuide, useConversationName } from './Desktop'
+import { DesktopConnect, DesktopPair, DetailTitle, OfficialGuide } from './Desktop'
 import './Live.css'
 
 type Props = {
@@ -41,27 +39,6 @@ const messages = {
   failed: '未送达 · 请核对电脑会话',
 }
 const note = '请在原客户端核对最新结果，避免重复提交。'
-function DetailTitle({ task }: { task: Task }) {
-  const title = useConversationName(task)
-  const [copied, set] = useState<boolean>()
-  const Icon = copied ? Check : Copy
-  return (
-    <div className="lv-clipboard">
-      <b>{title || task.title}</b>
-      <button className="text-link" onClick={async () => set(await copyText(title || task.title))}>
-        <Icon size={14} />
-        {copied
-          ? '已复制'
-          : copied === false
-            ? '请长按上方文字复制'
-            : title
-              ? '复制对话标题'
-              : '复制任务标题'}
-      </button>
-    </div>
-  )
-}
-
 function Progress({ task }: { task: Task }) {
   const current = task.step || task.brief?.focus || task.summary
   return (
@@ -232,9 +209,9 @@ function LiveSheet({
                       <b>桌面接管</b>
                       <p>
                         {status.local
-                          ? '先授权手机，再让 Codex 桌面应用显示这条对话，便可直接连接。'
+                          ? '授权手机后，可核对原窗口及本机 Codex 后台服务。'
                           : status.desktop.selectable
-                            ? '已获准选择这条对话。确认连接后，星轨会核对电脑上的原窗口。'
+                            ? '已获准选择这条对话。连接后会核对原窗口及本机 Codex 后台服务。'
                             : '请在电脑点「连接桌面任务」或开启「允许手机选任务」。无需另开共享终端。'}
                       </p>
                       {(status.local || (status.desktop.selectable && can('execute'))) && gate.enabled && (

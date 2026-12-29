@@ -27,9 +27,14 @@ await fixture(async ({ pc, phone, call }) => {
   await button(mobile, '标注与选版').first().click()
   const box = mobile.getByRole('dialog', { name: '标注与选版' })
   await button(box, '框选区域').click()
-  const art = box.locator('.co-canvas').first()
-  await art.locator('img').evaluate((i) => i.decode())
+  // Drawing mode switches the thumbnail to a larger source. WebKit can still be decoding the old one.
+  const art = box.locator('.co-canvas.drawing').first()
   await art.scrollIntoViewIfNeeded()
+  await mobile.waitForFunction(() => {
+    const image = document.querySelector('.co-canvas.drawing img')
+    return image?.complete && image.naturalWidth > 0 && image.currentSrc === image.src
+  })
+  await art.locator('img').evaluate((i) => i.decode())
   const b = await art.boundingBox()
   await mobile.mouse.move(b.x + b.width * 0.17, b.y + b.height * 0.24)
   await mobile.mouse.down()

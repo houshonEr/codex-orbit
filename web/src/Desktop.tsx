@@ -2,27 +2,36 @@ import { useEffect, useState } from 'react'
 import {
   Activity,
   ArrowUpRight,
+  Check,
   CheckCircle2,
   CircleAlert,
   Clock3,
+  Copy,
   ExternalLink,
+  Folder,
+  GitFork,
   Link2,
+  LockKeyhole,
   MapPin,
+  Maximize2,
   MessageSquarePlus,
+  MessagesSquare,
   Monitor,
   MonitorSmartphone,
   Pause,
   Play,
+  RefreshCw,
+  Server,
   ShieldCheck,
   Smartphone,
   Unlink,
   XCircle,
 } from 'lucide-react'
 import { active, rights, type DesktopStatus, type Gate } from './controlState'
-import { fullDate, when, type Detail, type Project, type Task, type TaskActions } from './model'
+import { copyText, fullDate, when, type Detail, type Project, type Task, type TaskActions } from './model'
 import { useFeed } from './feed'
 import { Choice, Sheet } from './ControlParts'
-import { LiveRoute } from './LiveTools'
+import { LiveRoute, queueRisk } from './LiveTools'
 import './Desktop.css'
 
 type Setup = { gate: Gate; project: Project; candidates: Task[] }
@@ -150,8 +159,7 @@ export function DesktopPermission({ gate, project }: Pick<Props, 'gate' | 'proje
                     这台手机可在授权期内自行选择本项目当前或随后运行的桌面对话，一次连接一条。手机可按已授予的权限操作，也可让电脑切换到所选对话。
                   </p>
                   <p>
-                    请让 Windows
-                    保持解锁，桌面应用窗口可见。撤销这项许可会断开由手机建立的接管，电脑连接的任务不受影响。
+                    可还原最小化窗口、接入已核验的后台任务，或在中断后转到星轨后台继续。撤销选任务许可会断开由手机建立的窗口连接，已开始的后台任务仍会运行。
                   </p>
                   <div className="ct-alert">
                     <CircleAlert size={16} />
@@ -172,7 +180,7 @@ export function DesktopPermission({ gate, project }: Pick<Props, 'gate' | 'proje
   )
 }
 
-export function useConversationName(task: Task) {
+function useConversationName(task: Task) {
   const { api } = useFeed()
   const [title, setTitle] = useState('')
   useEffect(() => {
@@ -186,6 +194,27 @@ export function useConversationName(task: Task) {
     return () => ctl.abort()
   }, [api, task.id, task.thread, task.project])
   return title
+}
+
+export function DetailTitle({ task }: { task: Task }) {
+  const title = useConversationName(task)
+  const [copied, set] = useState<boolean>()
+  const Icon = copied ? Check : Copy
+  return (
+    <div className="lv-clipboard">
+      <b>{title || task.title}</b>
+      <button className="text-link" onClick={async () => set(await copyText(title || task.title))}>
+        <Icon size={14} />
+        {copied
+          ? '已复制'
+          : copied === false
+            ? '请长按上方文字复制'
+            : title
+              ? '复制对话标题'
+              : '复制任务标题'}
+      </button>
+    </div>
+  )
 }
 
 function SelectedTask({ task }: { task: Task }) {
@@ -289,20 +318,19 @@ export function DesktopConnect({ gate, project, candidates, close }: Setup & { c
               <div>
                 <b>{status.local ? '在桌面应用里打开这条对话' : '核对原窗口和轮次'}</b>
                 <p>
-                  保持 Windows
-                  解锁、对话可见、输入框为空。星轨将核对并操作原窗口中的控件。建议把后续消息设为「引导」，避免进入队列。
+                  窗口操作需要 Windows
+                  解锁、对话可见、输入框为空。建议把后续消息设为「引导」。断开连接后任务仍会运行。
                 </p>
               </div>
             </div>
             <div>
-              <Link2 size={18} />
+              <Server size={18} />
               <div>
-                <b>只连接这条对话</b>
+                <b>离开电脑前</b>
                 <p>
-                  {status.local
-                    ? '开启执行权限后，手机可按需让电脑切回此对话。'
-                    : '如果电脑显示其他会话，可在连接后按提示切回。'}
-                  断开后，桌面任务仍会运行。
+                  连接后会检查本机 Codex
+                  后台服务。若无法接入本轮，可先暂停任务，再转到星轨后台继续，锁屏后仍可控制。
+                  接电时可在电脑「手机访问 → 外出访问」开启临时保持唤醒。
                 </p>
               </div>
             </div>
@@ -324,12 +352,17 @@ const commands = {
   accept: ['核对桌面审批', '仅允许这一次', ShieldCheck],
   decline: ['拒绝桌面请求', '确认拒绝', XCircle],
   locate: ['在电脑打开原对话', '确认切换对话', MapPin],
+  restore: ['还原最小化窗口', '确认还原窗口', Maximize2],
+  join: ['接入后台', '确认接入本轮', Server],
+  handoff: ['转到后台继续', '确认转到后台', Server],
+  message: ['下一轮留言', '确认提交留言', MessagesSquare],
   disconnect: ['断开桌面接管', '确认断开', Unlink],
 } as const
 type Command = keyof typeof commands
+type Action = Command | 'probe'
 type Selection = { action: Command; snapshot: DesktopStatus }
 
-function permits(gate: Gate, action: Command, target: DesktopStatus) {
+function permits(gate: Gate, action: Action, target: DesktopStatus) {
   const { status, enabled, can } = gate
   const desktop = status.desktop
   if (!desktop || desktop.state === 'off' || !desktop.task || desktop.task !== target.task) return false
@@ -343,10 +376,29 @@ function permits(gate: Gate, action: Command, target: DesktopStatus) {
     !desktop.token ||
     desktop.token !== target.token ||
     desktop.state !== target.state ||
+    desktop.condition !== target.condition ||
     desktop.receipt?.state === 'pending'
   )
     return false
   const available = desktop.capabilities
+  if (action === 'message')
+    return (
+      (desktop.condition === 'locked' || desktop.condition === 'minimized') &&
+      desktop.background !== 'available' &&
+      can('execute') &&
+      available.includes('message')
+    )
+  if (action === 'probe' || action === 'join' || action === 'handoff')
+    return (
+      can('execute') &&
+      available.includes(action) &&
+      desktop.background === target.background &&
+      (action !== 'join' || desktop.background === 'available')
+    )
+  if (desktop.condition === 'locked') return false
+  if (action === 'restore')
+    return desktop.condition === 'minimized' && can('execute') && available.includes('restore')
+  if (desktop.condition === 'minimized') return false
   switch (action) {
     case 'accept':
     case 'decline': {
@@ -389,16 +441,27 @@ function DesktopReview({
   const { action, snapshot } = selection
   const [title, label, Icon] = commands[action]
   const approval = action === 'accept' || action === 'decline'
-  const compose = action === 'steer' || action === 'recover'
+  const handoff = action === 'handoff'
+  const [branch, setBranch] = useState(true)
+  const queued = action === 'message'
+  const compose = action === 'steer' || action === 'recover' || handoff || queued
+  const [write, enable] = useState(false)
   const [text, edit] = useState(
-    action === 'recover' ? '请核对已完成的工作和文件改动，从暂停处继续。不要重复执行已完成的操作。' : '',
+    action === 'recover' || handoff
+      ? '请核对已完成的工作和文件改动，从暂停处继续。不要重复执行已完成的操作。'
+      : '',
   )
   const message = text.trim()
+  const duplicate =
+    queued &&
+    gate.status.live?.messages.some(
+      (m) => m.task === snapshot.task && m.text === message && !['gone', 'failed'].includes(m.state),
+    )
   const [review, verify] = useState(false)
   const valid = permits(gate, action, snapshot) && (action === 'disconnect' || task?.id === snapshot.task)
   const editing = compose && !review
   const plain = !message.startsWith('/') && !/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(text)
-  const ready = valid && !busy && (!compose || (!!message && text.length <= 500 && plain))
+  const ready = valid && !busy && !duplicate && (!compose || (!!message && text.length <= 500 && plain))
   async function send() {
     if (!ready) return
     if (editing) return verify(true)
@@ -407,13 +470,18 @@ function DesktopReview({
       confirm: true,
       ...(action !== 'disconnect' && { token: snapshot.token }),
       ...(compose && { text: message }),
+      ...(handoff && { write }),
       ...(approval && { request: snapshot.approval?.id, decision: action }),
     }
     if (
       await act(
-        'desktop/' + (approval ? 'decide' : action),
+        'desktop/' + (approval ? 'decide' : handoff && branch ? 'branch' : action),
         args,
-        action === 'disconnect' ? '桌面接管已断开，原对话保留。' : '',
+        action === 'disconnect'
+          ? '桌面接管已断开，原对话保留。'
+          : queued
+            ? '已提交下一轮留言，请在下方核对队列状态。'
+            : '',
       )
     )
       close()
@@ -440,7 +508,7 @@ function DesktopReview({
               disabled={!ready}
               onClick={send}
             >
-              {editing ? '预览指令' : label}
+              {editing ? (queued ? '预览留言' : '预览指令') : label}
             </button>
           )}
         </>
@@ -454,15 +522,49 @@ function DesktopReview({
           {task && <TaskHeader task={task} />}
           {compose ? (
             <>
+              {handoff && (
+                <div className="ct-stack">
+                  {editing ? (
+                    <div className="ct-tabs" role="group" aria-label="续接位置">
+                      <button aria-pressed={branch} onClick={() => setBranch(true)}>
+                        <GitFork size={15} />
+                        新建对话分支
+                      </button>
+                      <button aria-pressed={!branch} onClick={() => setBranch(false)}>
+                        <MessagesSquare size={15} />
+                        原对话
+                      </button>
+                    </div>
+                  ) : (
+                    <h3>
+                      {branch ? <GitFork size={16} /> : <MessagesSquare size={16} />}
+                      {branch ? '新建对话分支' : '原对话'} · {write ? '允许写入项目' : '只读分析'}
+                    </h3>
+                  )}
+                  <p className="ct-note">
+                    {branch
+                      ? '原窗口仍占用对话时，优先选分支。分支复制对话上下文，与原对话共用项目文件。'
+                      : '在原对话开启新一轮。若原窗口仍占用对话，续接会失败，可返回原任务卡改选分支。'}
+                  </p>
+                </div>
+              )}
               {editing ? (
                 <label className="ct-stack">
                   <span className="ct-between">
-                    <b>{action === 'steer' ? '补充本轮要求' : '在原对话继续'}</b>
+                    <b>
+                      {queued
+                        ? '安排下一轮'
+                        : handoff
+                          ? '续接要求'
+                          : action === 'steer'
+                            ? '补充本轮要求'
+                            : '在原对话继续'}
+                    </b>
                     <small className="ct-muted">单行 · {text.length} / 500</small>
                   </span>
                   <textarea
                     rows={4}
-                    aria-label="桌面指令"
+                    aria-label={queued ? '留言内容' : '桌面指令'}
                     maxLength={500}
                     placeholder="例如，请先检查手机上的画面再导出。"
                     value={text}
@@ -473,12 +575,46 @@ function DesktopReview({
               ) : (
                 <div className="ct-preview">{message}</div>
               )}
-              <p>
-                {action === 'steer'
-                  ? '将通过桌面输入框发送。若后续消息设为排队，指令可能进入原生队列。请核对回执和原对话，避免重复发送。'
-                  : '将在原对话中另起一轮，保留已完成的操作。其他排队任务仍按各自队列处理。'}
-              </p>
-              <p className="ct-note">沿用桌面当前权限和账号额度。请保持对话可见、输入框为空。</p>
+              {duplicate && <p role="alert">已有相同留言，先核对原生队列。</p>}
+              {queued ? (
+                <>
+                  <p>本轮仍按原要求执行。结束后，原客户端将自动开始下一轮并使用账号额度。</p>
+                  <div className="ct-alert">
+                    <CircleAlert size={16} />
+                    {queueRisk}
+                  </div>
+                </>
+              ) : handoff ? (
+                <>
+                  {editing && (
+                    <div className="ct-tabs" role="group" aria-label="执行范围">
+                      <button aria-pressed={!write} onClick={() => enable(false)}>
+                        <LockKeyhole size={15} />
+                        只读分析
+                      </button>
+                      <button aria-pressed={write} onClick={() => enable(true)}>
+                        <Folder size={15} />
+                        允许写入项目
+                      </button>
+                    </div>
+                  )}
+                  <p>
+                    原轮次已停止。星轨将在后台开启新一轮，使用当前账号额度。电脑保持唤醒、联网即可锁屏控制。
+                  </p>
+                  <p className={write ? 'ct-alert' : 'ct-note'}>
+                    {write && '允许修改项目文件。'}电脑可能读取项目外文件，本机插件、钩子和 MCP 也可能生效。
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    {action === 'steer'
+                      ? '将通过桌面输入框发送。若后续消息设为排队，指令可能进入原生队列。请核对回执和原对话，避免重复发送。'
+                      : '将在原对话中另起一轮，保留已完成的操作。其他排队任务仍按各自队列处理。'}
+                  </p>
+                  <p className="ct-note">沿用桌面当前权限和账号额度。请保持对话可见、输入框为空。</p>
+                </>
+              )}
             </>
           ) : approval ? (
             <>
@@ -499,6 +635,25 @@ function DesktopReview({
             </>
           ) : action === 'locate' ? (
             <p>电脑上的 Codex 将切换到这条对话。此操作会改变电脑当前显示的内容，不会发送消息。</p>
+          ) : action === 'restore' ? (
+            <>
+              <p>电脑将显示最小化前的 Codex 窗口。不会切换对话或发送指令，还原后将重新核对当前任务。</p>
+              <div className="ct-alert">
+                <CircleAlert size={16} />
+                窗口可能正在显示其他对话。请确认电脑周围无人能看到敏感内容。
+              </div>
+            </>
+          ) : action === 'join' ? (
+            <>
+              <p>
+                已在本机 Codex
+                后台服务核对本轮。接入后可直接控制当前任务，无需显示原窗口，也不会重新发起任务。
+              </p>
+              <div className="ct-alert">
+                <ShieldCheck size={16} />
+                仅接入权限可核验的只读或项目写入任务。请保持电脑唤醒、联网。
+              </div>
+            </>
           ) : (
             <p>将断开与这个对话的连接，已提交的操作不会撤销。桌面任务继续运行，手机的其他授权保持不变。</p>
           )}
@@ -522,6 +677,77 @@ function Delivery({ receipt }: { receipt: NonNullable<DesktopStatus['receipt']> 
   )
 }
 
+const backgroundLabels = {
+  available: '已核对后台轮次',
+  checking: '正在核对后台轮次',
+  offline: 'Codex 后台未连接',
+  external: '后台未找到本轮',
+  restricted: '后台接入受限',
+  idle: '后台待检查',
+}
+
+function BackgroundPanel({
+  desktop,
+  gate,
+  open,
+}: {
+  desktop: DesktopStatus
+  gate: Gate
+  open: (action: Command) => void
+}) {
+  const { background, backgroundNote, task, token } = desktop
+  const handoff = permits(gate, 'handoff', desktop)
+  const join = permits(gate, 'join', desktop)
+  const probe = permits(gate, 'probe', desktop)
+  const message = permits(gate, 'message', desktop)
+  if (!handoff && !join && !probe && !message && (!background || background === 'idle')) return null
+  const { busy } = gate
+  const hint = handoff
+    ? '原轮次已停止。可在新分支或原对话另起一轮，锁屏后仍可控制。'
+    : join
+      ? '直接接入当前任务，无需解锁或显示窗口。'
+      : backgroundNote
+  return (
+    <div className="dt-background" data-available={handoff || join}>
+      <div className="ct-between">
+        <b className="ct-line">
+          <Server size={16} />
+          {handoff ? '可转到星轨后台' : backgroundLabels[background || 'idle']}
+        </b>
+        {probe && !handoff && (
+          <button
+            className="text-link"
+            disabled={busy}
+            onClick={() => gate.act('desktop/probe', { task, token, confirm: true }, '')}
+          >
+            <RefreshCw size={14} />
+            重新检查
+          </button>
+        )}
+      </div>
+      {hint && <p className="ct-note">{hint}</p>}
+      {!handoff && !join && ['external', 'offline', 'restricted'].includes(background || '') && (
+        <p className="ct-note">
+          星轨发起的任务仍可锁屏控制。
+          {!gate.status.live?.nativeAllowed && !message && '出门前可在电脑单独开启「允许手机留言」。'}
+        </p>
+      )}
+      {message && (
+        <button className="secondary" disabled={busy} onClick={() => open('message')}>
+          <MessagesSquare size={15} />
+          下一轮留言
+        </button>
+      )}
+      {(handoff || join) && (
+        <button className="primary" disabled={busy} onClick={() => open(handoff ? 'handoff' : 'join')}>
+          {handoff ? '转到后台继续' : '接入后台'}
+          <ArrowUpRight size={15} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function DesktopCard(props: Props) {
   const { gate, project, candidates, task, actions, grant } = props
   const { status, enabled, busy, clear } = gate
@@ -535,13 +761,20 @@ export function DesktopCard(props: Props) {
   }
   if (!desktop) return null
   const { state, approval, note, receipt } = desktop
+  const locked = desktop.condition === 'locked'
+  const minimized = desktop.condition === 'minimized'
   const open = (action: Command) => {
     clear()
     select({ action, snapshot: desktop })
   }
   const can = (action: Command) => !!task && permits(gate, action, desktop)
   const canDecide = can('accept')
-  const needsReview = !!approval?.id && !!approval.detail.trim() && desktop.capabilities.includes('approve')
+  const needsReview =
+    !locked &&
+    !minimized &&
+    !!approval?.id &&
+    !!approval.detail.trim() &&
+    desktop.capabilities.includes('approve')
   const intro =
     state === 'off' &&
     (local || (desktop.selectable && gate.can('execute'))) &&
@@ -562,9 +795,9 @@ export function DesktopCard(props: Props) {
             <h2>桌面接管</h2>
             <p className="ct-note">
               {!local
-                ? '选择正在运行的对话，连接后可直接操作桌面应用。'
+                ? '选择正在运行的对话，检查原窗口和后台接入状态。'
                 : enabled
-                  ? '在 Codex 桌面应用里选中对话，即可从手机操作当前任务。'
+                  ? '连接正在执行的对话。离开前可先暂停，再转到星轨后台继续。'
                   : '先授权手机，再连接桌面应用中正在执行的对话。无需共享终端。'}
             </p>
           </div>
@@ -596,7 +829,13 @@ export function DesktopCard(props: Props) {
               </h2>
               <span className="ct-stage" role="status">
                 <i />
-                {needsReview ? '等待审批' : labels[state]}
+                {needsReview
+                  ? '等待审批'
+                  : locked
+                    ? '桌面已锁定'
+                    : minimized
+                      ? '窗口已最小化'
+                      : labels[state]}
               </span>
             </div>
             {task ? <TaskHeader task={task} /> : <p className="ct-note">正在核对原对话的轮次…</p>}
@@ -606,7 +845,14 @@ export function DesktopCard(props: Props) {
                 <p>{progress}</p>
               </div>
             )}
-            {!!note && <p className={state === 'blocked' ? 'ct-alert' : 'ct-note'}>{note}</p>}
+            {locked ? (
+              <p className="ct-alert">
+                <LockKeyhole size={16} />
+                电脑锁屏或桌面不可用。解锁后不会自动发送指令或处理审批。
+              </p>
+            ) : (
+              !!note && <p className={state === 'blocked' ? 'ct-alert' : 'ct-note'}>{note}</p>
+            )}
             {state === 'ended' && (
               <p className="ct-note">
                 {local || desktop.mobile
@@ -639,7 +885,7 @@ export function DesktopCard(props: Props) {
                 )}
               </div>
             )}
-            {(can('steer') || can('suspend') || can('recover') || can('locate')) && (
+            {(can('steer') || can('suspend') || can('recover') || can('locate') || can('restore')) && (
               <div className="ct-line dt-actions">
                 {can('steer') && (
                   <button className="primary" disabled={busy} onClick={() => open('steer')}>
@@ -665,14 +911,23 @@ export function DesktopCard(props: Props) {
                     在电脑打开原对话
                   </button>
                 )}
+                {can('restore') && (
+                  <button className="primary" disabled={busy} onClick={() => open('restore')}>
+                    <Maximize2 size={15} />
+                    还原最小化窗口
+                  </button>
+                )}
               </div>
             )}
+            {task && state !== 'ended' && <BackgroundPanel gate={gate} desktop={desktop} open={open} />}
             {!local &&
               task &&
               !needsReview &&
               ['ready', 'paused'].includes(state) &&
               !can('steer') &&
               !can('suspend') &&
+              !can('handoff') &&
+              !can('join') &&
               !can('recover') && (
                 <p className="ct-note">本设备当前无可用操作。请核对电脑授权和原窗口状态。</p>
               )}
@@ -691,7 +946,11 @@ export function DesktopCard(props: Props) {
             </div>
             {state === 'blocked' && (
               <div className="dt-alt">
-                <p className="ct-note">也可通过 ChatGPT 手机应用配对，在 Codex 或「远程」中找到原对话。</p>
+                <p className="ct-note">
+                  已配对？在 ChatGPT 手机应用的 Codex
+                  或「远程」中找到原对话，可尝试引导与审批。锁屏支持以官方应用为准，操作 Windows 桌面需解锁。
+                </p>
+                {task && <DetailTitle key={task.id} task={task} />}
                 <div className="ct-between">
                   <OfficialGuide />
                   {local && <DesktopPair />}

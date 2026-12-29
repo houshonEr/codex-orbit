@@ -143,7 +143,10 @@ class Adapter:
                 return False
             os.startfile("codex://threads/" + self.target[0])
             return True
-        if screen["code"] != "ok" or action not in ("steer", "suspend", "recover", "accept", "decline"):
+        if action == "restore":
+            if screen["code"] != "minimized" or not screen.get("anchor") or text:
+                return False
+        elif screen["code"] != "ok" or action not in ("steer", "suspend", "recover", "accept", "decline"):
             return False
         result = self._call(
             head, action, current, text=text, anchor=screen["anchor"], request=screen.get("request", "")

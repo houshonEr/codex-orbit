@@ -11,19 +11,25 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.lv-clipboard',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
       .map((el) => [el.className, el.clientWidth, el.scrollWidth]),
   )
   assert.deepEqual(overflow, [])
-  if (label && process.env.ORBIT_PROJECT_SHOTS === '1') {
-    await mkdir('.local/v140', { recursive: true })
+  const current = label?.endsWith('150')
+  if (
+    label &&
+    (process.env.ORBIT_PROJECT_SHOTS === '1' ||
+      (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+  ) {
+    const dir = current ? '.local/v150' : '.local/v140'
+    await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
       .webp({ quality: 93 })
-      .toFile('.local/v140/' + label + '140.webp')
+      .toFile(dir + '/' + label + (current ? '' : '140') + '.webp')
   }
 }
 
@@ -31,7 +37,8 @@ await fixture(async ({ pc, phone, call }) => {
   const mobile = await phone()
   const board = await call('board')
   const project = board.projects.find((p) => p.name === '星图工作室').id
-  const task = board.tasks.find((t) => t.project === project && t.state === 'running').id
+  const source = board.tasks.find((t) => t.project === project && t.state === 'running')
+  const task = source.id
   const writes = []
   let cycle = 0
   const off = {
@@ -45,6 +52,8 @@ await fixture(async ({ pc, phone, call }) => {
     mobile: false,
   }
   let desktop = off
+  let job
+  let queued
   function update(state, capabilities = [], fields = {}) {
     desktop = {
       ...off,
@@ -60,6 +69,19 @@ await fixture(async ({ pc, phone, call }) => {
   const receipt = (text, state = 'confirmed') => ({ text, state, created: Date.now() })
   const ready = (fields = {}) =>
     update('ready', ['steer', 'suspend'], { note: '当前桌面对话已核对，操作沿用桌面权限。', ...fields })
+  const minimized = () =>
+    update('blocked', ['restore', 'probe'], {
+      condition: 'minimized',
+      note: 'Codex 主窗口已最小化。还原会在电脑上显示窗口内容。',
+      background: 'offline',
+      backgroundNote: '未连上兼容的官方后台服务，无法在锁屏时直接接入这个窗口。',
+    })
+  const locked = (caps = ['probe']) =>
+    update('blocked', caps, {
+      condition: 'locked',
+      background: 'external',
+      backgroundNote: '当前轮次由独立客户端执行，官方后台服务未托管这一轮。',
+    })
   const ask = (id) =>
     update('ready', ['approve'], {
       approval: {
@@ -76,8 +98,43 @@ await fixture(async ({ pc, phone, call }) => {
     else if (name === 'disconnect') desktop = { ...off, selectable: desktop.selectable }
     else if (name === 'steer')
       update('sending', [], { receipt: receipt('正在核对电脑是否收到追加指令。', 'pending') })
-    else if (name === 'suspend') update('paused', ['recover'], { receipt: receipt('当前轮次已中断。') })
-    else ready({ receipt: receipt('电脑已处理本次操作。') })
+    else if (name === 'suspend')
+      update('paused', ['recover', 'handoff'], { receipt: receipt('当前轮次已中断。') })
+    else if (name === 'probe')
+      update('blocked', ['probe', 'join'], { condition: 'locked', background: 'available' })
+    else if (name === 'message') {
+      queued = {
+        id: 'next-turn',
+        mobile: !local,
+        task,
+        state: 'queued',
+        text: fields.text,
+        created: Date.now(),
+      }
+      locked(['message', 'probe'])
+    } else if (name === 'join' || name === 'handoff' || name === 'branch') {
+      job = {
+        id: 'job-' + ++cycle,
+        mode: name === 'join' ? 'attach' : name === 'branch' ? 'fork' : 'resume',
+        background: name === 'join',
+        handoff: name !== 'join',
+        shared: false,
+        task,
+        thread: name === 'branch' ? 'new-thread' : source.thread,
+        point: 'turn',
+        title: source.title,
+        prompt: fields.text || source.title,
+        state: 'running',
+        question: null,
+        created: Date.now(),
+        updated: Date.now(),
+        caption: '',
+        text: '正在逐项核对手机端的星座标注与图例间距。',
+        write: !!fields.write,
+        mobile: !local,
+      }
+      desktop = { ...off, selectable: desktop.selectable }
+    } else ready({ receipt: receipt('电脑已处理本次操作。') })
   }
   async function open(page, local) {
     await page.route('**/api/control/**', async (route) => {
@@ -98,6 +155,10 @@ await fixture(async ({ pc, phone, call }) => {
         json: {
           ...status,
           desktop,
+          ...(job && { jobs: [job] }),
+          ...(queued || desktop.capabilities.includes('message')
+            ? { live: { ...status.live, nativeAllowed: true, messages: queued ? [queued] : [] } }
+            : {}),
           rev: status.rev + '-' + cycle + '-' + desktop.state,
           log:
             desktop.state === 'off'
@@ -177,6 +238,27 @@ await fixture(async ({ pc, phone, call }) => {
     .getByText(/不会发送消息/)
     .waitFor()
   await button(mobile, '确认切换对话').click()
+  await mobile.locator('.dt-card[data-desktop=ready]').waitFor()
+  minimized()
+  await button(mobile, '还原最小化窗口').waitFor()
+  await button(pc, '还原最小化窗口').waitFor()
+  await button(pc, '允许手机留言').waitFor()
+  await check(pc, 'minimized150')
+  await button(mobile, '还原最小化窗口').click()
+  await sheet(mobile, '还原最小化窗口')
+    .getByText(/可能正在显示其他对话/)
+    .waitFor()
+  await check(mobile, 'restore150')
+  locked()
+  await mobile.getByText(/原操作已失效/).waitFor()
+  assert.equal(await button(mobile, '确认还原窗口').count(), 0)
+  await button(mobile, '返回').click()
+  assert.equal(writes.at(-1).name, 'locate')
+  minimized()
+  await button(mobile, '还原最小化窗口').click()
+  await button(mobile, '确认还原窗口').click()
+  await button(mobile, '追加指令').waitFor()
+  assert.equal(writes.at(-1).fields.text, undefined)
   await button(mobile, '暂停任务').click()
   ready()
   await mobile.getByText(/原操作已失效/).waitFor()
@@ -184,6 +266,7 @@ await fixture(async ({ pc, phone, call }) => {
   await button(mobile, '返回').click()
   await button(mobile, '暂停任务').click()
   await button(mobile, '确认暂停任务').click()
+  await button(mobile, '转到后台继续').waitFor()
   await button(mobile, '恢复任务').click()
   await button(mobile, '预览指令').click()
   await check(mobile, 'recover')
@@ -233,6 +316,7 @@ await fixture(async ({ pc, phone, call }) => {
   await permit.getByText(/可能包括完全访问/).waitFor()
   await check(pc, 'permit', permit)
   await button(permit, '确认允许选任务').click()
+  await button(pc, '收起回执').click()
   await button(mobile, '连接桌面任务').click()
   const remote = sheet(mobile, '连接桌面任务')
   await remote.getByText(/核对原窗口和轮次/).waitFor()
@@ -242,7 +326,94 @@ await fixture(async ({ pc, phone, call }) => {
   await button(mobile, '确认断开').click()
   await button(mobile, '连接桌面任务').click()
   await button(remote, '确认连接').click()
+  await mobile.locator('.dt-card[data-desktop=ready]').waitFor()
   await pc.locator('.dt-card[data-desktop=ready]').waitFor()
+  locked(['message', 'probe'])
+  await mobile.getByText(/解锁后不会自动发送/).waitFor()
+  await mobile.locator('.dt-alt .lv-clipboard button').waitFor()
+  assert.equal(await button(mobile, '追加指令').count(), 0)
+  assert.equal(await button(mobile, '还原最小化窗口').count(), 0)
+  assert.equal(await button(mobile, '接入后台').count(), 0)
+  const card = mobile.locator('.dt-card')
+  await card.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await check(mobile, 'locked150')
+  await button(mobile, '下一轮留言').click()
+  const message = sheet(mobile, '下一轮留言')
+  await message.getByLabel('留言内容').fill('下一轮请检查星图在手机端的边距。')
+  await button(message, '预览留言').click()
+  await message.getByText(/撤权、中断或到期不会自动撤回/).waitFor()
+  await button(message, '确认提交留言').click()
+  await button(mobile, '撤回留言').waitFor()
+  assert.equal(writes.at(-1).fields.text, '下一轮请检查星图在手机端的边距。')
+  queued = undefined
+  locked()
+  await button(mobile, '下一轮留言').waitFor({ state: 'detached' })
+  for (const width of [320, 360, 430, 768, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await button(card, '重新检查').click()
+  await button(card, '接入后台').waitFor()
+  assert.equal(await button(card, '重新检查').count(), 1)
+  await button(card, '接入后台').click()
+  await sheet(mobile, '接入后台')
+    .getByText(/不会重新发起任务/)
+    .waitFor()
+  await check(mobile, 'join150')
+  await button(mobile, '确认接入本轮').click()
+  await mobile.getByText('Codex 后台', { exact: true }).waitFor()
+  await button(mobile, '追加指令').waitFor()
+  await button(mobile, '暂停任务').waitFor()
+  assert.equal(await mobile.locator('.dt-card').count(), 0)
+  assert.equal(writes.at(-1).fields.text, undefined)
+  job = undefined
+  update('blocked', ['handoff'], {
+    condition: 'locked',
+    mobile: true,
+    receipt: receipt('电脑已确认本轮中断，已有文件改动保留。'),
+  })
+  await button(mobile, '转到后台继续').click()
+  const handoff = sheet(mobile, '转到后台继续')
+  assert.equal(await button(handoff, '只读分析').getAttribute('aria-pressed'), 'true')
+  assert.equal(await button(handoff, '新建对话分支').getAttribute('aria-pressed'), 'true')
+  await button(handoff, '原对话').click()
+  await handoff.getByText(/续接会失败/).waitFor()
+  await button(handoff, '允许写入项目').click()
+  await draft.fill(text)
+  await button(handoff, '预览指令').click()
+  await handoff.getByText(/原对话 · 允许写入项目/).waitFor()
+  await button(handoff, '确认转到后台').click()
+  await mobile.getByText('星轨后台续接').waitFor()
+  await pc.getByText('星轨后台续接').waitFor()
+  await pc.getByText(/可锁屏或最小化/).waitFor()
+  assert.equal(writes.at(-1).fields.write, true)
+  assert.equal(writes.at(-1).fields.text, text)
+  await check(pc, 'background150')
+  // A busy original conversation can reject the resume. The same desktop
+  // card must remain available for an explicit retry in a new branch.
+  job = { ...job, state: 'failed', text: '原对话仍被占用。' }
+  update('blocked', ['handoff'], { condition: 'locked', mobile: true })
+  await button(mobile, '转到后台继续').click()
+  assert.equal(await button(handoff, '只读分析').getAttribute('aria-pressed'), 'true')
+  assert.equal(await button(handoff, '新建对话分支').getAttribute('aria-pressed'), 'true')
+  await handoff.getByText(/复制对话上下文.*共用项目文件/).waitFor()
+  await draft.fill(text)
+  for (const width of [320, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await check(mobile, 'handoff150')
+  await button(handoff, '预览指令').click()
+  await handoff.getByText(/新建对话分支 · 只读分析/).waitFor()
+  await button(handoff, '确认转到后台').click()
+  await mobile.getByText('星轨后台分支').waitFor()
+  assert.equal(writes.at(-1).fields.write, false)
+  assert.equal(writes.at(-1).fields.text, text)
+  assert.equal(await mobile.locator('.dt-card').count(), 0)
+  job = undefined
+  ready({ mobile: true, selectable: true })
+  await pc.locator('.dt-card[data-desktop=ready]').waitFor()
+  await mobile.locator('.dt-card[data-desktop=ready]').waitFor()
   await button(mobile, '追加指令').click()
   await draft.fill('这个草稿在撤权时不得送出。')
   await button(mobile, '预览指令').click()
@@ -261,6 +432,7 @@ await fixture(async ({ pc, phone, call }) => {
       'connect',
       'steer',
       'locate',
+      'restore',
       'suspend',
       'recover',
       'decide',
@@ -270,6 +442,11 @@ await fixture(async ({ pc, phone, call }) => {
       'connect',
       'disconnect',
       'connect',
+      'message',
+      'probe',
+      'join',
+      'handoff',
+      'branch',
       'allow',
     ],
   )
@@ -291,6 +468,6 @@ await fixture(async ({ pc, phone, call }) => {
   }
   assert.equal(nonces.size, writes.length)
   console.log(
-    '✓ desktop grant, same-turn follow-up, receipt, locate, pause, resume, single decisions, stale requests, disconnect and 320–1920 px layouts',
+    '✓ desktop grant, same-turn follow-up, receipt, locate, restore, lock, queued message, probe, join, handoff, pause, resume, single decisions, stale requests, disconnect and 320–1920 px layouts',
   )
 }, 'control')

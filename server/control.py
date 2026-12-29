@@ -11,10 +11,11 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from .accounts import credential_revision
+from .background import BackgroundHost
 from .codex import CodexError
 from .control_engine import ControlEngine
 from .control_target import _target, live_target, prepare, project_identity, validate
-from .desktop import OPS, PC_ONLY, Desktop
+from .desktop import OPS, PC_ONLY, Binding, Desktop
 from .live import HOST_ERRORS, LOCAL, OPERATIONS, Links
 from .media import key
 from .relay import MESSAGES as RELAY_MESSAGES
@@ -26,6 +27,9 @@ from .text import clean, shorten
 MESSAGES = {
     **RELAY_MESSAGES,
     **HOST_ERRORS,
+    "daemonUnavailable": "官方后台服务不可用，原任务仍需在原客户端核对。",
+    "notHosted": "当前轮次未由可连接的官方后台服务托管。",
+    "writerBusy": "原对话仍由另一个客户端占用。可从暂停点新建对话分支，或等原客户端释放后再继续。",
     "busy": "任务状态已变化，请核对最新进度。",
     "timeout": "操作超时，请到电脑核对任务状态。",
     "stale": "该操作已处理或已失效，请刷新后重试。",
@@ -142,6 +146,8 @@ class Job:
     revoked: bool = False
     suspending: bool = False
     attached_by: Lease | None = None
+    desktop_selected: bool = False
+    joining: Binding | None = None
     recovery: dict | None = None
 
     @property
@@ -371,6 +377,12 @@ class Control:
     def _event(self, job, kind, data):
         if job.revoked or job.item["state"] == "stopping":
             return
+        # A handoff can fail while the original desktop still owns the writer.
+        # Keep the binding only until thread creation/resume, before turn/start.
+        if job.joining and (kind == "running" or kind == "thread" and job.item["mode"] != "attach"):
+            if self.desktop.session is job.joining:
+                self.desktop.disconnect()
+            job.joining = None
         if kind == "thread":
             job.set(thread=data["thread"], write=data.get("write", job.item["write"]))
         elif kind == "running":
@@ -397,7 +409,7 @@ class Control:
         end = None
 
         def valid():
-            return not job.revoked and self._valid(job.spec, job.lease)
+            return not job.revoked and self._valid(job.spec, job.lease or job.attached_by)
 
         def emit(kind, data):
             nonlocal end
@@ -416,13 +428,18 @@ class Control:
                 raise CodexError("changed")
             job.engine.run(job.spec, emit, valid)
         except CodexError as exc:
-            end = end or ("failed", MESSAGES.get(exc.code, MESSAGES["failed"]))
+            message = MESSAGES.get(exc.code, MESSAGES["failed"])
+            if job.item.get("background") and exc.code in ("hostDisconnected", "detached"):
+                message = "后台连接已断开。请核对原任务的实际进展，避免重复发送。"
+            end = end or ("failed", message)
         except Exception:
             # Native errors may contain account information, filesystem paths or provider output.
             end = end or ("failed", MESSAGES["detached"])
         finally:
             with self.lock:
                 self.active.pop(job.project, None)
+                if job.joining and self.desktop.session is job.joining:
+                    job.joining.retry()
                 self._finish(job, *(end or ("failed", MESSAGES["detached"])))
 
     def _drain(self, scope, view, project=None):
@@ -450,6 +467,8 @@ class Control:
                 self._log(job.project, "开始执行", job.item["mobile"])
             except (CodexError, RuntimeError, OSError, ValueError):
                 self.active.pop(job.project, None)
+                if job.joining and self.desktop.session is job.joining:
+                    job.joining.retry()
                 self._finish(job, "failed", "未能启动本轮任务，请检查项目和官方组件。")
 
     def _access(self, project, grant):
@@ -488,9 +507,12 @@ class Control:
             )
             attention = [t for t, state in pending.items() if state in ("input", "approval")]
             desktop = self.desktop.bound(pid)
-            linked = desktop and desktop.status()["state"] in ("ready", "sending")
-            if linked and desktop.status().get("approval"):
-                attention.insert(0, desktop.task)
+            info = desktop.status() if desktop else {}
+            hosted = info.get("background") == "available" and "join" in info["capabilities"]
+            linked = hosted or info.get("state") in ("ready", "sending")
+            if desktop and (info.get("approval") or hosted and desktop.pending):
+                if desktop.task not in attention:
+                    attention.insert(0, desktop.task)
             row = dict(
                 project=pid,
                 enabled=bool(lease),
@@ -744,26 +766,40 @@ class Control:
         project = fields["project"]
         if project in self.active or len(self.active) >= LIMIT_ACTIVE:
             raise CodexError("busy")
-        is_attach = op == "attach"
+        is_attach = op in ("attach", "desktop/join")
+        background = op == "desktop/join"
+        handoff = op in ("desktop/handoff", "desktop/branch")
+        desktop = self.desktop.bound(project) if op.startswith("desktop/") else None
         checkpoint = None
         if is_attach:
             spec = live_target(self.app, scope, view, project, fields["task"])
-            shared = True
+            shared = not background
         else:
-            checkpoint = next(
-                (row for pid, row in self.history if pid == project and row["id"] == fields["id"]), None
-            )
-            if not checkpoint or not self._point(view, checkpoint):
-                raise CodexError("stale")
-            root, model, effort = self.checkpoints[checkpoint["id"]]
+            if handoff:
+                point = fields["task"]
+                if not desktop or view.details.get(point, {}).get("state") != "interrupted":
+                    raise ValueError("请等待中断记录同步后再转入后台。")
+                root, model, effort = desktop.spec["rootId"], "", ""
+                shared = False
+            else:
+                checkpoint = next(
+                    (row for pid, row in self.history if pid == project and row["id"] == fields["id"]), None
+                )
+                if not checkpoint or not self._point(view, checkpoint):
+                    raise CodexError("stale")
+                root, model, effort = self.checkpoints[checkpoint["id"]]
+                point = checkpoint["point"]
+                shared = bool(checkpoint.get("shared"))
+                background = bool(checkpoint.get("background"))
+                handoff = bool(checkpoint.get("handoff"))
             spec = prepare(
                 self.app,
                 scope,
                 view,
                 dict(
                     project=project,
-                    task=checkpoint["point"],
-                    mode="resume",
+                    task=point,
+                    mode="fork" if op == "desktop/branch" else "resume",
                     prompt=_input(fields["text"]),
                     image="",
                     upload="",
@@ -773,9 +809,15 @@ class Control:
                     queue=False,
                 ),
             )
-            if root != spec["rootId"] or spec["latest"] != checkpoint["point"]:
+            if root != spec["rootId"] or spec["latest"] != point:
                 raise CodexError("stale")
-            shared = bool(checkpoint.get("shared"))
+            if handoff:
+                spec["handoff"] = True
+        if desktop and any(
+            spec[k] != desktop.spec[k]
+            for k in ("principal", "thread", "project", "rootId", "root", "home", "revision")
+        ):
+            raise CodexError("stale")
         if not self._valid(spec, lease):
             raise RemoteDenied()
         now = ms()
@@ -786,15 +828,22 @@ class Control:
             updated=now,
             state="starting",
             shared=shared,
-            mobile=bool(lease and not is_attach),
+            background=background,
+            handoff=handoff,
+            mobile=bool(lease and (not is_attach or background)),
             text="",
             question=None,
         )
         job = Job(
             spec, None if is_attach else lease, item, self.channel, attached_by=lease if is_attach else None
         )
+        job.desktop_selected = bool(is_attach and desktop and desktop.mobile)
+        job.joining = desktop
         job.recovery = checkpoint
-        job.engine = self.links.engine(spec) if shared else ControlEngine()
+        if background:
+            job.engine = BackgroundHost(spec).engine()
+        else:
+            job.engine = self.links.engine(spec) if shared else ControlEngine()
         job.worker = threading.Thread(target=self._run, args=(job,), name="orbit-connect", daemon=True)
         self.active[project] = job
         try:
@@ -802,7 +851,12 @@ class Control:
         except RuntimeError:
             self.active.pop(project, None)
             raise CodexError("failed") from None
-        self._log(project, "接入电脑轮次" if is_attach else "从暂停点继续", bool(lease))
+        label = {
+            "desktop/join": "接入后台原轮次",
+            "desktop/handoff": "在原对话转入后台",
+            "desktop/branch": "从暂停点新建后台对话分支",
+        }.get(op)
+        self._log(project, label or ("接入电脑轮次" if is_attach else "从暂停点继续"), bool(lease))
 
     def _live_action(self, op, fields, mobile):
         project = fields["project"]
