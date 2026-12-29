@@ -153,7 +153,7 @@ class Desktop:
             )
         return row.status() | dict(mobile=row.mobile, selectable=selectable, lockAccess=access)
 
-    def mutate(self, op, fields, actor, scope, view):
+    def mutate(self, op, fields, actor, scope, view, *, automatic=False):
         c = self.control
         pid, task = fields["project"], fields.get("task")
         row = self.bound(pid)
@@ -200,6 +200,7 @@ class Desktop:
             spec = live_target(c.app, scope, view, pid, task)
             if not c._valid(spec, target):
                 raise CodexError("changed")
+            c.auto.remember(pid, task, manual=not automatic)
             self.session = row = Binding(self, spec, target)
             row.mobile = bool(actor)
             self.worker = threading.Thread(target=row.run, name="orbit-desktop", daemon=True)
@@ -208,7 +209,7 @@ class Desktop:
             except RuntimeError:
                 self.reset()
                 raise CodexError("failed") from None
-            c._log(pid, "连接指定桌面对话", bool(actor))
+            c._log(pid, "自动连接原桌面任务" if automatic else "连接指定桌面对话", bool(actor))
             return
         if not row or row.task != task or target is not row.lease:
             raise CodexError("stale")
@@ -217,6 +218,7 @@ class Desktop:
         if op == "desktop/disconnect":
             if actor and (self.selectable is not actor or not row.mobile):
                 raise CodexError("stale")
+            c.auto.pause(pid)
             self.disconnect()
             c._log(pid, "断开桌面对话", bool(actor))
             return
@@ -262,11 +264,21 @@ class Desktop:
         if row.screen.get("locked") and (self.lock_lease is not target or kind == "restore"):
             raise CodexError("stale")
         locked = row.screen.get("locked") is True
-        row.action = (kind, fields.get("text", ""), row.head, row.screen, row.permission)
+        permit = c.auto.before_reveal(pid, automatic=automatic) if kind == "reveal" else None
+        row.action = (
+            kind,
+            fields.get("text", ""),
+            row.head,
+            row.screen,
+            row.permission,
+            permit if automatic else None,
+        )
         row.publish("sending", "正在重新核对桌面控件和最新轮次。")
         row.receipt = dict(state="pending", text="等待电脑确认。", created=ms())
         row.wake.set()
-        c._log(pid, ("锁屏 · " if locked else "") + LABEL[kind], bool(actor))
+        c._log(
+            pid, ("自动 · " if automatic else "") + ("锁屏 · " if locked else "") + LABEL[kind], bool(actor)
+        )
 
 
 class Binding:
@@ -517,12 +529,17 @@ class Binding:
         return None
 
     def _send(self, adapter, action):
-        kind, text, before, screen, permission = action
+        kind, text, before, screen, permission, automatic = action
 
         def valid():
             with self.c.lock:
                 return (
                     permission is self.permission
+                    and (
+                        not automatic
+                        or self.c.app.remote.settings.trusted(self.c.owner).get(self.spec["project"])
+                        == automatic
+                    )
                     and (not screen.get("locked") or self.service.lock_lease is self.lease)
                     and self.valid()
                 )
@@ -545,6 +562,9 @@ class Binding:
             if self.service.session is self:
                 if updated and kind == "recover":
                     self.task = updated["task"]
+                if updated and permission is self.permission and kind in ("recover", "reveal"):
+                    with suppress(OSError, ValueError, RuntimeError):
+                        self.c.auto.confirmed(self, kind)
                 self.receipt = dict(state=outcome, text=message, created=ms())
                 self.action = None
                 self.publish("checking", "正在读取桌面最新状态。")

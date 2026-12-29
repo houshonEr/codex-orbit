@@ -5,12 +5,14 @@ import {
   CircleAlert,
   Clock3,
   LockKeyhole,
+  Radio,
+  CirclePause,
   RotateCw,
   ShieldCheck,
   Smartphone,
 } from 'lucide-react'
-import { fullDate, type Project } from './model'
-import { desktopRights, type Gate } from './controlState'
+import { fullDate, type Project, type Task } from './model'
+import { desktopRights, type Gate, type AutoAccess } from './controlState'
 import { Sheet } from './ControlParts'
 import { LiveRoute } from './LiveTools'
 
@@ -19,7 +21,60 @@ const choices = {
   forget: ['移除信任', '确认移除', '已移除此项目的手机信任。'],
   resume: ['恢复桌面接管', '确认恢复接管', '已恢复桌面权限，请选择要接管的任务。'],
   end: ['结束本次接管', '确认结束', '已结束接管，此手机仍受信任。'],
+  allow: ['开启自动接管', '确认开启', '已为本项目的可信手机开启自动接管。'],
+  deny: ['关闭自动接管', '确认关闭', '自动接管已关闭，已连接的任务不受影响。'],
 } as const
+const instructions: Record<AutoAccess['state'], [string, string]> = {
+  off: ['已关闭', '可手动接管本项目的桌面任务。'],
+  paused: ['自动接管已暂停', '手动恢复桌面接管或连接任务后，才会重新尝试自动接管。'],
+  choose: ['请选择桌面任务', '有多条任务正在运行。手动连接一条对话，之后只跟随这一轮。'],
+  idle: ['等待桌面任务', '首次接管时，仅在本项目有唯一执行中的任务时自动连接。'],
+  stale: ['原轮次已结束或不可用', '不会改接其他任务。请手动连接，指定新的轮次。'],
+  busy: ['暂时无法接管', '已有控制在使用，请结束该控制或等待它到期。'],
+  resume: ['正在恢复桌面权限', '仅恢复本项目的桌面控制，最长 8 小时。'],
+  connect: ['正在连接原轮次', '核对项目和执行中的任务，不会新建对话。'],
+  watch: ['等待手机打开控制页', '请在可信手机上打开本项目的远程控制页，保持该页面在前台。'],
+  reveal: ['正在唤起原窗口', '仅尝试一次，不会解锁 Windows。解锁后可能看到窗口内容。'],
+  checking: ['正在核对原窗口', '正在核对原轮次和桌面控件。'],
+  ready: ['原轮次已连接', '指令、暂停、恢复及审批仍由你确认。'],
+  manual: ['需要手动核对', '请检查下方窗口状态。不会自动切换对话或恢复任务。'],
+}
+export function AutoProgress({ gate, task }: { gate: Gate; task?: Task }) {
+  const { status, autoFailure, enabled } = gate
+  const auto = status.auto
+  if (!auto?.enabled) return null
+  const state = auto.paused ? 'paused' : auto.state
+  const [title, text] = instructions[state] ?? instructions.manual
+  const warn = !!autoFailure || ['busy', 'manual', 'stale', 'paused'].includes(state)
+  const Icon = state === 'paused' ? CirclePause : warn ? CircleAlert : Radio
+  const linked = !!gate.desktop && !['ended', 'off'].includes(gate.desktop.state)
+  const steps = [enabled, linked, linked && state === 'ready']
+  return (
+    <section className="dt-auto" data-warn={warn} role="status" aria-label="自动接管状态">
+      <div className="dt-auto-title">
+        <Icon size={17} />
+        <strong>{autoFailure ? '请手动核对' : title}</strong>
+        {state !== 'paused' && <small>自动接管</small>}
+      </div>
+      {!autoFailure && !warn && (
+        <div className="dt-auto-stages">
+          {['桌面授权', '连接原轮次', '核对窗口'].map((label, index) => (
+            <span key={label} data-done={steps[index]}>
+              {steps[index] ? <Check size={13} /> : <i />}
+              {label}
+            </span>
+          ))}
+        </div>
+      )}
+      {task && !linked && (
+        <b className="dt-binding">
+          第 {task.number} 轮 · {task.title}
+        </b>
+      )}
+      <p className="ct-note">{autoFailure || text}</p>
+    </section>
+  )
+}
 type Props = { gate: Gate; project: Project; other?: Project; choose: (id: string) => void }
 
 export function trustedPhone({ status, time }: Gate) {
@@ -53,6 +108,8 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
   if (primary === 'end' && !status.resumed) return null
   const waiting = primary === 'resume'
   const mode = review?.mode ?? primary
+  const automatic = status.auto?.enabled
+  const change = mode === 'allow' || mode === 'deny'
   const blocked = waiting && !!(status.enabled || status.other || other)
   const [title, label, hint] = choices[mode]
   const access = trust?.rights ?? status.rights
@@ -64,6 +121,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
     status.until,
     trust?.id,
     trust?.until,
+    automatic,
     access,
     days,
   ])
@@ -84,8 +142,11 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
   }
   async function apply() {
     if (busy || review?.stamp !== stamp || blocked) return
-    const fields = mode === 'save' ? { device: status.device, until: status.until, days } : { id: trust?.id }
-    if (await act('trust/' + mode, { ...fields, confirm: true }, hint)) confirm(undefined)
+    const fields =
+      mode === 'save'
+        ? { device: status.device, until: status.until, days }
+        : { id: trust?.id, ...(change && { allowed: mode === 'allow' }) }
+    if (await act('trust/' + (change ? 'auto' : mode), { ...fields, confirm: true }, hint)) confirm(undefined)
   }
   return (
     <section
@@ -126,7 +187,23 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
         </div>
       )}
       {waiting && <LiveRoute project={project} />}
+      {waiting && <AutoProgress gate={gate} />}
       {trust && rights}
+      {local && trust && status.auto && (
+        <button
+          className={'secondary dt-auto-toggle'}
+          aria-pressed={automatic}
+          disabled={busy}
+          onClick={() => {
+            clear()
+            confirm({ stamp, mode: automatic ? 'deny' : 'allow' })
+          }}
+        >
+          <Radio size={16} />
+          {automatic ? '关闭自动接管' : '开启自动接管'}
+          <i aria-hidden="true" />
+        </button>
+      )}
       <p className="ct-note">
         {primary === 'end'
           ? '仅限本项目桌面对话。结束本次接管后可切换到其他已信任的项目。'
@@ -134,7 +211,9 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
             ? '一次仅可接管一个项目。请先结束已有控制，再检查授权。'
             : save
               ? '本次授权到期或服务重启后，这台手机可手动恢复本项目的桌面接管。'
-              : '每次手动恢复最多 8 小时，仅限本项目桌面对话。可在锁屏时选取任务，不会自动执行操作。'}
+              : automatic
+                ? '每次接管最多 8 小时，限本项目桌面对话。手动结束或断开后，自动接管暂停。'
+                : '每次手动恢复最多 8 小时，仅限本项目桌面对话。可在锁屏时选取任务，不会自动执行操作。'}
       </p>
       {waiting && !review && error && (
         <div className="ct-alert" role="alert">
@@ -179,9 +258,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
         </button>
       )}
       {waiting && (
-        <p className="ct-note">
-          请保持电脑唤醒、联网，确认星轨与 Codex 正在运行。断线重连只同步状态，不会重发指令。
-        </p>
+        <p className="ct-note">请保持电脑唤醒、联网，确认星轨与 Codex 正在运行。断线重连不会重发指令。</p>
       )}
       {review && (
         <Sheet
@@ -224,13 +301,36 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
                 </div>
                 {rights}
               </div>
-              {mode === 'forget' ? (
+              {mode === 'allow' ? (
+                <>
+                  <div className="dt-lock">
+                    <Radio size={18} />
+                    <div>
+                      <b>仅当手机在前台打开本项目控制页</b>
+                      <p>
+                        自动恢复桌面接管，最长 8 小时。首次无记录时只连接唯一执行中的任务，多条任务需手选。
+                      </p>
+                    </div>
+                  </div>
+                  <p>
+                    记住最近连接的原轮次。该轮结束后不会改接其他任务，手动连接新任务会更新记录。暂停后需主动确认恢复，核验新一轮成功后才会更新绑定。手动结束或断开会暂停自动接管。
+                  </p>
+                  <div className="ct-alert">
+                    <LockKeyhole size={16} />
+                    仅当电脑已锁屏且 Codex 最小化时，尝试唤起一次。解锁后窗口内容可能可见。
+                  </div>
+                  <p className="ct-note">沿用桌面权限，不自动切换对话、恢复执行、处理审批或发送指令。</p>
+                </>
+              ) : mode === 'deny' ? (
+                <p>仅关闭后续自动接管。已有连接和本次授权继续有效，手机仍可手动接管。</p>
+              ) : mode === 'forget' ? (
                 <p>
                   结束关联的手机控制，取消手机排队项。已交给桌面的任务可能继续。查看授权保留，再次接管需电脑重新授权。
                 </p>
               ) : mode === 'end' ? (
                 <p>
                   结束本项目的手机控制并取消手机排队项，保留手机信任。已交给桌面的任务可能继续，已提交的操作不会撤销。需要时可再次手动恢复。
+                  {automatic && '自动接管将暂停，直至手动恢复。'}
                 </p>
               ) : (
                 <>
@@ -244,7 +344,9 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
                   <p>
                     {save
                       ? '本次授权时长不变。即使授权到期或星轨重启，这台手机也可在信任期内手动恢复接管。可随时在电脑移除信任。'
-                      : '恢复后请单独选择并核对正在执行的任务。不会自动连接、启动任务或处理审批。'}
+                      : automatic
+                        ? '手动恢复后会重新启用自动接管。仅连接原轮次或首次唯一任务，不会启动任务或处理审批。'
+                        : '恢复后请单独选择并核对正在执行的任务。不会自动连接、启动任务或处理审批。'}
                   </p>
                   <div className="ct-alert">
                     <CircleAlert size={16} />

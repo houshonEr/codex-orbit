@@ -81,10 +81,17 @@ $env:ORBIT_STAGE = '1'
 - `trust/end` 结束本次接管并保留规则。电脑端 `trust/forget` 撤销信任和该项目的活动控制。关闭控制、锁屏或选取也会清除规则。普通查看权限不变。
 - 用 `python -m unittest tests.test_trust_http` 检查重启、到期、跨设备、跨项目、权限缩减、撤权和重复提交。手工检查时，先结束临时授权，再用同一测试设备两次续接。确认切换项目需结束上次接管，不能提交新任务或接入后台。
 
+### 手机自动接管
+
+- `trust/auto` 由电脑对已有手机信任显式开关，轮换规则标识。旧配置默认关闭。仅开启时额外保存开关、暂停、轮次摘要和未确认的唤起标志。关闭后回到原来的手动记录格式。
+- `server/auto_desktop.py` 按当前账号、设备、项目、信任、控制授权、轮次和窗口状态决定下一步。状态查询只提供短时凭据。可信手机在选中项目的控制页可见时提交 `trust/return`，仅带项目、规则标识和 15 秒内有效的单步凭据。服务器在控制锁下复核并消耗，手机不能指定任意动作、窗口或文字。
+- 唤起前写入未确认标志。核实同一窗口展开后，下一次最小化才能再次自动唤起。结果不明时保留人工处理。手动结束和断开持久暂停，手动续接或指定任务后恢复。授权或窗口切换时旧请求失效。
+- 运行 `python -m unittest tests.test_auto_http` 和 `npm run test:desktop` 检查权限、过期、重启、多个任务、手动断开和重复请求。所有自动接管测试使用隔离账号与模拟窗口。实际 Windows 锁屏测试须另行检查主机、桌面应用和手机组合。
+
 ### 锁屏接管验证
 
 - 仅电脑可通过 `desktop/locked` 为当前控制授权临时开启锁屏接管。它独立于 `desktop/allow`。手机只提交任务标识与操作确认，不能传入锁屏状态、窗口句柄、授权开关或 UI 选择器。锁屏切换、撤销再授权和审批更换会使旧确认失效。
-- 助手依据 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w) 判断锁屏，校验物理控制台、同用户、同会话、普通用户桌面和官方应用窗口。操作请求携带独立的允许标志与预期锁态。可使用的 [UI Automation 控件模式](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation) 取决于应用版本。禁止全局输入、切换系统桌面或自动解除锁定。锁屏且最小化时仅允许单独确认的 `desktop/reveal`。复核会话和唯一原窗口后请求 [SW_SHOWNOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindow)，再扫描窗口和原轮次。若选中其他对话，另行确认 `desktop/locate`。任何窗口操作均不隐含发送或审批。
+- 助手依据 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w) 判断锁屏，校验物理控制台、同用户、同会话、普通用户桌面和官方应用窗口。操作请求携带独立的允许标志与预期锁态。可使用的 [UI Automation 控件模式](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation) 取决于应用版本。禁止全局输入、切换系统桌面或自动解除锁定。锁屏且最小化时使用单独确认的 `desktop/reveal`，或由电脑预先允许的自动接管流程调用同一窗口核验。复核会话和唯一原窗口后请求 [SW_SHOWNOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindow)，再扫描窗口和原轮次。若选中其他对话，另行确认 `desktop/locate`。任何窗口操作均不隐含发送或审批。
 - `python -m unittest tests.test_locked_http tests.test_desktop_adapter` 模拟手机和锁屏窗口，覆盖锁后选择、同轮操作、原对话恢复、换卡、授权范围、重复提交、预期状态变化与撤销。测试不锁定电脑。实机验收只用无敏感内容的测试项目，先确认原轮次，再锁屏。在获准的手机上选择目标并检查追加进入同一轮，批准或拒绝单次测试请求，暂停后核对中断记录与相邻恢复轮次。撤销权限后验证旧确认不可用。
 
 ## 后台接管

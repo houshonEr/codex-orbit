@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -21,21 +21,32 @@ async function check(page, label, scope = page) {
   const current = label?.endsWith('150')
   const lockShot = label?.endsWith('160')
   const trustShot = label?.endsWith('170')
+  const automaticShot = label?.endsWith('180')
   if (
     label &&
-    (trustShot
-      ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
-      : lockShot
-        ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
-        : process.env.ORBIT_PROJECT_SHOTS === '1' ||
-          (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+    (automaticShot
+      ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
+      : trustShot
+        ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
+        : lockShot
+          ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
+          : process.env.ORBIT_PROJECT_SHOTS === '1' ||
+            (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
   ) {
-    const dir = trustShot ? '.local/v170' : lockShot ? '.local/v160' : current ? '.local/v150' : '.local/v140'
+    const dir = automaticShot
+      ? '.local/v180'
+      : trustShot
+        ? '.local/v170'
+        : lockShot
+          ? '.local/v160'
+          : current
+            ? '.local/v150'
+            : '.local/v140'
     await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
       .webp({ quality: 93 })
-      .toFile(dir + '/' + label + (current || lockShot || trustShot ? '' : '140') + '.webp')
+      .toFile(dir + '/' + label + (current || lockShot || trustShot || automaticShot ? '' : '140') + '.webp')
   }
 }
 
@@ -65,10 +76,59 @@ await fixture(async ({ pc, phone, call }) => {
   let resumed = false
   let resumedUntil
   const trustedWrites = []
+  let auto = null
+  let dropped = false
+  const returns = []
+  async function visibility(hidden) {
+    await mobile.evaluate((value) => {
+      if (value) {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      } else {
+        delete document.hidden
+        delete document.visibilityState
+      }
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+  }
+  const automatic = (state) => {
+    const token = (++cycle).toString(16).padStart(32, '0')
+    auto = {
+      state,
+      enabled: state !== 'off',
+      paused: state === 'paused',
+      task: ['connect', 'checking', 'reveal', 'ready', 'manual'].includes(state) ? task : '',
+      ticket: ['resume', 'connect', 'reveal'].includes(state) ? token : '',
+    }
+  }
+  function advance(fields, local) {
+    returns.push({ state: auto.state, fields, local, id: trust.id, ticket: auto.ticket })
+    if (auto.state === 'resume') {
+      trust = { ...trust, id: 'automatic-lease' }
+      resumedUntil = Date.now() + 480 * 60000
+      resumed = true
+      expired = false
+      desktop = { ...off, selectable: true, lockAccess: true }
+      automatic('connect')
+    } else if (auto.state === 'connect') {
+      update('blocked', ['reveal'], {
+        mobile: true,
+        condition: 'locked',
+        note: '电脑已锁定，Codex 已最小化。',
+      })
+      automatic('reveal')
+    } else if (auto.state === 'reveal') {
+      update('checking', [], { mobile: true, condition: 'locked', note: '正在核对原窗口与轮次。' })
+      automatic('checking')
+    }
+  }
   function trusted(name, fields, local) {
     cycle++
     trustedWrites.push({ name, fields, local })
-    if (name === 'trust/save') {
+    if (name === 'trust/auto') {
+      trust = { ...trust, id: 'auto-' + cycle }
+      automatic(fields.allowed ? 'resume' : 'off')
+    } else if (name === 'trust/save') {
       trust = {
         id: 'example-trust',
         project,
@@ -82,7 +142,9 @@ await fixture(async ({ pc, phone, call }) => {
       resumed = true
       expired = false
       desktop = { ...off, selectable: true, lockAccess: true }
+      if (auto?.enabled) automatic('choose')
     } else {
+      if (auto?.enabled) automatic('paused')
       if (name === 'trust/forget') trust = null
       resumed = false
       expired = true
@@ -131,6 +193,16 @@ await fixture(async ({ pc, phone, call }) => {
     })
   function receive(name, fields, local) {
     writes.push({ name, fields, before: desktop, local })
+    if (auto?.enabled && name === 'disconnect') {
+      desktop = { ...off, selectable: true, lockAccess: true }
+      automatic('paused')
+      return
+    }
+    if (auto?.enabled && name === 'connect') {
+      ready({ ...secure, mobile: !local })
+      automatic('ready')
+      return
+    }
     if (name === 'locked') {
       assert.ok(local)
       cycle++
@@ -214,6 +286,28 @@ await fixture(async ({ pc, phone, call }) => {
       const req = route.request()
       const name = req.url().split('/api/control/')[1]
       const fields = req.postDataJSON()
+      if (auto && name === 'summary') {
+        const other = board.projects.find((p) => p.name === '潮汐观测站')
+        const row = {
+          trusted: true,
+          enabled: false,
+          automatic: false,
+          canExecute: false,
+          waiting: 0,
+          queued: 0,
+          running: 0,
+          activeThread: '',
+          rev: 'mock-' + cycle,
+        }
+        return route.fulfill({
+          json: {
+            projects: [
+              { ...row, project: other.id },
+              { ...row, project, enabled: resumed, automatic: auto.enabled && !auto.paused },
+            ],
+          },
+        })
+      }
       if (name.startsWith('desktop/') && fields.project !== project) return route.abort()
       if (
         fields.project !== project ||
@@ -226,12 +320,24 @@ await fixture(async ({ pc, phone, call }) => {
       })
       const status = await response.json()
       if (name.startsWith('desktop/')) receive(name.slice('desktop/'.length), fields, local)
-      if (name.startsWith('trust/')) trusted(name, fields, local)
+      if (name === 'trust/return') {
+        if (dropped) {
+          returns.push({ state: auto.state, fields, local, id: trust.id, ticket: auto.ticket })
+          return route.abort()
+        }
+        advance(fields, local)
+        if (returns.at(-1).state === 'connect') await visibility(true)
+        // Another tab completed the grant before our request arrived. The
+        // client must read the new lease and continue, without a second resume.
+        if (returns.at(-1).state === 'resume')
+          return route.fulfill({ status: 409, json: { error: '操作状态已变化。' } })
+      } else if (name.startsWith('trust/')) trusted(name, fields, local)
       await route.fulfill({
         response,
         json: {
           ...status,
           trust: trust && { ...trust, device: local ? trust.device : '' },
+          auto: auto && { ...auto, ticket: local ? '' : auto.ticket },
           resumed,
           ...(expired && {
             enabled: false,
@@ -797,6 +903,129 @@ await fixture(async ({ pc, phone, call }) => {
     nonces.add(fields.nonce)
   }
   console.log('✓ project trust, explicit desktop-only resume, locked reveal, phone and PC end, forget')
+  // Auto-connect is opt-in. Home, project selection and hidden pages are passive.
+  await mobile.locator('.mobile-nav').getByText('总览', { exact: true }).click()
+  trust = {
+    id: 'automatic-device',
+    project,
+    device: granted.device,
+    rights: granted.rights,
+    until: Date.now() + 90 * 86400000,
+  }
+  automatic('off')
+  await button(pc, '同步控制状态').click()
+  await button(pc, '开启自动接管').click()
+  const grantAuto = sheet(pc, '开启自动接管')
+  await grantAuto.getByText(/多条任务需手选/).waitFor()
+  await check(pc, 'autosave180', grantAuto)
+  await button(grantAuto, '确认开启').click()
+  await button(pc, '关闭自动接管').waitFor()
+  const permissionAuto = trustedWrites.at(-1)
+  assert.equal(permissionAuto.name, 'trust/auto')
+  assert.equal(permissionAuto.local, true)
+  assert.equal(permissionAuto.fields.allowed, true)
+  assert.equal(permissionAuto.fields.id, 'automatic-device')
+  assert.equal(permissionAuto.fields.channel, granted.channel)
+  assert.equal(permissionAuto.fields.confirm, true)
+  assert.match(permissionAuto.fields.nonce, /^[a-f0-9]{32}$/)
+  await mobile.reload()
+  await button(mobile, '选择项目').click()
+  await mobile.getByText('选择接管项目').waitFor()
+  await check(mobile, 'autochoose180')
+  assert.equal(returns.length, 0)
+  await visibility(true)
+  await mobile
+    .locator('.dt-project')
+    .filter({ hasText: '星图工作室' })
+    .evaluate((el) => el.click())
+  await mobile.getByText(/正在核对电脑与项目权限/).waitFor({ state: 'attached' })
+  assert.equal(returns.length, 0)
+  await visibility(false)
+  // The host issues a different ticket while the phone is hidden. The old
+  // reveal must not be posted before the first fresh foreground status read.
+  await mobile.locator('.dt-card[data-desktop=blocked]').waitFor({ state: 'attached' })
+  assert.equal(returns.length, 2)
+  const obsolete = auto.ticket
+  automatic('reveal')
+  const currentTicket = auto.ticket
+  await visibility(false)
+  const progress = mobile.locator('.dt-auto')
+  await progress.getByText('正在核对原窗口').waitFor()
+  assert.deepEqual(
+    returns.map((i) => i.state),
+    ['resume', 'connect', 'reveal'],
+  )
+  assert.equal(returns[2].fields.ticket, currentTicket)
+  assert.notEqual(returns[2].fields.ticket, obsolete)
+  for (const entry of returns) {
+    assert.equal(entry.local, false)
+    assert.deepEqual(entry.fields, { project, id: entry.id, ticket: entry.ticket })
+  }
+  assert.equal(await button(mobile, '新建任务').count(), 0)
+  await mobile.evaluate(() => window.scrollTo(0, 0))
+  await check(mobile, 'autowatch180')
+  ready({ ...secure, mobile: true })
+  automatic('ready')
+  await button(mobile, '同步控制状态').click()
+  await progress.getByText('原轮次已连接').waitFor()
+  await button(mobile, '追加指令').waitFor()
+  await check(mobile, 'autoready180')
+  await button(pc, '同步控制状态').click()
+  await pc.locator('.dt-auto').getByText('原轮次已连接').waitFor()
+  await pc.setViewportSize({ width: 1440, height: 1040 })
+  await pc.evaluate(() => window.scrollTo(0, 0))
+  await check(pc, 'autowide180')
+  for (const width of [320, 360, 768, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await button(mobile, '断开接管').click()
+  await sheet(mobile, '断开桌面接管')
+    .getByText(/自动接管将暂停/)
+    .waitFor()
+  await button(mobile, '确认断开').click()
+  await progress.getByText('自动接管已暂停').waitFor()
+  await button(mobile, '同步控制状态').click()
+  await button(mobile, '连接桌面任务').click()
+  await button(mobile, '确认连接').click()
+  await progress.getByText('原轮次已连接').waitFor()
+  await button(mobile, '结束本次接管').click()
+  await button(mobile, '确认结束').click()
+  await resume.waitFor()
+  await progress.getByText('自动接管已暂停').waitFor()
+  await mobile.evaluate(() => window.scrollTo(0, 0))
+  await check(mobile, 'autopause180')
+  assert.equal(returns.length, 3)
+  await resume.click()
+  await button(mobile, '确认恢复接管').click()
+  await progress.getByText('请选择桌面任务').waitFor()
+  assert.equal(returns.length, 3)
+  automatic('stale')
+  await button(mobile, '同步控制状态').click()
+  await progress.getByText(/原轮次已结束/).waitFor()
+  assert.equal(returns.length, 3)
+  dropped = true
+  update('blocked', ['reveal'], { mobile: true, condition: 'locked', note: '电脑已锁定，Codex 已最小化。' })
+  automatic('reveal')
+  await button(mobile, '同步控制状态').click()
+  await progress.getByText(/窗口唤起结果未确认/).waitFor()
+  await button(mobile, '唤起并核对').waitFor()
+  await button(mobile, '同步控制状态').click()
+  await check(mobile)
+  assert.equal(returns.length, 4)
+  assert.equal(returns.at(-1).state, 'reveal')
+  await button(pc, '同步控制状态').click()
+  await pc.locator('.dt-card').getByText('桌面已锁定').waitFor()
+  await button(pc, '关闭自动接管').click()
+  await button(sheet(pc, '关闭自动接管'), '确认关闭').click()
+  await button(pc, '开启自动接管').waitFor()
+  assert.equal(trustedWrites.at(-1).fields.allowed, false)
+  assert.equal(returns.length, 4)
+  // Polling may still be resolving a synthetic status response when WebKit closes.
+  await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ foreground-only auto return, explicit project, pinned turn, one locked reveal, disconnect, end, select, failed receipt',
+  )
   console.log(
     '✓ desktop grants, lock opt-in, revocation and same-turn actions, mobile app link, receipt, locate, restore, queued message, probe, join, handoff, pause, resume, single decisions, stale requests, disconnect and 320–1920 px layouts',
   )

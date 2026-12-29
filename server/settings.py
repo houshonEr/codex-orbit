@@ -33,10 +33,22 @@ class DesktopTrust:
     rights: tuple[str, ...]
     created: int
     until: int
+    automatic: bool = False
+    paused: bool = False
+    pin: str = ""
+    attempted: bool = False
+
+    def stored(self):
+        row = asdict(self)
+        # Leave manual trust records readable by existing installations.
+        if not self.automatic:
+            for k in ("automatic", "paused", "pin", "attempted"):
+                row.pop(k)
+        return row
 
     @classmethod
     def load(cls, value, devices):
-        if not isinstance(value, dict) or set(value) != {
+        base = {
             "id",
             "device",
             "mode",
@@ -44,9 +56,22 @@ class DesktopTrust:
             "rights",
             "created",
             "until",
-        }:
+        }
+        extra = {"automatic", "paused", "pin", "attempted"}
+        if not isinstance(value, dict) or set(value) not in (base, base | extra):
             return None
         item = cls(**value)
+        if "automatic" in value and (
+            item.automatic is not True
+            or type(item.paused) is not bool
+            or type(item.attempted) is not bool
+            or not isinstance(item.pin, str)
+            or item.pin
+            and not ID.fullmatch(item.pin)
+            or item.attempted
+            and not item.pin
+        ):
+            return None
         if (
             not all(isinstance(s, str) and ID.fullmatch(s) for s in (item.id, item.device, item.root))
             or item.device not in devices
@@ -166,7 +191,7 @@ class Settings:
             parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             prefs = {"format": 1, "linked": linked, "owner": owner, "devices": devices}
             if trust:
-                prefs["desktopTrust"] = {pid: asdict(item) for pid, item in trust.items()}
+                prefs["desktopTrust"] = {pid: item.stored() for pid, item in trust.items()}
             body = json.dumps(prefs, sort_keys=True)
             tmp = None
             try:

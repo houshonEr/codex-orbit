@@ -17,6 +17,7 @@ import './command-links.css'
 type Summary = {
   project: string
   trusted?: boolean
+  automatic?: boolean
   enabled: boolean
   canExecute: boolean
   desktop?: boolean
@@ -114,13 +115,20 @@ export function CommandStrip() {
   if (!route?.open || !route.board.projects.some((p) => p.id !== 'unassigned')) return null
   const { open, projects, board, local } = route
   const active = preferredProject(projects)
+  const pick =
+    !local &&
+    !active?.enabled &&
+    projects.filter((p) => p.trusted).length > 1 &&
+    projects.some((p) => p.automatic)
   const count = projects.reduce((n, p) => n + p.waiting, 0)
   const summary =
     active &&
     [
       active.waiting > 0 && active.waiting + ' 项待确认',
       active.desktop && '桌面接管',
-      active.trusted && !active.enabled && (local ? '已信任手机' : '可恢复桌面接管'),
+      active.trusted &&
+        !active.enabled &&
+        (active.automatic ? '已开启自动接管' : local ? '已信任手机' : '可恢复桌面接管'),
       !active.waiting && !!active.available && active.available + ' 项可接入',
       active.running > 0 && active.running + ' 项执行中',
       active.queued > 0 && active.queued + ' 项排队',
@@ -130,7 +138,12 @@ export function CommandStrip() {
       .join(' · ')
   const Icon = count ? ShieldCheck : active?.paused ? CirclePause : Radio
   const create = !active?.desktop && (local || active?.canExecute)
-  const inspect = () => open({ project: active?.project, task: active?.inspect, inspect: !!active?.inspect })
+  const inspect = () =>
+    open(
+      pick
+        ? { suggested: true }
+        : { project: active?.project, task: active?.inspect, inspect: !!active?.inspect },
+    )
   return (
     <section className={'command-strip' + (count ? ' awaiting' : '')} aria-label="电脑控制">
       <button className="command-state" onClick={inspect}>
@@ -139,11 +152,19 @@ export function CommandStrip() {
         </i>
         <span>
           <strong>
-            {active ? projectFor(board.projects, active.project).name : local ? '本机 Codex' : '电脑已连接'}
+            {pick
+              ? '选择已信任项目'
+              : active
+                ? projectFor(board.projects, active.project).name
+                : local
+                  ? '本机 Codex'
+                  : '电脑已连接'}
           </strong>
           <small>
-            {summary ||
-              (active?.enabled ? '手机控制已开启' : local ? '任务队列与手机授权' : '仅查看 · 设置远程控制')}
+            {pick
+              ? '选择一个项目后再接管'
+              : summary ||
+                (active?.enabled ? '手机控制已开启' : local ? '任务队列与手机授权' : '仅查看 · 设置远程控制')}
           </small>
         </span>
         <ChevronRight size={15} />
@@ -151,7 +172,7 @@ export function CommandStrip() {
       <button
         className={'command-launch ' + (count || create ? 'primary' : 'secondary')}
         onClick={() =>
-          count || active?.desktop
+          count || active?.desktop || pick
             ? inspect()
             : open({ project: active?.project, compose: !!create, mode: 'new' })
         }
@@ -163,15 +184,19 @@ export function CommandStrip() {
         ) : (
           <SlidersHorizontal size={16} />
         )}
-        {count
-          ? '待确认 ' + count
-          : active?.desktop
-            ? '查看接管'
-            : create
-              ? '新建任务'
-              : active?.trusted && !active.enabled
-                ? '恢复接管'
-                : '控制设置'}
+        {pick
+          ? '选择项目'
+          : count
+            ? '待确认 ' + count
+            : active?.desktop
+              ? '查看接管'
+              : create
+                ? '新建任务'
+                : active?.trusted && !active.enabled
+                  ? active.automatic
+                    ? '进入接管'
+                    : '恢复接管'
+                  : '控制设置'}
       </button>
     </section>
   )

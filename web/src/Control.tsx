@@ -58,7 +58,7 @@ import './control.css'
 import { LiveTasks } from './LiveTasks'
 import { TerminalCard, MessagePermission, ResumePoint } from './LiveTools'
 import { DesktopCard, DesktopPermission, MobileCodex, OfficialGuide } from './Desktop'
-import { DesktopTrust, trustedPhone } from './DesktopTrust'
+import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 
 export type { ControlSeed } from './controlState'
 
@@ -72,6 +72,8 @@ type Props = {
 }
 
 export default function Control(props: Props) {
+  const route = useContext(CommandContext)
+  const trusted = route?.projects.filter((p) => p.trusted) ?? []
   const projects = props.board.projects.filter((p) => p.id !== 'unassigned')
   const [seed, open] = useState<ControlSeed>(() => ({
     ...props.seed,
@@ -83,6 +85,31 @@ export default function Control(props: Props) {
       projects[0]?.id,
   }))
   const project = projects.find((p) => p.id === seed.project)
+  if (!props.local && seed.suggested && trusted.length > 1 && trusted.some((p) => p.automatic))
+    return (
+      <div className="content subpage ct-page">
+        <section className="ct-panel dt-return ct-pass">
+          <h2>
+            <ShieldCheck size={19} />
+            选择接管项目
+          </h2>
+          <p className="ct-note">一次只接管一个项目。选择标有「自动接管」的项目后，手机会尝试连接原轮次。</p>
+          {projects
+            .filter((p) => trusted.some((t) => t.project === p.id))
+            .map((p) => {
+              const status = trusted.find((t) => t.project === p.id)
+              return (
+                <button key={p.id} className="secondary dt-project" onClick={() => open({ project: p.id })}>
+                  <ProjectMark project={p} />
+                  <b>{p.name}</b>
+                  <span>{status?.enabled ? '接管中' : status?.automatic ? '自动接管' : '已信任'}</span>
+                  <ArrowUpRight size={15} />
+                </button>
+              )
+            })}
+        </section>
+      </div>
+    )
   if (!project)
     return (
       <Empty title="暂无可控制的项目" text="请先在电脑 Codex 中打开项目，并在当前账号下完成首次同步。">
@@ -109,7 +136,10 @@ export default function Control(props: Props) {
 type Current = Props & { project: Project; choose: (id: string, compose?: boolean) => void }
 function ControlProject(props: Current) {
   const { project, local, onChange, refresh } = props
-  const control = useControl(project.id, local, onChange, refresh)
+  const route = useContext(CommandContext)
+  const selected =
+    !props.seed.suggested || !!route?.projects.some((p) => p.trusted && p.project === project.id)
+  const control = useControl(project.id, local, onChange, refresh, selected)
   const { status, offline, read } = control
   if (!status)
     return offline ? (
@@ -136,6 +166,9 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
   const linked = status.other || route?.projects.find((p) => p.enabled && p.project !== project.id)?.project
   const granted = board.projects.find((p) => p.id === linked)
   const known = new Set(route?.projects.filter((p) => p.trusted).map((p) => p.project))
+  const automatic = new Set(route?.projects.filter((p) => p.automatic).map((p) => p.project))
+  if (status.auto?.enabled) automatic.add(project.id)
+  else automatic.delete(project.id)
   if (trusted) known.add(project.id)
   else known.delete(project.id)
   const candidates = board.projects
@@ -232,7 +265,13 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
           {candidates.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
-              {known.has(p.id) ? ' · 已信任' : ''}
+              {project.id === p.id && status.auto?.paused
+                ? ' · 接管暂停'
+                : automatic.has(p.id)
+                  ? ' · 自动接管'
+                  : known.has(p.id)
+                    ? ' · 已信任'
+                    : ''}
             </option>
           ))}
         </Choice>
@@ -333,6 +372,12 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
           )}
           <div className="ct-grid">
             <div className="ct-stack ct-main">
+              {trusted && status.auto?.enabled && (
+                <AutoProgress
+                  gate={gate}
+                  task={board.tasks.find((t) => t.project === project.id && t.id === status.auto?.task)}
+                />
+              )}
               <DesktopCard
                 gate={gate}
                 project={project}
@@ -343,6 +388,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
               />
               {limited ? (
                 !desktop &&
+                !status.auto?.enabled &&
                 !others.some((t) => !status.live?.tasks[t.id]) && (
                   <section className="ct-panel ct-ready">
                     <div className="ct-radar">
@@ -482,7 +528,9 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
               <p className="ct-note ct-about">
                 <LockKeyhole size={15} />
                 {limited
-                  ? '断线后只同步状态，不会自动重发操作。授权到期或服务重启后，需在信任期内手动恢复接管。'
+                  ? status.auto?.enabled
+                    ? '手机仅在本项目控制页位于前台时尝试接管。指令和审批都需要你确认。'
+                    : '断线后只同步状态，不会自动重发操作。授权到期或服务重启后，需在信任期内手动恢复接管。'
                   : '桌面接管仅对已连接的对话生效。无法核对的审批请回原窗口处理。重启会清空星轨队列、暂停点和操作记录。'}
               </p>
             </aside>
@@ -583,7 +631,12 @@ function AccessCard({
           </button>
         </>
       ) : trustedPhone(gate) ? (
-        <p className="ct-note">此手机可手动恢复桌面接管。如需更换设备或调整权限，请先移除信任。</p>
+        <p className="ct-note">
+          {status.auto?.enabled
+            ? '自动接管仅在手机前台打开本项目控制页时生效。'
+            : '此手机可手动恢复桌面接管。'}
+          如需更换设备或调整权限，请先移除信任。
+        </p>
       ) : (
         <>
           <p className="ct-note">单独指定一台已批准的 Tailscale 设备，选择可以操作的内容和时长。</p>

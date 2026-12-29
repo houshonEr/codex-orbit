@@ -389,6 +389,9 @@ export function DesktopConnect({ gate, project, candidates, close }: Setup & { c
             </Choice>
           )}
           {task && <SelectedTask key={task.id} task={task} />}
+          {status.auto?.enabled && (
+            <p className="ct-note">手动连接后，自动接管将记住这条任务的原轮次，不会跟随下一轮。</p>
+          )}
           <div className="dt-device ct-stack">
             <div className="ct-between">
               <b className="ct-line">
@@ -636,6 +639,11 @@ function DesktopReview({
       ) : (
         <>
           {task && <TaskHeader task={task} />}
+          {action === 'recover' && gate.status.auto?.enabled && (
+            <p className="ct-note">
+              确认恢复会在原对话启动新一轮。只有核验恢复成功后，自动接管才会绑定新轮次。
+            </p>
+          )}
           {locked && (
             <div className="dt-lock">
               <LockKeyhole size={18} />
@@ -800,7 +808,10 @@ function DesktopReview({
               </div>
             </>
           ) : (
-            <p>将断开与这个对话的连接，已提交的操作不会撤销。桌面任务继续运行，手机的其他授权保持不变。</p>
+            <p>
+              将断开与这个对话的连接，已提交的操作不会撤销。桌面任务继续运行，手机的其他授权保持不变。
+              {gate.status.auto?.enabled && '自动接管将暂停，直至手动连接或恢复接管。'}
+            </p>
           )}
         </>
       )}

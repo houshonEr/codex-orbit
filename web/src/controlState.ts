@@ -4,6 +4,7 @@ import { useFeed } from './feed'
 
 export type Mode = 'new' | 'resume' | 'fork'
 export type ControlSeed = {
+  suggested?: boolean
   project?: string
   task?: string
   mode?: Mode
@@ -124,7 +125,28 @@ export type DesktopStatus = {
     created: number
   }
 }
+export type AutoAccess = {
+  enabled: boolean
+  paused: boolean
+  state:
+    | 'off'
+    | 'paused'
+    | 'choose'
+    | 'idle'
+    | 'stale'
+    | 'busy'
+    | 'resume'
+    | 'connect'
+    | 'watch'
+    | 'reveal'
+    | 'checking'
+    | 'ready'
+    | 'manual'
+  ticket: string
+  task: string
+}
 export type Status = {
+  auto?: AutoAccess | null
   trust: { id: string; project: string; device: string; rights: Right[]; until: number } | null
   resumed: boolean
   desktop?: DesktopStatus
@@ -176,6 +198,7 @@ export function useControl(
   local: boolean,
   onChange: () => void,
   refresh: () => Promise<void>,
+  selected: boolean,
 ) {
   const { api, view } = useFeed()
   const scope = view + ':' + project
@@ -184,6 +207,11 @@ export function useControl(
   const [notice, tell] = useState('')
   const [error, fail] = useState('')
   const [offline, disconnect] = useState('')
+  const [autoFailure, hold] = useState('')
+  const sent = useRef(new Set<string>())
+  const foreground = useRef(0)
+  const fresh = useRef(false)
+  const conflict = useRef<AutoAccess | null>(null)
   const [time, tick] = useState(Date.now)
   const previous = useRef<Status | undefined>(undefined)
   const clock = useRef(0)
@@ -198,6 +226,20 @@ export function useControl(
   const acceptStatus = useCallback(
     (data: Status) => {
       if (data.project !== project || data.local !== local) throw new Error('任务范围已变化')
+      if (!data.auto?.enabled || data.auto.paused) hold('')
+      const pending = conflict.current
+      if (pending) {
+        conflict.current = null
+        // A different tab may have completed this exact step. Only continue
+        // with evidence of progress, never replay a conflicting ticket.
+        const advanced =
+          pending.state === 'resume'
+            ? data.enabled
+            : data.desktop?.task === pending.task &&
+              (pending.state === 'connect' || data.auto?.state === 'ready' || data.auto?.state === 'checking')
+        if (!advanced && data.auto?.enabled && !data.auto.paused)
+          hold('接管状态已变化，已停止自动操作。请核对电脑状态后手动接管。')
+      }
       clock.current = data.serverTime - Date.now()
       tick(data.serverTime)
       const last = previous.current
@@ -245,14 +287,16 @@ export function useControl(
     if (reads.current || writes.current || document.hidden) return
     reads.current = true
     const seq = version.current
+    const visit = foreground.current
     try {
-      const known = previous.current?.rev
+      const known = fresh.current && !conflict.current && previous.current?.rev
       const result = await api<Status | { same: true; serverTime: number }>(
         'control/status',
         { project, ...(known ? { known } : {}) },
         AbortSignal.timeout(12000),
       )
-      if (seq !== version.current) return
+      if (seq !== version.current || visit !== foreground.current || document.hidden) return
+      fresh.current = true
       if ('same' in result) {
         clock.current = result.serverTime - Date.now()
         tick(result.serverTime)
@@ -265,18 +309,26 @@ export function useControl(
       }
     } finally {
       reads.current = false
+      if (seq === version.current && visit !== foreground.current && !document.hidden) void read()
     }
   }, [api, project, acceptStatus])
   useEffect(() => {
     void read()
     const timer = window.setInterval(() => tick(Date.now() + clock.current), 1000)
-    document.addEventListener('visibilitychange', read)
-    window.addEventListener('online', read)
+    function revisit() {
+      foreground.current++
+      fresh.current = false
+      void read()
+    }
+    document.addEventListener('visibilitychange', revisit)
+    window.addEventListener('online', revisit)
+    window.addEventListener('pageshow', revisit)
     return () => {
       version.current++
       clearInterval(timer)
-      document.removeEventListener('visibilitychange', read)
-      window.removeEventListener('online', read)
+      document.removeEventListener('visibilitychange', revisit)
+      window.removeEventListener('online', revisit)
+      window.removeEventListener('pageshow', revisit)
     }
   }, [read])
   const running =
@@ -292,6 +344,80 @@ export function useControl(
 
   const enabled = !!status?.enabled && time < status.until
   const can = (right: Right) => !!status && (local || (enabled && status.rights.includes(right)))
+
+  // Only this mounted project page can return. A ticket never carries user
+  // input, desktop tokens or a command; the host rechecks the exact step.
+  useEffect(() => {
+    const rule = status?.trust
+    const auto = status?.auto
+    if (
+      local ||
+      !selected ||
+      !status ||
+      status !== previous.current ||
+      status.other ||
+      !rule ||
+      rule.project !== project ||
+      rule.until <= time ||
+      !auto?.enabled ||
+      auto.paused ||
+      !auto.ticket ||
+      !['resume', 'connect', 'reveal'].includes(auto.state) ||
+      (auto.state === 'resume' ? status.enabled : !enabled) ||
+      busy ||
+      !fresh.current ||
+      reads.current ||
+      writes.current ||
+      autoFailure ||
+      error ||
+      document.hidden ||
+      document.visibilityState !== 'visible' ||
+      document.querySelector('dialog[open]') ||
+      sent.current.has(auto.ticket)
+    )
+      return
+    if (
+      auto.state === 'reveal' &&
+      (status.desktop?.condition !== 'locked' ||
+        !status.desktop.lockAccess ||
+        status.desktop.task !== auto.task ||
+        !status.desktop.capabilities.includes('reveal'))
+    )
+      return
+    sent.current.add(auto.ticket)
+    const seq = ++version.current
+    writes.current = true
+    lock(true)
+    void (async () => {
+      let reread = false
+      try {
+        const data = await api<Status>(
+          'control/trust/return',
+          { project, id: rule.id, ticket: auto.ticket },
+          AbortSignal.timeout(25000),
+        )
+        if (seq !== version.current) return
+        acceptStatus(data)
+        if (data.auto?.ticket === auto.ticket) hold('请手动核对当前状态，未重复提交自动操作。')
+      } catch (e) {
+        if (seq !== version.current) return
+        if (e instanceof HttpError && e.status === 409) conflict.current = auto
+        else
+          hold(
+            auto.state === 'reveal'
+              ? '窗口唤起结果未确认，请核对原窗口，系统不会重复唤起。'
+              : '自动接管未确认，已停止自动操作。请核对当前状态后手动接管。',
+          )
+        reread = true
+      } finally {
+        writes.current = false
+        if (seq === version.current) {
+          lock(false)
+          if (reread || !fresh.current) void read()
+        }
+      }
+    })()
+  }, [api, selected, busy, local, status, time, enabled, autoFailure, error, project, acceptStatus, read])
 
   async function request(op: string, fields: object, hint: string, receipt?: string) {
     if (writes.current || !status) return
@@ -345,6 +471,10 @@ export function useControl(
       if ('ticket' in data) return data
       if (receipt) awaiting = undefined
       acceptStatus(data)
+      if (
+        ['trust/resume', 'desktop/connect', 'desktop/reveal', 'trust/end', 'desktop/disconnect'].includes(op)
+      )
+        hold('')
       tell(hint)
       return data
     } catch (e) {
@@ -364,6 +494,7 @@ export function useControl(
     } finally {
       writes.current = false
       lock(false)
+      if (seq === version.current && !fresh.current) void read()
     }
   }
   return {
@@ -374,6 +505,7 @@ export function useControl(
     notice,
     error,
     offline,
+    autoFailure,
     time,
     read,
     can,

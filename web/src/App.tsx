@@ -329,7 +329,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     setCollabStart(false)
     focusImage('')
     setRelayStart(undefined)
-    seedControl(to === 'control' ? { project: commands.first?.project } : {})
+    seedControl(to === 'control' ? { project: commands.first?.project, suggested: true } : {})
     if (location.hash === '#control') history.replaceState(null, '', location.pathname)
     setView(to)
     setProject(to === 'archive' ? '' : p)
@@ -730,7 +730,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
                   seed={
                     seed.project || seed.task || seed.image
                       ? seed
-                      : { ...seed, project: commands.first?.project }
+                      : { ...seed, project: commands.first?.project, suggested: true }
                   }
                   local={!isMobile}
                   refresh={updateArchive}

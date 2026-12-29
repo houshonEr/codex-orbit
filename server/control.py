@@ -11,6 +11,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 from .accounts import credential_revision
+from .auto_desktop import Automatic
 from .background import BackgroundHost
 from .codex import CodexError
 from .control_engine import ControlEngine
@@ -54,9 +55,10 @@ RESUMED_ACTIONS = {
     "desktop/decide",
     "trust/end",
 }
-TRUST_PC = {"trust/save", "trust/forget"}
+TRUST_PC = {"trust/save", "trust/forget", "trust/auto"}
 SIMPLE = {
     "summary": set(),
+    "trust/return": {"project", "id", "ticket"},
     "trust/resume": {"project", "id", "nonce", "confirm"},
     "status": {"project"},
     "disable": {"project"},
@@ -67,6 +69,7 @@ TASK = {
     "send": {"ticket", "confirm"},
 }
 ACTIONS = {
+    "trust/auto": {"id", "allowed", "confirm"},
     "trust/save": {"device", "until", "days", "confirm"},
     "trust/forget": {"id", "confirm"},
     "trust/end": {"id", "confirm"},
@@ -124,6 +127,8 @@ def _check_fields(op, fields):
     for name in ("paused", "queue", "write", "allowed"):
         if name in fields and type(fields[name]) is not bool:
             raise ValueError("请检查任务选项。")
+    if op == "trust/return" and not re.fullmatch("[a-f0-9]{32}", fields["ticket"]):
+        raise ValueError("自动接管凭据已失效，请刷新。")
     if "nonce" in fields and not re.fullmatch("[a-fA-F0-9]{32}", fields["nonce"]):
         raise ValueError("操作编号无效，请刷新后再试。")
 
@@ -195,6 +200,7 @@ class Control:
         self.devices = []
         self.links = Links(self)
         self.desktop = Desktop(self)
+        self.auto = Automatic(self)
         self.checkpoints = {}
         self.drafts: dict[str, Draft] = {}
         self.receipts: dict[tuple[str, str], str] = {}
@@ -253,6 +259,7 @@ class Control:
         lease = self.lease
         if not lease:
             return
+        self.auto.clear(lease.project)
         self.lease = None
         self.desktop.reset()
         self.links.allowed = None
@@ -304,6 +311,7 @@ class Control:
             raise CodexError("stale")
         if rule:
             self.app.remote.settings.change_trust(self.owner, project, rule)
+            self.auto.clear(project)
             self._log(project, "撤销本项目设备信任")
 
     def _save_trust(self, fields):
@@ -353,7 +361,8 @@ class Control:
             raise RemoteDenied()
         # Consume the displayed id once. Even after a restart a delayed tap cannot
         # revive an ended lease. The new lease never inherits a window or command.
-        rule_next = replace(rule, id=secrets.token_hex(12))
+        rule_next = replace(rule, id=secrets.token_hex(12), paused=False)
+        self.auto.clear(project)
         now, start = ms(), time.monotonic()
         until = min(now + 480 * 60_000, rule.until)
         self.app.remote.bind_trust(grant, project, rule, rule_next)
@@ -380,6 +389,7 @@ class Control:
         owner = scope.principal if scope and not self.closed and not self.app.stopping.is_set() else ""
         if self.owner != owner:
             self.owner, self.channel = owner, _token()
+            self.auto.offers.clear()
             self.desktop.reset()
             self.links.reset()
             self.checkpoints.clear()
@@ -606,7 +616,8 @@ class Control:
         rules = self.app.remote.settings.trusted(self.owner)
         for pid in sorted(projects):
             lease = self._access(pid, grant)
-            trusted = bool(self._trust(pid, grant, view, rules))
+            rule = self._trust(pid, grant, view, rules)
+            trusted = bool(rule)
             if grant and not lease and not trusted:
                 continue
             active = self.active.get(pid)
@@ -652,6 +663,7 @@ class Control:
                 project=pid,
                 enabled=bool(lease),
                 trusted=trusted,
+                automatic=bool(rule and rule.automatic and not rule.paused),
                 running=int(bool(active) and not waiting or bool(linked) and not attention),
                 waiting=int(waiting) + len(attention),
                 available=len(pending),
@@ -713,6 +725,7 @@ class Control:
             jobs=jobs,
             log=log,
         )
+        result["auto"] = self.auto.status(project, grant, rule, lease, view, result["desktop"])
         result["rev"] = key(json.dumps(result, ensure_ascii=False))
         if known == result["rev"]:
             return {"same": True, "serverTime": ms()}
@@ -790,7 +803,7 @@ class Control:
         if project not in projects or scope.projects is not None and project not in scope.projects:
             raise ValueError("请选择当前账号下可用的项目。")
         lease = self._access(project, grant) if grant else None
-        if op == "trust/resume" and not grant:
+        if op in ("trust/resume", "trust/return") and not grant:
             raise RemoteDenied()
         if op in SIMPLE:
             return lease
@@ -1074,7 +1087,9 @@ class Control:
             if signature != previous:
                 raise ValueError("该操作编号已用于另一项请求，请核对最新记录。")
             return
-        if op == "trust/save":
+        if op == "trust/auto":
+            self.auto.configure(fields, scope, view)
+        elif op == "trust/save":
             self._save_trust(fields)
         elif op == "trust/forget":
             self._forget(fields["project"], fields["id"])
@@ -1092,6 +1107,7 @@ class Control:
                 and lease.trust != rule
             ):
                 raise RemoteDenied()
+            self.auto.pause(fields["project"])
             self._disable()
             self._log(fields["project"], "结束本次接管，保留设备信任", bool(lease))
             return
@@ -1161,7 +1177,9 @@ class Control:
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
         if (
-            op in ("enable", "send", "pause", "trust/resume", "trust/save") or op in OPERATIONS or op in OPS
+            op in ("enable", "send", "pause", "trust/resume", "trust/save", "trust/auto", "trust/return")
+            or op in OPERATIONS
+            or op in OPS
         ) and current():
             # Another tab may have removed the proposed snapshot or switched the project root.
             view = self.app.board.account(scope)
@@ -1185,6 +1203,8 @@ class Control:
                     raise ValueError("请前往当前获授权项目关闭手机控制。")
                 self._forget(project)
                 self._disable()
+            elif op == "trust/return":
+                self.auto.advance(fields, scope, view, grant)
             elif op == "trust/resume":
                 self._resume_trust(fields, scope, view, grant)
             elif op == "preview":
