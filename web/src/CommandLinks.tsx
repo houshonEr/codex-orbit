@@ -16,6 +16,7 @@ import './command-links.css'
 
 type Summary = {
   project: string
+  trusted?: boolean
   enabled: boolean
   canExecute: boolean
   desktop?: boolean
@@ -27,6 +28,16 @@ type Summary = {
   queued: number
   paused: boolean
   rev: string
+}
+function preferredProject(projects: Summary[]) {
+  return (
+    projects.find((p) => p.waiting) ||
+    projects.find((p) => p.available && p.enabled) ||
+    projects.find((p) => p.enabled) ||
+    projects.find((p) => p.trusted && p.running) ||
+    projects.find((p) => p.trusted) ||
+    projects.find((p) => p.available || p.running || p.queued || p.paused)
+  )
 }
 type Route = { open?: (s: ControlSeed) => void; projects: Summary[]; local: boolean; board: Board }
 export const CommandContext = createContext<Route | null>(null)
@@ -94,11 +105,7 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
       document.removeEventListener('visibilitychange', poll)
     }
   }, [refresh, allowed, auto, view])
-  const first =
-    projects.find((p) => p.waiting) ||
-    projects.find((p) => p.available) ||
-    projects.find((p) => p.enabled) ||
-    projects.find((p) => p.running || p.queued || p.paused)
+  const first = preferredProject(projects)
   return { ready, projects, refresh, first, waiting: projects.reduce((n, p) => n + p.waiting, 0) }
 }
 
@@ -106,17 +113,14 @@ export function CommandStrip() {
   const route = useContext(CommandContext)
   if (!route?.open || !route.board.projects.some((p) => p.id !== 'unassigned')) return null
   const { open, projects, board, local } = route
-  const active =
-    projects.find((p) => p.waiting) ||
-    projects.find((p) => p.available) ||
-    projects.find((p) => p.enabled) ||
-    projects.find((p) => p.running || p.queued || p.paused)
+  const active = preferredProject(projects)
   const count = projects.reduce((n, p) => n + p.waiting, 0)
   const summary =
     active &&
     [
       active.waiting > 0 && active.waiting + ' 项待确认',
       active.desktop && '桌面接管',
+      active.trusted && !active.enabled && (local ? '已信任手机' : '可恢复桌面接管'),
       !active.waiting && !!active.available && active.available + ' 项可接入',
       active.running > 0 && active.running + ' 项执行中',
       active.queued > 0 && active.queued + ' 项排队',
@@ -159,7 +163,15 @@ export function CommandStrip() {
         ) : (
           <SlidersHorizontal size={16} />
         )}
-        {count ? '待确认 ' + count : active?.desktop ? '查看接管' : create ? '新建任务' : '控制设置'}
+        {count
+          ? '待确认 ' + count
+          : active?.desktop
+            ? '查看接管'
+            : create
+              ? '新建任务'
+              : active?.trusted && !active.enabled
+                ? '恢复接管'
+                : '控制设置'}
       </button>
     </section>
   )

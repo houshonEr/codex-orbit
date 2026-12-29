@@ -19,6 +19,11 @@ export const rights: Record<Right, string> = {
   interrupt: '中断与排队',
   approve: '操作审批',
 }
+export const desktopRights: Record<Right, string> = {
+  execute: '选取 · 追加 · 恢复',
+  interrupt: '暂停本轮',
+  approve: '单次审批',
+}
 export const modes: Record<Mode, string> = { new: '新对话', resume: '继续对话', fork: '创建分支' }
 export const states = {
   queued: '等待执行',
@@ -106,6 +111,7 @@ export type DesktopStatus = {
     | 'approve'
     | 'locate'
     | 'restore'
+    | 'reveal'
     | 'probe'
     | 'join'
     | 'handoff'
@@ -119,6 +125,8 @@ export type DesktopStatus = {
   }
 }
 export type Status = {
+  trust: { id: string; project: string; device: string; rights: Right[]; until: number } | null
+  resumed: boolean
   desktop?: DesktopStatus
   live?: LiveStatus
   project: string
@@ -193,9 +201,16 @@ export function useControl(
       clock.current = data.serverTime - Date.now()
       tick(data.serverTime)
       const last = previous.current
-      if (!local && (!data.enabled || data.channel !== last?.channel)) {
+      if (
+        data.enabled !== last?.enabled ||
+        data.resumed !== last?.resumed ||
+        data.channel !== last?.channel ||
+        data.trust?.id !== last?.trust?.id
+      ) {
         tell('')
-        fail('')
+        // A failed write clears the old status before re-reading. Keep its
+        // delivery warning visible until the user checks the new state.
+        if (last) fail('')
       }
       previous.current = data
       accept(data)
@@ -279,7 +294,35 @@ export function useControl(
   const can = (right: Right) => !!status && (local || (enabled && status.rights.includes(right)))
 
   async function request(op: string, fields: object, hint: string, receipt?: string) {
-    if (writes.current || !status || (!local && !enabled)) return
+    if (writes.current || !status) return
+    const resume = op === 'trust/resume'
+    if (resume) {
+      if (
+        local ||
+        status.enabled ||
+        status.other ||
+        status.trust?.project !== project ||
+        status.trust.until <= time
+      )
+        return
+    } else if (!local && !enabled) return
+    if (
+      !local &&
+      status.resumed &&
+      ![
+        'trust/end',
+        'desktop/connect',
+        'desktop/disconnect',
+        'desktop/reveal',
+        'desktop/restore',
+        'desktop/locate',
+        'desktop/steer',
+        'desktop/suspend',
+        'desktop/recover',
+        'desktop/decide',
+      ].includes(op)
+    )
+      return
     writes.current = true
     const seq = ++version.current
     lock(true)
@@ -292,7 +335,7 @@ export function useControl(
         'control/' + op,
         {
           project,
-          ...(!admin && { channel: status.channel }),
+          ...(!admin && !resume && { channel: status.channel }),
           ...(!admin && op !== 'preview' && op !== 'send' && { nonce: nonce() }),
           ...fields,
         },

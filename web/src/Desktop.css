@@ -1,4 +1,40 @@
 /* A single Windows conversation is bound to the current device grant. */
+.dt-trust {
+  border: 1px solid var(--ct-forest);
+  background: linear-gradient(120deg, var(--soft-green), var(--card));
+  border-radius: 12px;
+  padding: 14px;
+}
+.dt-trust .ct-line {
+  color: var(--teal);
+}
+.dt-trust button:not(.icon-btn) {
+  min-height: 42px;
+}
+.dt-return {
+  max-width: 550px;
+  margin: clamp(0px, 4vh, 40px) auto 0;
+  padding: clamp(16px, 3vw, 28px);
+  background: linear-gradient(153deg, var(--soft-green), var(--card) 60%);
+}
+.dt-return .ct-line {
+  font-size: 18px;
+}
+.dt-return .ct-route {
+  border-top: 1px dashed var(--ct-forest);
+  padding-top: 14px;
+}
+.dt-days {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dt-days button[aria-pressed='true'] {
+  background: var(--soft-green);
+  color: var(--teal);
+  border-color: var(--teal);
+  box-shadow: inset 0 0 0 1px var(--teal);
+}
 .dt-start {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;

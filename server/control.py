@@ -1,4 +1,4 @@
-"""Live, account-scoped Codex work. No queues, approval decisions or grants survive restart."""
+"""Live, account-scoped Codex work. No queues, approval decisions or active leases survive restart."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import secrets
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .accounts import credential_revision
 from .background import BackgroundHost
@@ -21,6 +21,7 @@ from .media import key
 from .relay import MESSAGES as RELAY_MESSAGES
 from .relay import content, ms
 from .remote import Grant, RemoteDenied
+from .settings import DAY, RIGHTS, DesktopTrust
 from .source import OTHER
 from .text import clean, shorten
 
@@ -41,9 +42,22 @@ MESSAGES = {
     "failed": "本轮执行未完成，请核对电脑上的项目、网络和 Codex 状态。",
 }
 
-RIGHTS = frozenset({"execute", "interrupt", "approve"})
+RESUMED_ACTIONS = {
+    "desktop/connect",
+    "desktop/disconnect",
+    "desktop/reveal",
+    "desktop/restore",
+    "desktop/locate",
+    "desktop/steer",
+    "desktop/suspend",
+    "desktop/recover",
+    "desktop/decide",
+    "trust/end",
+}
+TRUST_PC = {"trust/save", "trust/forget"}
 SIMPLE = {
     "summary": set(),
+    "trust/resume": {"project", "id", "nonce", "confirm"},
     "status": {"project"},
     "disable": {"project"},
     "enable": {"project", "device", "minutes", "rights", "confirm"},
@@ -53,6 +67,9 @@ TASK = {
     "send": {"ticket", "confirm"},
 }
 ACTIONS = {
+    "trust/save": {"device", "until", "days", "confirm"},
+    "trust/forget": {"id", "confirm"},
+    "trust/end": {"id", "confirm"},
     **OPS,
     **OPERATIONS,
     "pause": {"paused"},
@@ -98,7 +115,8 @@ def _check_fields(op, fields):
     if fields.keys() != expected or any(
         not isinstance(value, str)
         for name, value in fields.items()
-        if name not in {"rights", "minutes", "confirm", "until", "allowed", "paused", "queue", "write"}
+        if name
+        not in {"rights", "minutes", "days", "confirm", "until", "allowed", "paused", "queue", "write"}
     ):
         raise ValueError("请检查任务参数。")
     if "confirm" in fields and fields["confirm"] is not True:
@@ -119,6 +137,7 @@ class Lease:
     deadline: float
     until: int
     channel: str = field(default_factory=_token)
+    trust: DesktopTrust | None = None
 
     def fresh(self):
         return time.monotonic() < self.deadline and ms() < self.until
@@ -204,6 +223,7 @@ class Control:
                 not lease
                 or self.lease is lease
                 and lease.fresh()
+                and self._still_trusted(lease)
                 and (spec["root"], spec["rootId"]) == lease.identity
                 and self.app.remote.valid_grant(lease.grant)
             )
@@ -246,6 +266,109 @@ class Control:
             if job.lease is lease or job.attached_by is lease:
                 self._revoke(job)
 
+    def _still_trusted(self, lease):
+        return (
+            not lease.trust
+            or self.app.remote.settings.trusted(lease.grant.principal).get(lease.project) == lease.trust
+        )
+
+    @staticmethod
+    def _root_key(identity):
+        root, (drive, inode) = identity
+        return key("desktop-root", str(root), str(drive), str(inode))
+
+    def _trust(self, project, grant, view, rules=None):
+        if rules is None:
+            rules = self.app.remote.settings.trusted(self.owner)
+        rule = rules.get(project)
+        if not rule or grant and (rule.device != grant.device or rule.mode != grant.mode):
+            return None
+        root = view.roots.get(project)
+        # A temporarily disconnected drive must not hide the local revoke button.
+        if not root:
+            return None if grant else rule
+        try:
+            stat = root.stat()
+        except OSError:
+            return None if grant else rule
+        if self._root_key((root, (stat.st_dev, stat.st_ino))) != rule.root:
+            # Replacing a directory must never transfer its policy to a new checkout.
+            self.app.remote.settings.change_trust(self.owner, project, rule)
+            self._log(project, "目录已更换，撤销设备信任")
+            return None
+        return rule
+
+    def _forget(self, project, expected=None):
+        rule = self.app.remote.settings.trusted(self.owner).get(project)
+        if expected is not None and (not rule or rule.id != expected):
+            raise CodexError("stale")
+        if rule:
+            self.app.remote.settings.change_trust(self.owner, project, rule)
+            self._log(project, "撤销本项目设备信任")
+
+    def _save_trust(self, fields):
+        lease = self.lease
+        days = fields["days"]
+        project = fields["project"]
+        if type(days) is not int or days not in (30, 90):
+            raise ValueError("请选择设备信任期限。")
+        if (
+            not lease
+            or lease.trust
+            or lease.project != project
+            or lease.grant.device != fields["device"]
+            or type(fields["until"]) is not int
+            or lease.until != fields["until"]
+            or "execute" not in lease.rights
+            or self.desktop.selectable is not lease
+            or self.desktop.lock_lease is not lease
+            or not self.desktop.supported
+            or not lease.fresh()
+        ):
+            raise CodexError("stale")
+        now = ms()
+        rule = DesktopTrust(
+            secrets.token_hex(12),
+            lease.grant.device,
+            lease.grant.mode,
+            self._root_key(lease.identity),
+            tuple(sorted(lease.rights)),
+            now,
+            now + days * DAY,
+        )
+        self.app.remote.bind_trust(lease.grant, project, None, rule)
+        self._log(project, f"记住本项目桌面接管权限 · {days} 天")
+
+    def _resume_trust(self, fields, scope, view, grant):
+        project = fields["project"]
+        if not grant or not self.desktop.supported:
+            raise RemoteDenied()
+        rule = self._trust(project, grant, view)
+        if not rule or rule.id != fields["id"]:
+            raise RemoteDenied()
+        if self.lease:
+            raise ValueError("已有手机控制正在使用，请先结束本次接管或等待授权到期。")
+        identity = project_identity(self.app, scope, view, project)
+        if self._root_key(identity) != rule.root:
+            raise RemoteDenied()
+        # Consume the displayed id once. Even after a restart a delayed tap cannot
+        # revive an ended lease. The new lease never inherits a window or command.
+        rule_next = replace(rule, id=secrets.token_hex(12))
+        now, start = ms(), time.monotonic()
+        until = min(now + 480 * 60_000, rule.until)
+        self.app.remote.bind_trust(grant, project, rule, rule_next)
+        self.lease = Lease(
+            grant,
+            project,
+            identity,
+            frozenset(rule.rights),
+            start + (until - now) / 1000,
+            until,
+            trust=rule_next,
+        )
+        self.desktop.lock_lease = self.desktop.selectable = self.lease
+        self._log(project, "可信设备续接桌面控制", True)
+
     def _same_root(self, lease, scope, view):
         try:
             return lease.identity == project_identity(self.app, scope, view, lease.project)
@@ -279,6 +402,7 @@ class Control:
         lease = self.lease
         if lease and (
             not lease.fresh()
+            or not self._still_trusted(lease)
             or lease.grant.principal != owner
             or allowed is not None
             and lease.project not in allowed
@@ -479,17 +603,28 @@ class Control:
 
     def _summary(self, projects, grant, view):
         rows = []
+        rules = self.app.remote.settings.trusted(self.owner)
         for pid in sorted(projects):
             lease = self._access(pid, grant)
-            if grant and not lease:
+            trusted = bool(self._trust(pid, grant, view, rules))
+            if grant and not lease and not trusted:
                 continue
             active = self.active.get(pid)
             if active and active.session != self.channel:
                 active = None
             queued = sum(j.project == pid for j in self.queue)
             online = self.links.online(pid)
-            if not lease and not active and not queued and pid not in self.paused and not online:
+            if (
+                not lease
+                and not active
+                and not queued
+                and pid not in self.paused
+                and not online
+                and not trusted
+            ):
                 continue
+            if grant and (not lease or lease.trust):
+                active, online, queued = None, False, 0
             item = active.item if active else {}
             waiting = item.get("state") == "waiting"
             pending = (
@@ -506,7 +641,7 @@ class Control:
                 else {}
             )
             attention = [t for t, state in pending.items() if state in ("input", "approval")]
-            desktop = self.desktop.bound(pid)
+            desktop = self.desktop.bound(pid) if not grant or lease else None
             info = desktop.status() if desktop else {}
             hosted = info.get("background") == "available" and "join" in info["capabilities"]
             linked = hosted or info.get("state") in ("ready", "sending")
@@ -516,15 +651,16 @@ class Control:
             row = dict(
                 project=pid,
                 enabled=bool(lease),
+                trusted=trusted,
                 running=int(bool(active) and not waiting or bool(linked) and not attention),
                 waiting=int(waiting) + len(attention),
                 available=len(pending),
                 inspect=("" if waiting else next(iter(attention), next(iter(pending), ""))),
                 queued=queued,
-                paused=pid in self.paused,
+                paused=pid in self.paused and (not grant or bool(lease and not lease.trust)),
                 desktop=bool(desktop),
                 activeThread=desktop.spec["thread"] if desktop else item.get("thread", ""),
-                canExecute=not grant or "execute" in lease.rights,
+                canExecute=not grant or bool(lease and not lease.trust and "execute" in lease.rights),
             )
             row["rev"] = key(json.dumps(row), item.get("id", ""), str(item.get("updated", "")))
             rows.append(row)
@@ -532,7 +668,8 @@ class Control:
 
     def _status(self, project, grant, devices, known, view):
         lease = self._access(project, grant)
-        permitted = not grant or lease
+        rule = self._trust(project, grant, view)
+        permitted = not grant or bool(lease and not lease.trust)
         jobs, log = [], []
         if permitted:
             active = self.active.get(project)
@@ -553,6 +690,16 @@ class Control:
         result = dict(
             project=project,
             local=not grant,
+            trust=dict(
+                id=rule.id,
+                project=project,
+                device="" if grant else rule.device,
+                rights=list(rule.rights),
+                until=rule.until,
+            )
+            if rule
+            else None,
+            resumed=bool(lease and lease.trust),
             enabled=bool(lease),
             devices=devices,
             device=lease.grant.device if not grant and lease else "",
@@ -628,6 +775,7 @@ class Control:
             and (
                 grant.principal != scope.principal
                 or op in ("enable", "disable")
+                or op in TRUST_PC
                 or op in PC_ONLY
                 or op in LOCAL
                 or not self.app.remote.valid_grant(grant)
@@ -642,12 +790,16 @@ class Control:
         if project not in projects or scope.projects is not None and project not in scope.projects:
             raise ValueError("请选择当前账号下可用的项目。")
         lease = self._access(project, grant) if grant else None
+        if op == "trust/resume" and not grant:
+            raise RemoteDenied()
         if op in SIMPLE:
             return lease
         if grant and not lease or fields["channel"] != (lease.channel if lease else self.channel):
             raise RemoteDenied()
+        if lease and lease.trust and op not in RESUMED_ACTIONS:
+            raise RemoteDenied()
         if lease and op != "attach":
-            if op in OPS:
+            if op in OPS or op == "trust/end":
                 right = {"desktop/suspend": "interrupt", "desktop/decide": "approve"}.get(op, "execute")
             elif op == "respond":
                 right = "execute" if fields["decision"] == "answer" else "approve"
@@ -922,7 +1074,28 @@ class Control:
             if signature != previous:
                 raise ValueError("该操作编号已用于另一项请求，请核对最新记录。")
             return
-        if op in OPS:
+        if op == "trust/save":
+            self._save_trust(fields)
+        elif op == "trust/forget":
+            self._forget(fields["project"], fields["id"])
+            if self._access(fields["project"], None):
+                self._disable()
+        elif op == "trust/end":
+            target = self._access(fields["project"], None)
+            rule = self._trust(fields["project"], lease.grant if lease else None, view)
+            if (
+                not target
+                or not rule
+                or rule.id != fields["id"]
+                or target.grant.device != rule.device
+                or lease
+                and lease.trust != rule
+            ):
+                raise RemoteDenied()
+            self._disable()
+            self._log(fields["project"], "结束本次接管，保留设备信任", bool(lease))
+            return
+        elif op in OPS:
             if "text" in fields:
                 text = _input(fields["text"])
                 if (
@@ -937,6 +1110,10 @@ class Control:
                     raise ValueError("请输入 500 字以内的单行普通文字。")
                 fields = dict(fields, text=text)
             self.desktop.mutate(op, fields, lease, scope, view)
+            if op in ("desktop/allow", "desktop/locked") and not fields["allowed"]:
+                self._forget(fields["project"])
+                if self.lease and self.lease.trust:
+                    self._disable()
         elif self.desktop.bound(fields["project"]) and op in (
             "attach",
             "recover",
@@ -983,7 +1160,9 @@ class Control:
         candidate = self._candidate(scope, fields, devices, view, cap) if op == "enable" else None
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
-        if (op in ("enable", "send", "pause") or op in OPERATIONS or op in OPS) and current():
+        if (
+            op in ("enable", "send", "pause", "trust/resume", "trust/save") or op in OPERATIONS or op in OPS
+        ) and current():
             # Another tab may have removed the proposed snapshot or switched the project root.
             view = self.app.board.account(scope)
         with self.lock:
@@ -997,12 +1176,17 @@ class Control:
                     candidate, scope, view
                 ):
                     raise RemoteDenied()
+                if self._trust(project, None, view):
+                    raise ValueError("本项目已记住接管权限。要更换授权，请先撤销设备信任。")
                 self.lease = candidate
                 self._log(project, "开启手机控制")
             elif op == "disable":
                 if self.lease and self.lease.project != project:
                     raise ValueError("请前往当前获授权项目关闭手机控制。")
+                self._forget(project)
                 self._disable()
+            elif op == "trust/resume":
+                self._resume_trust(fields, scope, view, grant)
             elif op == "preview":
                 return self._preview(spec, lease, fields["queue"])
             elif op != "status":

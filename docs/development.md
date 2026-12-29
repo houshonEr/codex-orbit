@@ -74,16 +74,23 @@ $env:ORBIT_STAGE = '1'
 - 追加回执依赖同轮用户消息，暂停需要中断状态，恢复要在相邻新轮次核对消息。审批只能确认点击及原卡片消失，无法由此判断命令是否成功。投影更新延迟、设置变化或窗口切换时保持结果不明且不自动重发。
 - 使用 `python -m unittest tests.test_desktop_adapter tests.test_desktop_http` 测试合成投影、双端权限、失效、撤销与回执。运行 `npm run test:desktop` 检查电脑、手机和窄屏布局，已纳入 `test:ui`。浏览器测试用合成窗口响应，不点击本机应用。实机兼容性需用专用测试项目单独验证。不要把真实账号、对话或敏感审批放入测试截图。
 
+### 手机信任和续接
+
+- 电脑端 `trust/save` 要求当前授权与设备、项目、期限一致，并已开启执行、选取和锁屏。普通限时控制不会自动升级。每个项目最多一条规则，由 `Settings` 与原设备策略一起写入。撤销、重授设备或改变工作区时同步清理。设备策略与浏览器会话的校验仍由 `Remote` 负责。
+- 手机端 `trust/resume` 需要已验证的会话、项目、当前规则标识、请求编号及确认。重新核对项目目录和设备后轮换标识，生成新的限时控制。不复用旧操作编号、连接、审批或队列。服务端用操作白名单和原权限逐项检查。续接期间只识别桌面窗口，不发起后台探测。
+- `trust/end` 结束本次接管并保留规则。电脑端 `trust/forget` 撤销信任和该项目的活动控制。关闭控制、锁屏或选取也会清除规则。普通查看权限不变。
+- 用 `python -m unittest tests.test_trust_http` 检查重启、到期、跨设备、跨项目、权限缩减、撤权和重复提交。手工检查时，先结束临时授权，再用同一测试设备两次续接。确认切换项目需结束上次接管，不能提交新任务或接入后台。
+
 ### 锁屏接管验证
 
 - 仅电脑可通过 `desktop/locked` 为当前控制授权临时开启锁屏接管。它独立于 `desktop/allow`。手机只提交任务标识与操作确认，不能传入锁屏状态、窗口句柄、授权开关或 UI 选择器。锁屏切换、撤销再授权和审批更换会使旧确认失效。
-- 助手依据 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w) 判断锁屏，校验物理控制台、同用户、同会话、普通用户桌面和官方应用窗口。操作请求携带独立的允许标志与预期锁态。可使用的 [UI Automation 控件模式](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation) 取决于应用版本。禁止全局输入、切换系统桌面或自动解除锁定。锁屏时最小化窗口只能请求通过官方链接定位，需重新核验目标。
+- 助手依据 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w) 判断锁屏，校验物理控制台、同用户、同会话、普通用户桌面和官方应用窗口。操作请求携带独立的允许标志与预期锁态。可使用的 [UI Automation 控件模式](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation) 取决于应用版本。禁止全局输入、切换系统桌面或自动解除锁定。锁屏且最小化时仅允许单独确认的 `desktop/reveal`。复核会话和唯一原窗口后请求 [SW_SHOWNOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindow)，再扫描窗口和原轮次。若选中其他对话，另行确认 `desktop/locate`。任何窗口操作均不隐含发送或审批。
 - `python -m unittest tests.test_locked_http tests.test_desktop_adapter` 模拟手机和锁屏窗口，覆盖锁后选择、同轮操作、原对话恢复、换卡、授权范围、重复提交、预期状态变化与撤销。测试不锁定电脑。实机验收只用无敏感内容的测试项目，先确认原轮次，再锁屏。在获准的手机上选择目标并检查追加进入同一轮，批准或拒绝单次测试请求，暂停后核对中断记录与相邻恢复轮次。撤销权限后验证旧确认不可用。
 
 ## 后台接管
 
 - `server/background.py` 仅对已绑定且有执行权限的任务，调用官方 CLI 的 `app-server daemon version` 与 `app-server proxy`。代理子进程通过标准流承载 WebSocket，不配置新监听器。检查阶段只读，要求服务已加载指定对话，核对归属、当前轮次和活动状态。实际接入通过 `LiveEngine` 再次核对沙箱和审批策略，不向原任务写入新配置。
-- `server/desktop.py` 将窗口、后台服务和授权状态分别核对。还原只允许已解锁的唯一最小化主窗口，操作前后核对进程与窗口身份。接入期间暂停窗口操作，若在确认接入前失败则恢复原授权范围内的观察。无自动重试提交。中断后转入星轨后台时，再次检查最新轮次与已中断状态。由用户选择通过 `thread/fork` 创建分支，或通过 `thread/resume` 续接原对话。原窗口仍持有写入权时保留绑定，不自动改选分支。
+- `server/desktop.py` 将窗口、后台服务和授权状态分别核对。旧操作 `desktop/restore` 只允许已解锁的唯一最小化主窗口，操作前后核对进程与窗口身份。接入期间暂停窗口操作，若在确认接入前失败则恢复原授权范围内的观察。无自动重试提交。中断后转入星轨后台时，再次检查最新轮次与已中断状态。由用户选择通过 `thread/fork` 创建分支，或通过 `thread/resume` 续接原对话。原窗口仍持有写入权时保留绑定，不自动改选分支。
 - 运行 `python -m unittest tests.test_background tests.test_background_http` 检查身份、过期、撤权、原生留言和失效操作。设置 `ORBIT_CONTROL_TEST=1` 并安装兼容的官方 CLI 后可运行隔离的双客户端验证。测试使用临时目录和本地模型响应，覆盖先前已有的提问、审批、实时追加、中断和恢复，不需要真实账号。真实锁屏、设备休眠和特定桌面版本的行为需分别验证。
 
 ## 共享终端与原生队列

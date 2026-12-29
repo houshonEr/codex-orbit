@@ -370,13 +370,12 @@ class NativeHandoff(unittest.TestCase):
             self.thread = desktop._thread = thread["id"]
             self.server.hold = True
 
-            def stop(k, d):
-                if k == "running":
-                    desktop.interrupt()
-                self.events.append((k, d))
-
-            desktop._emit = stop
+            desktop._emit = lambda k, d: self.events.append((k, d))
             desktop._begin()
+            # The turn/start reply can precede the synthetic model request. Exercise
+            # handoff of an executing turn, independent of process startup latency.
+            self.assertTrue(self.server.received.wait(timeout=15), "model never received the turn")
+            desktop.interrupt()
             desktop._stream()
             self.assertEqual(self.events[-1][1]["state"], "interrupted")
             self.server.hold = False

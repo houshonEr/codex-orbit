@@ -7,12 +7,64 @@ import os
 import re
 import tempfile
 import threading
+import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .media import key
 
 ID = re.compile(r"^[0-9a-f]{24}$")
 REMOTE_MODES = frozenset({"device", "chatgpt"})
+
+
+DAY = 86_400_000
+MAX_TRUST = 12
+RIGHTS = frozenset({"execute", "interrupt", "approve"})
+
+
+@dataclass(frozen=True, repr=False)
+class DesktopTrust:
+    """A policy, never a login, active lease, command, or approval."""
+
+    id: str
+    device: str
+    mode: str
+    root: str
+    rights: tuple[str, ...]
+    created: int
+    until: int
+
+    @classmethod
+    def load(cls, value, devices):
+        if not isinstance(value, dict) or set(value) != {
+            "id",
+            "device",
+            "mode",
+            "root",
+            "rights",
+            "created",
+            "until",
+        }:
+            return None
+        item = cls(**value)
+        if (
+            not all(isinstance(s, str) and ID.fullmatch(s) for s in (item.id, item.device, item.root))
+            or item.device not in devices
+            or devices[item.device] != item.mode
+            or type(item.created) is not int
+            or type(item.until) is not int
+            or item.until - item.created not in (30 * DAY, 90 * DAY)
+            or not isinstance(item.rights, list)
+            or not 1 <= len(item.rights) <= len(RIGHTS)
+            or "execute" not in item.rights
+            or any(not isinstance(r, str) or r not in RIGHTS for r in item.rights)
+            or len(set(item.rights)) != len(item.rights)
+        ):
+            return None
+        return cls(**(value | {"rights": tuple(item.rights)}))
+
+    def active(self):
+        return self.created <= int(time.time() * 1000) < self.until
 
 
 def revision(path: Path):
@@ -42,6 +94,7 @@ class Settings:
         self._linked = True
         self._owner = ""
         self._devices: dict[str, str] = {}
+        self._trust: dict[str, DesktopTrust] = {}
         self._seen = ()
         self._generation = 0
         self.failed = False
@@ -60,6 +113,7 @@ class Settings:
         self._linked = False
         self._owner = ""
         self._devices = {}
+        self._trust = {}
         self.failed = False
         try:
             if not current or current[1] > 16384:
@@ -91,6 +145,13 @@ class Settings:
                 raise ValueError
             self._owner = owner
             self._devices = devices
+            saved = data.get("desktopTrust")
+            if isinstance(saved, dict) and len(saved) <= MAX_TRUST:
+                self._trust = {
+                    pid: rule
+                    for pid, value in saved.items()
+                    if ID.fullmatch(pid) and (rule := DesktopTrust.load(value, devices))
+                }
         except (ValueError, OSError, RecursionError, TypeError):
             # Never broaden permissions in response to a damaged settings file.
             self._linked = False
@@ -98,13 +159,15 @@ class Settings:
             self._devices = {}
             self.failed = True
 
-    def _commit(self, linked: bool, owner: str, devices: dict[str, str]):
+    def _commit(self, linked: bool, owner: str, devices: dict[str, str], trust=None):
+        trust = trust or {}
         if self.path:
             parent = self.path.parent
             parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            body = json.dumps(
-                {"format": 1, "linked": linked, "owner": owner, "devices": devices}, sort_keys=True
-            )
+            prefs = {"format": 1, "linked": linked, "owner": owner, "devices": devices}
+            if trust:
+                prefs["desktopTrust"] = {pid: asdict(item) for pid, item in trust.items()}
+            body = json.dumps(prefs, sort_keys=True)
             tmp = None
             try:
                 with tempfile.NamedTemporaryFile(
@@ -124,6 +187,7 @@ class Settings:
                 if tmp and tmp.exists():
                     tmp.unlink(missing_ok=True)
         self._linked, self._owner, self._devices = linked, owner, dict(devices)
+        self._trust = trust
         self.failed = False
 
     @property
@@ -159,6 +223,40 @@ class Settings:
             if self._owner and self._owner != owner:
                 self._commit(self._linked, "", {})
 
+    def trusted(self, owner: str) -> dict[str, DesktopTrust]:
+        with self._lock:
+            self._refresh()
+            if not self._linked or self._owner != owner:
+                return {}
+            return {pid: rule for pid, rule in self._trust.items() if rule.active()}
+
+    def change_trust(self, owner, project, previous, replacement=None):
+        # Compare and replace one project under the same lock as device changes.
+        with self._lock:
+            rules = self.trusted(owner)
+            if (
+                not self._linked
+                or not owner
+                or owner != self._owner
+                or not ID.fullmatch(project)
+                or rules.get(project) != previous
+            ):
+                raise ValueError("设备信任已变化，请刷新后重试。")
+            if replacement is None:
+                rules.pop(project, None)
+            else:
+                if self._devices.get(replacement.device) != replacement.mode or not replacement.active():
+                    raise ValueError("设备验证已变化，请重新核对。")
+                rules[project] = replacement
+                if len(rules) > MAX_TRUST:
+                    raise ValueError("最多可记住 12 个项目，请先撤销不再使用的设备信任。")
+            self._commit(True, owner, self._devices, rules)
+
+    def _except_device(self, owner, device):
+        if self._owner != owner:
+            return {}
+        return {pid: item for pid, item in self._trust.items() if item.device != device and item.active()}
+
     def grant(self, owner: str, device: str, mode: str):
         with self._lock:
             self._refresh()
@@ -173,7 +271,7 @@ class Settings:
             updated[device] = mode
             if len(updated) > 24:
                 raise ValueError("too many devices")
-            self._commit(True, owner, updated)
+            self._commit(True, owner, updated, self._except_device(owner, device))
 
     def revoke(self, device: str):
         with self._lock:
@@ -181,4 +279,9 @@ class Settings:
             if device in self._devices:
                 items = self._devices.copy()
                 items.pop(device)
-                self._commit(self._linked, self._owner if items else "", items)
+                self._commit(
+                    self._linked,
+                    self._owner if items else "",
+                    items,
+                    self._except_device(self._owner, device),
+                )

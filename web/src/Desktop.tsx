@@ -27,7 +27,7 @@ import {
   Unlink,
   XCircle,
 } from 'lucide-react'
-import { active, rights, type DesktopStatus, type Gate } from './controlState'
+import { active, desktopRights, rights, type DesktopStatus, type Gate } from './controlState'
 import { copyText, fullDate, when, type Detail, type Project, type Task, type TaskActions } from './model'
 import { useFeed } from './feed'
 import { Choice, Sheet } from './ControlParts'
@@ -161,7 +161,7 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
       <p className="ct-note">
         {lock
           ? allowed
-            ? '仅本次授权有效。锁屏后仍需核对原对话和控件。'
+            ? '锁屏后仍需核对原对话和控件。'
             : '单独允许这台手机在 Windows 锁定时操作原对话。'
           : selectable
             ? '手机可在有效期内选择本项目的桌面对话。'
@@ -202,12 +202,20 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
                   {status.rights.map((r) => (
                     <span key={r}>
                       <Check size={13} />
-                      {rights[r]}
+                      {status.resumed ? desktopRights[r] : rights[r]}
                     </span>
                   ))}
                 </div>
               )}
-              {lock && intent.allowed ? (
+              {!intent.allowed && status.trust?.project === project.id && (
+                <div className="ct-alert">
+                  <CircleAlert size={16} />
+                  同时移除此项目的手机信任，手机将无法自行恢复接管。{status.resumed && '本次接管将结束。'}
+                </div>
+              )}
+              {status.resumed && !intent.allowed ? (
+                <p>本次接管将断开，已提交的操作不会撤销。已在桌面运行的任务可能继续。</p>
+              ) : lock && intent.allowed ? (
                 <>
                   <div className="dt-lock">
                     <LockKeyhole size={18} />
@@ -391,7 +399,7 @@ export function DesktopConnect({ gate, project, candidates, close }: Setup & { c
             </div>
             <div className="ct-pills">
               {status.rights.map((r) => (
-                <span key={r}>{rights[r]}</span>
+                <span key={r}>{status.resumed ? desktopRights[r] : rights[r]}</span>
               ))}
             </div>
           </div>
@@ -436,6 +444,7 @@ const commands = {
   decline: ['拒绝桌面请求', '确认拒绝', XCircle],
   locate: ['在电脑打开原对话', '确认切换对话', MapPin],
   restore: ['还原最小化窗口', '确认还原窗口', Maximize2],
+  reveal: ['唤起并核对', '确认唤起窗口', Maximize2],
   join: ['接入后台', '确认接入本轮', Server],
   handoff: ['转到后台继续', '确认转到后台', Server],
   message: ['下一轮留言', '确认提交留言', MessagesSquare],
@@ -470,6 +479,17 @@ function permits(gate: Gate, action: Action, target: DesktopStatus) {
   )
     return false
   const available = desktop.capabilities
+  if (status.resumed && !status.local && ['message', 'probe', 'join', 'handoff'].includes(action))
+    return false
+  if (action === 'reveal')
+    return (
+      desktop.condition === 'locked' &&
+      desktop.state === 'blocked' &&
+      !!desktop.lockAccess &&
+      !desktop.lockReady &&
+      can('execute') &&
+      available.includes('reveal')
+    )
   if (action === 'message')
     return (
       (desktop.condition === 'locked' || desktop.condition === 'minimized') &&
@@ -537,7 +557,7 @@ function DesktopReview({
   const handoff = action === 'handoff'
   const locked =
     snapshot.condition === 'locked' &&
-    ['steer', 'suspend', 'recover', 'locate', 'accept', 'decline'].includes(action)
+    ['steer', 'suspend', 'recover', 'locate', 'reveal', 'accept', 'decline'].includes(action)
   const [branch, setBranch] = useState(true)
   const queued = action === 'message'
   const compose = action === 'steer' || action === 'recover' || handoff || queued
@@ -624,7 +644,9 @@ function DesktopReview({
                 <p>
                   {action === 'locate'
                     ? '只定位并核对原对话，不会发送消息。'
-                    : '本次操作沿用原桌面应用权限。请核对项目、对话和轮次。'}
+                    : action === 'reveal'
+                      ? '仅还原已核验的 Codex 窗口，重新核对对话和轮次。'
+                      : '本次操作沿用原桌面应用权限。请核对项目、对话和轮次。'}
                 </p>
               </div>
             </div>
@@ -750,6 +772,14 @@ function DesktopReview({
                 ? '电脑上的 Codex 将尝试定位这条对话。解锁后可能显示其内容。请等星轨确认原轮次，再选择操作。'
                 : '电脑上的 Codex 将切换到这条对话。此操作会改变电脑当前显示的内容，不会发送消息。'}
             </p>
+          ) : action === 'reveal' ? (
+            <>
+              <p>不会自动发送指令、处理审批或启动任务。若窗口显示其他对话，需另行确认切换。</p>
+              <div className="ct-alert">
+                <CircleAlert size={16} />
+                解锁电脑后，窗口可能显示在前台，其中的内容将直接可见。
+              </div>
+            </>
           ) : action === 'restore' ? (
             <>
               <p>电脑将显示最小化前的 Codex 窗口。不会切换对话或发送指令，还原后将重新核对当前任务。</p>
@@ -893,6 +923,7 @@ export function DesktopCard(props: Props) {
     desktop.capabilities.includes('approve')
   const intro =
     state === 'off' &&
+    (enabled || !status.trust) &&
     (local || (desktop.selectable && gate.can('execute'))) &&
     desktop.supported &&
     candidates.length > 0 &&
@@ -1000,9 +1031,11 @@ export function DesktopCard(props: Props) {
             )}
             {state === 'ended' && (
               <p className="ct-note">
-                {local || desktop.mobile
-                  ? '断开接管后，可在本项目新建任务或连接其他对话。'
-                  : '如需控制其他对话，请先在电脑断开接管。'}
+                {status.resumed && !local
+                  ? '断开接管后，可连接此项目中的其他桌面对话。'
+                  : local || desktop.mobile
+                    ? '断开接管后，可在本项目新建任务或连接其他对话。'
+                    : '如需控制其他对话，请先在电脑断开接管。'}
               </p>
             )}
             {receipt && <Delivery receipt={receipt} />}
@@ -1030,7 +1063,12 @@ export function DesktopCard(props: Props) {
                 )}
               </div>
             )}
-            {(can('steer') || can('suspend') || can('recover') || can('locate') || can('restore')) && (
+            {(can('steer') ||
+              can('suspend') ||
+              can('recover') ||
+              can('locate') ||
+              can('restore') ||
+              can('reveal')) && (
               <div className="ct-line dt-actions">
                 {can('steer') && (
                   <button className="primary" disabled={busy} onClick={() => open('steer')}>
@@ -1062,9 +1100,15 @@ export function DesktopCard(props: Props) {
                     还原最小化窗口
                   </button>
                 )}
+                {can('reveal') && (
+                  <button className="primary" disabled={busy} onClick={() => open('reveal')}>
+                    <Maximize2 size={16} />
+                    唤起并核对
+                  </button>
+                )}
               </div>
             )}
-            {task && !direct && state !== 'ended' && (
+            {task && !direct && !can('reveal') && (local || !status.resumed) && state !== 'ended' && (
               <BackgroundPanel gate={gate} desktop={desktop} open={open} />
             )}
             {!local &&
@@ -1091,7 +1135,7 @@ export function DesktopCard(props: Props) {
                 </button>
               )}
             </div>
-            {state === 'blocked' && (
+            {state === 'blocked' && !can('reveal') && (
               <div className="dt-alt">
                 <p className="ct-note">
                   已与官方应用配对？打开手机 ChatGPT 的 Codex

@@ -312,26 +312,33 @@ internal static class DesktopLink
     static object Restore(Request q)
     {
         var denied=new { code="blocked" };
-        if (q.expectedLocked || String.IsNullOrEmpty(q.anchor) || !String.IsNullOrEmpty(q.text) ||
-            !String.IsNullOrEmpty(q.request)) return denied;
+        // An unlocked restore and an explicitly authorized locked reveal are
+        // distinct requests. Never carry either one across a session change.
+        bool reveal=q.op=="reveal";
+        if (q.expectedLocked!=reveal || (reveal && !q.allowLocked) ||
+            String.IsNullOrEmpty(q.anchor) || !q.anchor.EndsWith(":",StringComparison.Ordinal) ||
+            !String.IsNullOrEmpty(q.text) || !String.IsNullOrEmpty(q.request)) return denied;
         var v=Window(q);
-        if (v.locked || v.code!="minimized" || v.anchor!=q.anchor || !Verify()) return denied;
+        if (v.locked!=reveal || v.code!="minimized" || v.anchor!=q.anchor || !Verify()) return denied;
         var current=Window(q);
-        if (current.code!="minimized" || current.anchor!=q.anchor || current.hwnd!=v.hwnd ||
-            Owner(v.hwnd)!=v.pid || !IsIconic(v.hwnd) || Status()!=Desk.Unlocked) return denied;
+        if (current.locked!=reveal || current.code!="minimized" || current.anchor!=q.anchor ||
+            current.hwnd!=v.hwnd || Owner(v.hwnd)!=v.pid || !IsIconic(v.hwnd) || !SameDesktop(q,current))
+            return denied;
         // ShowWindow's return value describes prior visibility, not success.
         // Never focus a control or retry. The caller will rescan the original
         // conversation and permissions before offering any subsequent action.
         changed=true;
         ShowWindow(v.hwnd,SW_SHOWNOACTIVATE);
-        if (Status()!=Desk.Unlocked || Owner(v.hwnd)!=v.pid || IsIconic(v.hwnd))
+        var after=Window(q);
+        if (after.locked!=reveal || after.code!="controls" || after.anchor!=q.anchor ||
+            after.hwnd!=v.hwnd || Owner(v.hwnd)!=v.pid || IsIconic(v.hwnd) || !SameDesktop(q,after))
             return new { code="uncertain" };
         return new {code="sent"};
     }
 
     static object Act(Request q)
     {
-        if (q.op=="restore") return Restore(q);
+        if (q.op=="restore" || q.op=="reveal") return Restore(q);
         var v=Scan(q,false);
         if (q.op=="check") return SameDesktop(q,v) ? v : new View {code="locked"};
         var denied=new { code="blocked" };

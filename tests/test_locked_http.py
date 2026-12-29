@@ -3,11 +3,26 @@
 import json
 import threading
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from tests import test_desktop_http as desktop
 
-WINDOW_ACTIONS = {"steer", "suspend", "recover", "approve", "locate", "restore"}
+WINDOW_ACTIONS = {"steer", "suspend", "recover", "approve", "locate", "restore", "reveal"}
+
+
+class LockedWindow(desktop.Window):
+    """A successful reveal leaves the workstation locked and the current conversation unchanged."""
+
+    def perform(self, head, screen, action, text, valid):
+        if action != "reveal":
+            return super().perform(head, screen, action, text, valid)
+        self.invoked.set()
+        if not self.release.wait(5) or not valid() or head != self.head or screen != self.screen:
+            return False
+        self.actions.append((action, text))
+        self.screen = getattr(self, "after_reveal", self.selected).copy()
+        return True
 
 
 class LockedHTTPTests(unittest.TestCase):
@@ -26,7 +41,8 @@ class LockedHTTPTests(unittest.TestCase):
     receipt = desktop.DesktopHTTPTests.receipt
 
     def setUp(self):
-        desktop.DesktopHTTPTests.setUp(self)
+        with patch.object(desktop, "Window", LockedWindow):
+            desktop.DesktopHTTPTests.setUp(self)
         self.window.selected.update(locked=True, anchor="101:202:303:document")
         self.window.screen = self.window.selected.copy()
         self.window.allow_locked = False
@@ -204,6 +220,89 @@ class LockedHTTPTests(unittest.TestCase):
         self.denied("desktop/suspend", **self.action(locked))
         self.assertEqual(self.window.actions, [])
 
+    def test_reveal_is_a_separate_locked_window_confirmation_before_location(self):
+        self.window.screen = dict(code="minimized", locked=True, anchor="101:202:303:")
+        self.window.after_reveal = dict(code="target", locked=True, anchor="101:202:303:")
+        minimized = self.bind(mobile=True)
+        self.assertEqual(minimized["condition"], "locked")
+        self.assertFalse(minimized["lockReady"])
+        self.assertEqual(WINDOW_ACTIONS.intersection(minimized["capabilities"]), {"reveal"})
+        self.assertNotIn(self.window.screen["anchor"], json.dumps(minimized))
+        self.denied("desktop/locate", **self.action(minimized))
+        self.denied("desktop/restore", **self.action(minimized))
+        self.denied("desktop/steer", **self.action(minimized, text="尚未确认对话"))
+        fields = self.action(minimized, nonce=uuid4().hex)
+        for invalid in (
+            dict(token="expired"),
+            dict(confirm=False),
+            dict(task="other"),
+            dict(text="禁止附加"),
+        ):
+            self.denied("desktop/reveal", **(fields | invalid))
+        for _ in range(2):
+            self.call("desktop/reveal", mobile=True, **fields)
+        self.receipt("confirmed")
+        target = self.wait(lambda d: "locate" in d["capabilities"])
+        self.assertEqual(target["condition"], "locked")
+        self.assertEqual(WINDOW_ACTIONS.intersection(target["capabilities"]), {"locate"})
+        self.assertEqual(self.window.actions, [("reveal", "")])
+        self.assertEqual(self.window.head["task"], self.task)
+        self.assertEqual(self.window.head["messages"], ("原始任务",))
+        self.assertFalse(self.call()["jobs"])
+        self.denied("desktop/locate", **self.action(minimized))
+        self.denied("desktop/reveal", **self.action(target))
+        self.call("desktop/locate", mobile=True, **self.action(target))
+        self.wait(lambda d: d["lockReady"] and "steer" in d["capabilities"])
+        self.assertEqual(self.window.actions, [("reveal", ""), ("locate", "")])
+
+    def test_reveal_cannot_inherit_unlocked_restore_or_missing_consent(self):
+        self.window.screen = dict(code="minimized", locked=False, anchor="101:202:303:")
+        unlocked = self.bind()
+        self.assertEqual(WINDOW_ACTIONS.intersection(unlocked["capabilities"]), {"restore"})
+        self.denied("desktop/reveal", **self.action(unlocked))
+        self.change(**(self.window.screen | dict(locked=True)))
+        locked = self.wait(lambda d: "reveal" in d["capabilities"])
+        self.denied("desktop/reveal", **self.action(unlocked))
+        self.denied("desktop/restore", **self.action(locked))
+        self.access(False)
+        blocked = self.wait(lambda d: d["state"] == "blocked" and not d["lockAccess"])
+        self.assert_inactive(blocked)
+        self.denied("desktop/reveal", **self.action(locked))
+        self.denied("desktop/reveal", **self.action(blocked))
+        self.assertFalse(self.window.actions)
+
+    def test_reveal_never_accepts_pending_approval(self):
+        self.window.screen = dict(code="minimized", locked=True, anchor="101:202:303:")
+        self.window.after_reveal = dict(self.window.selected, approval="更新演示海报", request="card")
+        minimized = self.bind()
+        self.call("desktop/reveal", mobile=True, **self.action(minimized))
+        card = self.wait(lambda d: d["lockReady"] and d.get("approval"))
+        self.assertEqual(card["approval"]["detail"], "更新演示海报")
+        self.denied(
+            "desktop/decide", **self.action(minimized, decision="accept", request=card["approval"]["id"])
+        )
+        self.assertEqual(self.window.actions, [("reveal", "")])
+
+    def test_approval_permission_alone_never_reveals_a_window(self):
+        self.grant["rights"] = ["approve"]
+        self.window.screen = dict(code="minimized", locked=True, anchor="101:202:303:")
+        blocked = self.bind()
+        self.assert_inactive(blocked)
+        self.denied("desktop/reveal", **self.action(blocked))
+        self.assertFalse(self.window.actions)
+
+    def test_unlock_during_reveal_fails_without_window_action(self):
+        self.window.screen = dict(code="minimized", locked=True, anchor="101:202:303:")
+        minimized = self.bind()
+        self.window.release.clear()
+        self.call("desktop/reveal", mobile=True, **self.action(minimized))
+        self.assertTrue(self.window.invoked.wait(3))
+        self.change(**(self.window.screen | dict(locked=False)))
+        self.window.release.set()
+        self.receipt("failed")
+        self.wait(lambda d: "restore" in d["capabilities"])
+        self.assertFalse(self.window.actions)
+
     def test_locked_target_needs_separate_location_and_minimized_window_cannot_restore(self):
         self.window.screen = dict(code="target", locked=True, anchor="101:202:303:")
         target = self.bind()
@@ -217,7 +316,7 @@ class LockedHTTPTests(unittest.TestCase):
         self.change(code="minimized", locked=True, anchor="101:202:303:")
         blocked = self.wait(lambda d: d["state"] == "blocked")
         self.assertFalse(blocked["lockReady"])
-        self.assertEqual(WINDOW_ACTIONS.intersection(blocked["capabilities"]), {"locate"})
+        self.assertEqual(WINDOW_ACTIONS.intersection(blocked["capabilities"]), {"reveal"})
         self.denied("desktop/restore", **self.action(blocked))
         self.denied("desktop/suspend", **self.action(ready))
         self.assertEqual(self.window.actions, [("locate", "")])

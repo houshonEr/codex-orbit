@@ -191,9 +191,37 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(command["op"], "suspend")
         self.assertEqual(reply, {"go": True})
 
+    def test_reveal_only_expands_the_expected_locked_window_without_opening_a_uri(self):
+        head = self.adapter.read()
+        screen = dict(code="minimized", locked=True, anchor="11:22:33:")
+        child = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(b'{"code":"verify"}\n{"code":"sent"}\n'))
+        self.adapter.child = child
+        with (
+            patch("os.startfile", create=True) as launch,
+            patch.object(self.adapter, "scan", return_value=screen) as scan,
+        ):
+            self.assertFalse(self.adapter.perform(head, screen, "reveal", "", lambda: True))
+            self.adapter.allow_locked = True
+            for change in [dict(locked=False), dict(anchor=""), dict(code="target"), dict(request="card")]:
+                scan.return_value = screen | change
+                self.assertFalse(self.adapter.perform(head, scan.return_value, "reveal", "", lambda: True))
+            self.assertFalse(self.adapter.perform(head, screen, "reveal", "", lambda: True))
+            scan.return_value = screen
+            for action, text in [("locate", ""), ("restore", ""), ("reveal", "extra")]:
+                self.assertFalse(self.adapter.perform(head, screen, action, text, lambda: True))
+            self.assertFalse(self.adapter.perform(head, screen, "reveal", "", lambda: False))
+            self.assertFalse(child.stdin.getvalue())
+            self.assertTrue(self.adapter.perform(head, screen, "reveal", "", lambda: True))
+            launch.assert_not_called()
+        command, reply = map(json.loads, child.stdin.getvalue().splitlines())
+        self.assertTrue(command["allowLocked"] and command["expectedLocked"])
+        self.assertEqual(command["op"], "reveal")
+        self.assertEqual(command["anchor"], screen["anchor"])
+        self.assertEqual(reply, {"go": True})
+
     def test_locked_location_uses_only_verified_local_thread_and_never_restores(self):
         head = self.adapter.read()
-        initial = dict(code="minimized", locked=True, anchor="11:22:33:")
+        initial = dict(code="target", locked=True, anchor="11:22:33:")
         with (
             patch("os.startfile", create=True) as launch,
             patch.object(self.adapter, "scan", return_value=initial) as scan,

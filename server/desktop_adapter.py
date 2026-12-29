@@ -150,9 +150,7 @@ class Adapter:
             return False
         if action == "locate":
             if locked:
-                if screen["code"] not in ("target", "minimized") or not screen.get("anchor", "").endswith(
-                    ":"
-                ):
+                if screen["code"] != "target" or not screen.get("anchor", "").endswith(":"):
                     return False
             elif screen["code"] != "target":
                 return False
@@ -160,8 +158,14 @@ class Adapter:
                 return False
             os.startfile("codex://threads/" + self.target[0])
             return True
-        if action == "restore":
-            if screen["code"] != "minimized" or not screen.get("anchor") or text:
+        if action in ("restore", "reveal"):
+            if (
+                (action == "reveal") != locked
+                or screen["code"] != "minimized"
+                or not screen.get("anchor", "").endswith(":")
+                or screen.get("request")
+                or text
+            ):
                 return False
         elif screen["code"] != "ok" or action not in ("steer", "suspend", "recover", "accept", "decline"):
             return False

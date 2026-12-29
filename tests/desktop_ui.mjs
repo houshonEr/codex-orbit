@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.lv-clipboard',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -20,19 +20,22 @@ async function check(page, label, scope = page) {
   assert.deepEqual(overflow, [])
   const current = label?.endsWith('150')
   const lockShot = label?.endsWith('160')
+  const trustShot = label?.endsWith('170')
   if (
     label &&
-    (lockShot
-      ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
-      : process.env.ORBIT_PROJECT_SHOTS === '1' ||
-        (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+    (trustShot
+      ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
+      : lockShot
+        ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
+        : process.env.ORBIT_PROJECT_SHOTS === '1' ||
+          (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
   ) {
-    const dir = lockShot ? '.local/v160' : current ? '.local/v150' : '.local/v140'
+    const dir = trustShot ? '.local/v170' : lockShot ? '.local/v160' : current ? '.local/v150' : '.local/v140'
     await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
       .webp({ quality: 93 })
-      .toFile(dir + '/' + label + (current || lockShot ? '' : '140') + '.webp')
+      .toFile(dir + '/' + label + (current || lockShot || trustShot ? '' : '140') + '.webp')
   }
 }
 
@@ -57,6 +60,35 @@ await fixture(async ({ pc, phone, call }) => {
     mobile: false,
   }
   let desktop = off
+  let trust = null
+  let expired = false
+  let resumed = false
+  let resumedUntil
+  const trustedWrites = []
+  function trusted(name, fields, local) {
+    cycle++
+    trustedWrites.push({ name, fields, local })
+    if (name === 'trust/save') {
+      trust = {
+        id: 'example-trust',
+        project,
+        device: granted.device,
+        rights: granted.rights,
+        until: Date.now() + fields.days * 86400000,
+      }
+    } else if (name === 'trust/resume') {
+      trust = { ...trust, id: 'renewed-trust' }
+      resumedUntil = Date.now() + 480 * 60000
+      resumed = true
+      expired = false
+      desktop = { ...off, selectable: true, lockAccess: true }
+    } else {
+      if (name === 'trust/forget') trust = null
+      resumed = false
+      expired = true
+      desktop = off
+    }
+  }
   let job
   let queued
   function update(state, capabilities = [], fields = {}) {
@@ -122,7 +154,18 @@ await fixture(async ({ pc, phone, call }) => {
     if (name === 'allow') {
       cycle++
       desktop = { ...(!fields.allowed && desktop.mobile ? off : desktop), selectable: fields.allowed }
-    } else if (name === 'connect') ready({ mobile: !local, ...(desktop.lockAccess && secure) })
+    } else if (name === 'connect' && resumed)
+      update('blocked', ['reveal'], {
+        mobile: true,
+        condition: 'locked',
+        note: '电脑已锁定，Codex 已最小化。可以先唤起原窗口，再核对所选对话。',
+      })
+    else if (name === 'reveal')
+      update('blocked', ['locate'], {
+        condition: 'locked',
+        note: '桌面未选中这条对话。请先核对标题，再在电脑打开原对话。',
+      })
+    else if (name === 'connect') ready({ mobile: !local, ...(desktop.lockAccess && secure) })
     else if (name === 'disconnect')
       desktop = { ...off, selectable: desktop.selectable, lockAccess: desktop.lockAccess }
     else if (name === 'locate' && desktop.condition === 'locked') ready(secure)
@@ -172,7 +215,10 @@ await fixture(async ({ pc, phone, call }) => {
       const name = req.url().split('/api/control/')[1]
       const fields = req.postDataJSON()
       if (name.startsWith('desktop/') && fields.project !== project) return route.abort()
-      if (fields.project !== project || !(name === 'status' || name.startsWith('desktop/')))
+      if (
+        fields.project !== project ||
+        !(name === 'status' || name.startsWith('desktop/') || name.startsWith('trust/'))
+      )
         return route.fallback()
       const response = await route.fetch({
         url: new URL('/api/control/status', req.url()).href,
@@ -180,10 +226,25 @@ await fixture(async ({ pc, phone, call }) => {
       })
       const status = await response.json()
       if (name.startsWith('desktop/')) receive(name.slice('desktop/'.length), fields, local)
+      if (name.startsWith('trust/')) trusted(name, fields, local)
       await route.fulfill({
         response,
         json: {
           ...status,
+          trust: trust && { ...trust, device: local ? trust.device : '' },
+          resumed,
+          ...(expired && {
+            enabled: false,
+            rights: [],
+            device: '',
+            until: 0,
+            channel: local ? status.channel : '',
+          }),
+          ...(resumed && {
+            enabled: true,
+            until: resumedUntil,
+            channel: local ? status.channel : 'renewed-channel',
+          }),
           desktop,
           ...(job && { jobs: [job] }),
           ...(queued || desktop.capabilities.includes('message')
@@ -620,6 +681,122 @@ await fixture(async ({ pc, phone, call }) => {
     nonces.add(fields.nonce)
   }
   assert.equal(nonces.size, writes.length)
+  // A durable trust is independent of the short-lived grant. Neither opening
+  // this screen nor refreshing its status may restart control on a phone.
+  assert.equal(await button(pc, '信任此手机').count(), 0)
+  desktop = { ...off, selectable: true, lockAccess: true }
+  cycle++
+  await button(pc, '同步控制状态').click()
+  await button(pc, '信任此手机').waitFor()
+  await button(pc, '90 天').click()
+  await check(pc, 'trustdesk170', pc.locator('.ct-pass'))
+  await button(pc, '信任此手机').click()
+  const save = sheet(pc, '信任此手机')
+  await save.getByText('信任 90 天').waitFor()
+  await check(pc, 'trustsave170', save)
+  assert.equal(trustedWrites.length, 0)
+  await button(save, '确认信任').click()
+  await button(pc, '移除信任').waitFor()
+  assert.equal(trustedWrites[0].fields.days, 90)
+  assert.equal(trustedWrites[0].fields.until, granted.until)
+  assert.equal(trustedWrites[0].fields.device, granted.device)
+  assert.equal(await button(mobile, '移除信任').count(), 0)
+  await button(pc, '关闭锁屏接管').click()
+  await sheet(pc, '关闭锁屏接管')
+    .getByText(/同时移除此项目/)
+    .waitFor()
+  await button(pc, '返回').click()
+  await button(pc, '结束本次接管').click()
+  await button(pc, '确认结束').click()
+  await pc.getByText(/如需更换设备/).waitFor()
+  assert.equal(await button(pc, '开启手机控制').count(), 0)
+  assert.equal(trustedWrites[1].fields.id, 'example-trust')
+  await mobile.setViewportSize({ width: 390, height: 844 })
+  const resume = button(mobile, '恢复桌面接管')
+  await resume.waitFor()
+  await mobile.evaluate(() => window.scrollTo(0, 0))
+  await check(mobile, 'trustphone170')
+  await button(mobile, '检查授权').click()
+  assert.equal(trustedWrites.length, 2)
+  await resume.click()
+  const resumeSheet = sheet(mobile, '恢复桌面接管')
+  await resumeSheet.getByText(/最多 8 小时/).waitFor()
+  await check(mobile, 'trustresume170')
+  await mobile.setViewportSize({ width: 320, height: 680 })
+  await check(mobile)
+  assert.equal(trustedWrites.length, 2)
+  await button(resumeSheet, '确认恢复接管').click()
+  await button(mobile, '连接桌面任务').waitFor()
+  assert.deepEqual(Object.keys(trustedWrites[2].fields).sort(), ['confirm', 'id', 'nonce', 'project'])
+  assert.equal(trustedWrites[2].fields.id, 'example-trust')
+  assert.equal(await mobile.locator('.ct-queue,.ct-history,.lv-row,.dt-background').count(), 0)
+  assert.equal(await button(mobile, '新建任务').count(), 0)
+  await check(mobile)
+  await mobile.setViewportSize({ width: 390, height: 844 })
+  await mobile.evaluate(() => window.scrollTo(0, 0))
+  await check(mobile, 'trustactive170')
+  await button(mobile, '连接桌面任务').click()
+  await button(mobile, '确认连接').click()
+  await button(mobile, '唤起并核对').click()
+  const reveal = sheet(mobile, '唤起并核对')
+  await reveal.getByText('Windows 保持锁定').waitFor()
+  await check(mobile, 'reveal170')
+  assert.equal(writes.at(-1).name, 'connect')
+  await button(reveal, '确认唤起窗口').click()
+  await button(mobile, '在电脑打开原对话').waitFor()
+  assert.equal(writes.at(-1).name, 'reveal')
+  assert.equal(writes.at(-1).fields.token, writes.at(-1).before.token)
+  assert.deepEqual(Object.keys(writes.at(-1).fields).sort(), [
+    'channel',
+    'confirm',
+    'nonce',
+    'project',
+    'task',
+    'token',
+  ])
+  await button(mobile, '在电脑打开原对话').click()
+  await button(mobile, '确认切换对话').click()
+  await card.getByText('锁屏接管中').waitFor()
+  await button(pc, '同步控制状态').click()
+  await pc.locator('.dt-card').getByText('锁屏接管中').waitFor()
+  assert.equal(await pc.getByText(/已结束接管/).count(), 0)
+  await pc.setViewportSize({ width: 1440, height: 940 })
+  await pc.evaluate(() => window.scrollTo(0, 0))
+  await check(pc, 'trustwide170')
+  await button(mobile, '结束本次接管').click()
+  await sheet(mobile, '结束本次接管')
+    .getByText(/保留手机信任/)
+    .waitFor()
+  await check(mobile, 'trustend170')
+  await button(mobile, '确认结束').click()
+  await resume.waitFor()
+  assert.equal(trustedWrites[3].fields.channel, 'renewed-channel')
+  assert.equal(trustedWrites[3].fields.id, 'renewed-trust')
+  await button(pc, '同步控制状态').click()
+  await pc.getByText(/如需更换设备/).waitFor()
+  await button(pc, '移除信任').click()
+  await button(pc, '确认移除').click()
+  await button(pc, '开启手机控制').waitFor()
+  await mobile.locator('.ct-locked').waitFor()
+  assert.deepEqual(
+    trustedWrites.map(({ name, local }) => [name, local]),
+    [
+      ['trust/save', true],
+      ['trust/end', true],
+      ['trust/resume', false],
+      ['trust/end', false],
+      ['trust/forget', true],
+    ],
+  )
+  for (const { name, fields, local } of trustedWrites) {
+    if (local) assert.equal(fields.channel, granted.channel)
+    assert.equal(fields.confirm, true)
+    assert.equal(fields.project, project)
+    assert.match(fields.nonce, /^[a-f0-9]{32}$/)
+    assert.ok(!nonces.has(fields.nonce), name)
+    nonces.add(fields.nonce)
+  }
+  console.log('✓ project trust, explicit desktop-only resume, locked reveal, phone and PC end, forget')
   console.log(
     '✓ desktop grants, lock opt-in, revocation and same-turn actions, mobile app link, receipt, locate, restore, queued message, probe, join, handoff, pause, resume, single decisions, stale requests, disconnect and 320–1920 px layouts',
   )

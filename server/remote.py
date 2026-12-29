@@ -244,6 +244,12 @@ class Remote:
         with self._mutex:
             return self._grant(peer) if peer else None
 
+    def bind_trust(self, grant: Grant, project, previous, replacement):
+        with self._mutex:
+            if not self._valid(grant):
+                raise RemoteDenied()
+            self.settings.change_trust(grant.principal, project, previous, replacement)
+
     def valid_grant(self, grant: Grant) -> bool:
         with self._mutex:
             return self._valid(grant)

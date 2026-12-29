@@ -522,6 +522,7 @@ class _Replies(BaseHTTPRequestHandler):
             return
         self.rfile.read(int(self.headers["Content-Length"]))
         if self.server.hold:
+            self.server.received.set()
             self.server.release.wait(timeout=10)
             return
         action = self.server.actions.get_nowait()
@@ -594,6 +595,7 @@ class NativeTests(unittest.TestCase):
         self.server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), _Replies))
         self.server.actions = queue.Queue()
         self.server.hold = False
+        self.server.received = threading.Event()
         self.server.release = threading.Event()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.shutdown)

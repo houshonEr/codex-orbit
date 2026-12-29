@@ -20,6 +20,7 @@ OPS = {
     "desktop/connect": {"task", "device", "until", "confirm"},
     "desktop/disconnect": {"task", "confirm"},
     "desktop/message": {"task", "token", "text", "confirm"},
+    "desktop/reveal": {"task", "token", "confirm"},
     "desktop/restore": {"task", "token", "confirm"},
     "desktop/probe": {"task", "token", "confirm"},
     "desktop/join": {"task", "token", "confirm"},
@@ -34,6 +35,7 @@ OPS = {
 PC_ONLY = {"desktop/allow", "desktop/locked"}
 RIGHT = {
     "message": "execute",
+    "reveal": "execute",
     "restore": "execute",
     "probe": "execute",
     "join": "execute",
@@ -45,6 +47,7 @@ RIGHT = {
     "approve": "approve",
 }
 LABEL = {
+    "reveal": "唤起最小化窗口",
     "restore": "还原 Codex 桌面窗口",
     "locate": "定位桌面对话",
     "steer": "向桌面追加指令",
@@ -66,6 +69,7 @@ NOTES = {
     "stale": "该轮次已经结束或有新的轮次。请断开后重新选择。",
 }
 VERIFY = {
+    "reveal": "已核对原窗口展开，电脑仍锁定。请确认对话状态后再操作。",
     "restore": "已核对窗口还原。请确认当前对话后再操作。",
     "locate": "已在桌面核对原对话。",
     "steer": "已在原轮次核对追加内容。",
@@ -253,6 +257,8 @@ class Desktop:
             kind = fields["decision"]
             if kind not in ("accept", "decline") or fields["request"] != data["approval"]["id"]:
                 raise CodexError("stale")
+        if kind == "reveal" and row.screen.get("locked") is not True:
+            raise CodexError("stale")
         if row.screen.get("locked") and (self.lock_lease is not target or kind == "restore"):
             raise CodexError("stale")
         locked = row.screen.get("locked") is True
@@ -279,7 +285,7 @@ class Binding:
         self.pending = self.joining = False
         self.probe_at = 0
         self.probing = None
-        self.background = "checking" if "execute" in lease.rights else "idle"
+        self.background = "checking" if not lease.trust and "execute" in lease.rights else "idle"
         self.publish("checking", "正在确认电脑上选中的对话。")
 
     def permission_changed(self):
@@ -337,7 +343,12 @@ class Binding:
         )
         background = "idle"
         options = list(caps)
-        if head and head["task"] == self.task and state in ("blocked", "ready", "paused"):
+        if (
+            not self.lease.trust
+            and head
+            and head["task"] == self.task
+            and state in ("blocked", "ready", "paused")
+        ):
             if head["state"] == "interrupted":
                 options.append("handoff")
             elif head["state"] == "inProgress":
@@ -418,11 +429,9 @@ class Binding:
                     return
                 self.window_prefix = anchor
                 if locked:
-                    # Ask Codex to open this exact thread through its public link.
-                    # Never manipulate the locked window's visual state directly.
-                    caps.append("locate")
+                    caps.append("reveal" if code == "minimized" else "locate")
                     note = (
-                        "窗口已最小化。可尝试通过 Codex 打开原对话，若仍无法核对须等解锁。"
+                        "电脑已锁定，Codex 已最小化。可以先唤起原窗口，再核对所选对话。"
                         if code == "minimized"
                         else "桌面未选中这条对话。请先核对标题，再在电脑打开原对话。"
                     )
@@ -485,8 +494,12 @@ class Binding:
                 return head
             if not same and kind != "recover":
                 return None
-            if kind == "restore":
+            if kind in ("restore", "reveal"):
                 after = adapter.scan(head)
+                if (after.get("locked") is True) != (kind == "reveal"):
+                    return None
+                if after.get("anchor") and not after["anchor"].startswith(screen["anchor"]):
+                    return None
                 if after["code"] in ("ok", "target", "draft", "approval", "controls") and after.get(
                     "anchor", ""
                 ).startswith(screen["anchor"]):
@@ -562,6 +575,7 @@ class Binding:
                         if (
                             head["task"] == self.task
                             and head["state"] == "inProgress"
+                            and not self.lease.trust
                             and "execute" in self.lease.rights
                             and (
                                 self.probed != self.task
