@@ -62,6 +62,9 @@ def build():
     if sys.platform != "win32" or sys.maxsize <= 2**32:
         raise SystemExit("Use 64-bit Python for Windows.")
     run(shutil.which("npm.cmd") or "npm.cmd", "run", "build")
+    from scripts.desktop import compile_bridge
+
+    bridge = compile_bridge(BUILD)
     run("node", "scripts/icon.mjs")
     app_ver = tuple(int(n) for n in VERSION.split(".")) + (0,)
     version_file = BUILD / "version.txt"
@@ -99,6 +102,8 @@ def build():
         OUT,
         "--specpath",
         BUILD,
+        "--add-binary",
+        str(bridge) + os.pathsep + ".",
         "--add-data",
         str(ROOT / "web" / "dist") + os.pathsep + "web/dist",
         "--log-level",
@@ -178,6 +183,16 @@ def archives(with_codex=False):
         "docs/changes-1.1.0.md",
         "docs/changes-1.2.0.md",
         "docs/changes-1.3.0.md",
+        "scripts/DesktopLink.cs",
+        "docs/changes-1.4.0.md",
+        "docs/desktop140.webp",
+        "docs/connect140.webp",
+        "docs/remote140.webp",
+        "docs/permit140.webp",
+        "docs/phone140.webp",
+        "docs/steer140.webp",
+        "docs/approval140.webp",
+        "docs/recover140.webp",
         "docs/live130.webp",
         "docs/terminal130.webp",
         "docs/mobile-live130.webp",

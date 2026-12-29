@@ -10,6 +10,7 @@
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 npm ci
+.\.venv\Scripts\python.exe -m scripts.desktop
 npm run build
 .\.venv\Scripts\python.exe orbit.py
 ```
@@ -63,6 +64,15 @@ $env:ORBIT_STAGE = '1'
 - `server/control_engine.py` 为任务启动独立官方组件，复核账号、项目、原对话和实际沙箱。对外部进程的轮次同时核对官方列表与本机只读历史，无法确认空闲时拒绝继续。未经过共享服务核实的外部活动轮次不能通过本执行器接管。审批限单次，拒绝需要保存规则或授予整轮权限的请求。单次等待上限 15 分钟，单轮上限 8 小时。手机发起的执行还受到授权到期时间约束。
 - 运行 `python -m unittest tests.test_control tests.test_control_http tests.test_control_engine`。在 Windows 上可设置 `ORBIT_CONTROL_TEST=1` 并用 `ORBIT_CODEX_PATH` 指向可信的 0.180.0 原生组件，额外验证真实协议。测试使用临时目录与回环模拟模型服务，覆盖冷启动续聊、分支、双进程活动状态、命令拒绝、澄清、追加与中断。不会替代真实设备、实际模型及不同项目策略的验收。
 - 只读分析仍可能读取项目外文件，本机插件、钩子和 MCP 可能生效。请使用隔离的测试项目，不要把私有工作区、登录文件、真实参考图或任务回执加入测试夹具。
+
+## Windows 桌面接管
+
+- 运行 `python -m scripts.desktop` 使用系统 .NET Framework 4.x x64 编译 `scripts/DesktopLink.cs` 到 `build/orbit/DesktopLink.exe`。源码版按固定位置寻找助手。正式打包自动编译并内嵌，不需要额外安装服务。未编译时其他功能仍可使用。
+- `server/desktop.py` 在项目控制授权上增加本机选择与可选的手机自选许可。仍使用既有设备、账号、项目、工作目录身份、三项权限、过期时间和幂等回执。监听线程与控制锁分离。独立桌面连接不创建星轨执行任务，不接入私有 IPC，也不会修改 Codex 的数据库。
+- `server/desktop_adapter.py` 在只读投影中核对归属、对话所在项目、标题唯一性以及最新轮次。窗口助手仅使用匿名标准流，固定操作集。定位只打开由本机核验的 [Codex 桌面链接](https://learn.chatgpt.com/docs/app/commands#deep-links)。可执行文件位置、句柄、选择器和消息路由不由网页提供。
+- 辅助进程要求可用的 Windows 输入桌面和唯一的官方应用主窗口，校验包标识、文档、标题栏、当前侧栏项和目标控件。通过 UI Automation 的 ValuePattern 与 InvokePattern 操作，填写和提交前做额外往返校验。拒绝模糊、隐藏、排队或需长期授权的控件。不支持的表单交给原窗口。辅助功能和应用处理不是原子事务，确认操作时请勿并发操作桌面。
+- 追加回执依赖同轮用户消息，暂停需要中断状态，恢复要在相邻新轮次核对消息。审批只能确认点击及原卡片消失，无法由此判断命令是否成功。投影更新延迟、设置变化或窗口切换时保持结果不明且不自动重发。
+- 使用 `python -m unittest tests.test_desktop_adapter tests.test_desktop_http` 测试合成投影、双端权限、失效、撤销与回执。运行 `npm run test:desktop` 检查电脑、手机和窄屏布局，已纳入 `test:ui`。浏览器测试用合成窗口响应，不点击本机应用。实机兼容性需用专用测试项目单独验证。不要把真实账号、对话或敏感审批放入测试截图。
 
 ## 共享终端与原生队列
 

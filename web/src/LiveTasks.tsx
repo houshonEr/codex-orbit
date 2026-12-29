@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Activity,
   ArrowUpRight,
@@ -6,7 +6,6 @@ import {
   ChevronRight,
   CircleAlert,
   Copy,
-  ExternalLink,
   ListOrdered,
   MessagesSquare,
   Monitor,
@@ -16,21 +15,11 @@ import {
   Smartphone,
   Undo2,
 } from 'lucide-react'
-import { useFeed } from './feed'
-import {
-  copyText,
-  fullDate,
-  pad,
-  relative,
-  when,
-  type Detail,
-  type Project,
-  type Task,
-  type TaskActions,
-} from './model'
+import { copyText, fullDate, pad, relative, when, type Project, type Task, type TaskActions } from './model'
 import { active, type Gate, type NativeMessage } from './controlState'
 import { Sheet } from './ControlParts'
 import { LiveRoute, queueRisk } from './LiveTools'
+import { DesktopConnect, DesktopPair, OfficialGuide, useConversationName } from './Desktop'
 import './Live.css'
 
 type Props = {
@@ -52,35 +41,9 @@ const messages = {
   failed: '未送达 · 请核对电脑会话',
 }
 const note = '请在原客户端核对最新结果，避免重复提交。'
-export function OfficialGuide() {
-  return (
-    <a
-      className="text-link"
-      href="https://learn.chatgpt.com/docs/remote-connections"
-      target="_blank"
-      rel="noopener noreferrer"
-      referrerPolicy="no-referrer"
-    >
-      <ExternalLink size={15} />
-      查看官方连接指南
-    </a>
-  )
-}
-
 function DetailTitle({ task }: { task: Task }) {
-  const { api } = useFeed()
-  const [title, setTitle] = useState('')
+  const title = useConversationName(task)
   const [copied, set] = useState<boolean>()
-  useEffect(() => {
-    const ctl = new AbortController()
-    void api<Detail>('task/' + task.id, undefined, ctl.signal)
-      .then((d) => {
-        if (!ctl.signal.aborted && d.id === task.id && d.thread === task.thread && d.project === task.project)
-          setTitle(d.conversation)
-      })
-      .catch(() => {})
-    return () => ctl.abort()
-  }, [api, task.id, task.thread, task.project])
   const Icon = copied ? Check : Copy
   return (
     <div className="lv-clipboard">
@@ -137,12 +100,12 @@ function LiveSheet({
   actions: TaskActions
 }) {
   const { status, busy, can, act, clear } = gate
-  const [stage, step] = useState<'inspect' | 'write' | 'review'>('inspect')
+  const [stage, step] = useState<'inspect' | 'write' | 'review' | 'desktop'>('inspect')
   const [text, edit] = useState('')
   const sharing = !!(task && status.live?.tasks[task.id])
   const valid = task && linked === sharing && (status.local || gate.enabled)
-  const occupied = status.jobs.some(active)
-  const permitted = can('execute') && (status.local || status.live?.nativeAllowed)
+  const occupied = !!gate.desktop || status.jobs.some(active)
+  const permitted = !gate.desktop && can('execute') && (status.local || status.live?.nativeAllowed)
   const writing = stage === 'write'
   const preview = stage === 'review'
   const stable = valid && (!linked || status.live?.host === 'online') && (stage === 'inspect' || permitted)
@@ -187,6 +150,15 @@ function LiveSheet({
       step(preview ? 'write' : 'inspect')
     }
   }
+  if (stage === 'desktop')
+    return (
+      <DesktopConnect
+        gate={gate}
+        project={project}
+        candidates={task && !sharing ? [task] : []}
+        close={close}
+      />
+    )
   return (
     <Sheet
       title={linked ? '接入当前轮次' : preview ? '核对下一轮留言' : writing ? '下一轮留言' : '原客户端任务'}
@@ -253,23 +225,46 @@ function LiveSheet({
           ) : stage === 'inspect' ? (
             <>
               <div className="lv-guide">
+                {status.desktop?.supported && !occupied && !status.jobs.some((j) => j.state === 'queued') && (
+                  <div>
+                    <Monitor size={17} />
+                    <div>
+                      <b>桌面接管</b>
+                      <p>
+                        {status.local
+                          ? '先授权手机，再让 Codex 桌面应用显示这条对话，便可直接连接。'
+                          : status.desktop.selectable
+                            ? '已获准选择这条对话。确认连接后，星轨会核对电脑上的原窗口。'
+                            : '请在电脑点「连接桌面任务」或开启「允许手机选任务」。无需另开共享终端。'}
+                      </p>
+                      {(status.local || (status.desktop.selectable && can('execute'))) && gate.enabled && (
+                        <button className="text-link" disabled={busy} onClick={() => step('desktop')}>
+                          连接桌面任务 <ArrowUpRight size={15} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 <div>
                   <Smartphone size={17} />
                   <div>
-                    <b>在手机上处理当前轮次</b>
+                    <b>通过官方应用操作</b>
                     <p>
-                      这个对话未接入共享终端。若已配对，在 ChatGPT 手机应用的 Codex
+                      若已配对，在 ChatGPT 手机应用的 Codex
                       或「远程」中选择这台电脑，找到对应项目和对话。可用操作以官方客户端为准。
                     </p>
                   </div>
                 </div>
                 <DetailTitle task={task} />
                 <OfficialGuide />
+                {status.local && <DesktopPair />}
               </div>
               <p className="ct-note">
-                {permitted
-                  ? '只想安排后续工作？可提交下一轮留言。本轮仍按原要求执行。'
-                  : '如需提交下一轮留言，请在电脑的手机控制设置中单独开启留言权限。'}
+                {gate.desktop
+                  ? '本项目已在接管桌面对话。提交下一轮留言前，请先断开接管。'
+                  : permitted
+                    ? '只想安排后续工作？可提交下一轮留言。本轮仍按原要求执行。'
+                    : '如需提交下一轮留言，请在电脑的手机控制设置中单独开启留言权限。'}
               </p>
             </>
           ) : (
@@ -455,6 +450,13 @@ export function LiveTasks({ gate, project, tasks, inspect, actions }: Props) {
             </h2>
             <span className="ct-muted">按轮次接入</span>
           </div>
+          {!status.local &&
+            !gate.desktop &&
+            status.desktop?.supported &&
+            !status.desktop.selectable &&
+            tasks.some((t) => !live.tasks[t.id]) && (
+              <p className="ct-note">请在电脑选择「连接桌面任务」或开启「允许手机选任务」，无需另开终端。</p>
+            )}
           <div className="lv-list">
             {sorted.slice(0, all ? undefined : 3).map((task) => {
               const state = live.tasks[task.id]

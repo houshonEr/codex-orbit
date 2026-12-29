@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Automation;
+using Element = System.Windows.Automation.AutomationElement;
+
+// A child of Orbit, with two anonymous pipes and no network listener.
+// No supplied window handles, coordinates, key presses, or arbitrary control labels.
+internal static class DesktopLink
+{
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+    delegate bool WindowCallback(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder buffer, int length);
+    [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr desktop, int type, StringBuilder name, int length, out int needed);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int rights, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern int GetPackageFamilyName(IntPtr handle, ref int size, StringBuilder name);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr handle, int flags, StringBuilder name, ref int size);
+
+    static bool Unlocked()
+    {
+        var desktop = OpenInputDesktop(0, false, 1);
+        if (desktop == IntPtr.Zero) return false;
+        try {
+            var name = new StringBuilder(80);
+            int needed;
+            return GetUserObjectInformation(desktop, 2, name, 160, out needed) && name.ToString() == "Default";
+        } finally { CloseDesktop(desktop); }
+    }
+
+    static int Owner(IntPtr hwnd)
+    {
+        int pid;
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || GetWindowThreadProcessId(hwnd, out pid) == 0) return 0;
+        var name = new StringBuilder(160);
+        if (GetClassName(hwnd, name, name.Capacity) == 0 || name.ToString() != "Chrome_WidgetWin_1") return 0;
+        var handle = OpenProcess(0x1000, false, pid);
+        if (handle == IntPtr.Zero) return 0;
+        try {
+            int size = name.Capacity;
+            if (GetPackageFamilyName(handle, ref size, name) != 0 || name.ToString() != "OpenAI.Codex_2p2nqsd0c76g0") return 0;
+            var path = new StringBuilder(1024);
+            size = path.Capacity;
+            if (!QueryFullProcessImageName(handle, 0, path, ref size)) return 0;
+            return Regex.IsMatch(path.ToString(), @"\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\(ChatGPT|Codex)\.exe$", RegexOptions.IgnoreCase) ? pid : 0;
+        } finally { CloseHandle(handle); }
+    }
+
+    static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength=32768 };
+    static readonly TreeWalker Tree = TreeWalker.ControlViewWalker;
+    static readonly string[] Stop = {"停止", "停止生成", "停止任务", "Stop", "Stop generating", "Stop turn"};
+    static readonly string[] Send = {"发送", "发送消息", "Send", "Send message"};
+    static readonly string[] Steer = {"引导", "立即引导", "追加指令", "立即发送", "Steer", "Steer now", "Send now"};
+    static readonly string[] Allow = {"仅允许本次", "允许一次", "仅允许一次", "本次允许", "Allow once", "Approve once", "Allow this time"};
+    static readonly string[] Deny = {"拒绝", "拒绝本次", "Deny", "Decline", "Reject"};
+    static readonly string[] Approve = {"允许", "批准", "允许本次", "Approve", "Allow", "始终允许", "Always approve"};
+    static readonly string[] Remove = {"移除附件", "删除附件", "移除图片", "删除图片", "移除文件", "移除上下文", "Remove attachment", "Remove image", "Remove file", "Remove context"};
+    static readonly string[] Queue = {"排队", "加入队列", "排队发送", "Queue", "Queue message"};
+    static readonly Regex ApprovalTitle = new Regex(@"^(是否允许|是否要允许|你要允许|你想允许|是否要运行|允许执行|是否同意|Do you want to (allow|run)|Allow Codex to |Would you like to (allow|run)).{1,300}[?？]$", RegexOptions.IgnoreCase);
+
+    sealed class Request
+    {
+        public string title {get;set;}
+        public string op {get;set;}
+        public bool paused {get;set;}
+        public string text {get;set;}
+        public string anchor {get;set;}
+        public string request {get;set;}
+        public bool go {get;set;}
+    }
+    sealed class View
+    {
+        public string code="controls", anchor="", approval="", request="";
+        public bool steer, suspend, recover;
+        internal IntPtr hwnd;
+        internal int pid;
+        internal Element doc, header, editor, stop, submit, yes, no;
+    }
+
+    static bool Shown(Element e) { return !e.Current.IsOffscreen && !e.Current.BoundingRectangle.IsEmpty; }
+    static bool Active(Element e) { return e != null && Shown(e) && e.Current.IsEnabled; }
+    static string Id(Element e) { return String.Join(".", e.GetRuntimeId()); }
+    static bool HasParent(Element e, ControlType type)
+    {
+        for (int i=0; i<6; ++i) {
+            e = Tree.GetParent(e);
+            if (e == null || e.Current.ControlType == ControlType.Document) return false;
+            if (e.Current.ControlType == type) return true;
+        }
+        return false;
+    }
+    static Element[] Children(Element parent, ControlType type, TreeScope scope=TreeScope.Descendants)
+    {
+        return parent.FindAll(scope, new PropertyCondition(Element.ControlTypeProperty, type)).Cast<Element>().ToArray();
+    }
+    static Element Only(IEnumerable<Element> buttons, string[] names)
+    {
+        return buttons.Where(b => names.Contains(b.Current.Name)).SingleOrDefault();
+    }
+    static string Value(Element e)
+    {
+        return ((ValuePattern)e.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.TrimEnd('\r','\n');
+    }
+
+    // Only an unambiguous, fully visible, two-button, one-time prompt is eligible.
+    // Rich, collapsed, multi-choice and persistent permission cards stay on the desktop.
+    static void Approval(View v, Element yes, Element no)
+    {
+        v.code = "approval";
+        if (!Active(yes) || !Active(no)) return;
+        Element parent = Tree.GetParent(yes);
+        if (!parent.Equals(Tree.GetParent(no))) return;
+        for (int depth=0; depth<3; ++depth, parent=Tree.GetParent(parent)) {
+            if (parent == null || parent.Equals(v.doc) || parent.Current.ControlType != ControlType.Group) return;
+            var all = parent.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<Element>().ToArray();
+            if (all.Length>48 || all.Count(e => e.Current.ControlType == ControlType.Button)!=2 ||
+                all.Any(e => !Shown(e) || (e.Current.ControlType != ControlType.Button &&
+                    e.Current.ControlType != ControlType.Text && e.Current.ControlType != ControlType.Group))) return;
+            var lines = all.Where(e => e.Current.ControlType == ControlType.Text && !HasParent(e, ControlType.Button))
+                .Select(e => e.Current.Name).Where(s => !String.IsNullOrWhiteSpace(s)).ToArray();
+            if (lines.Length == 0) continue;
+            string detail = String.Join("\n",lines);
+            if (lines.Length<2 || !ApprovalTitle.IsMatch(lines[0]) || detail.Length>3500 ||
+                detail.Contains("…") || detail.Contains("...") || lines.Any(s=>s.Length>1600)) return;
+            v.yes=yes; v.no=no; v.approval=detail;
+            v.request=Id(parent)+":"+Id(yes)+":"+Id(no)+":"+detail;
+            v.code="ok";
+            return;
+        }
+    }
+
+    static View Scan(Request q, bool filled)
+    {
+        var v = new View();
+        if (!Unlocked()) { v.code="locked"; return v; }
+        var candidates = new List<IntPtr>();
+        EnumWindows((h,d) => { if (Owner(h)!=0) candidates.Add(h); return true; }, IntPtr.Zero);
+        if (candidates.Count!=1) { v.code="window"; return v; }
+        v.hwnd=candidates[0]; v.pid=Owner(v.hwnd);
+        if (v.pid == 0) return v;
+        var root=Element.FromHandle(v.hwnd);
+        var docs=Children(root,ControlType.Document).Where(Shown).ToArray();
+        if (docs.Length!=1 || !Value(docs[0]).StartsWith("app://",StringComparison.Ordinal)) return v;
+        v.doc=docs[0];
+        if (v.doc.Current.Name!=q.title) { v.code="target"; return v; }
+        var exact = new AndCondition(new PropertyCondition(Element.NameProperty,q.title),
+                                     new PropertyCondition(Element.ControlTypeProperty,ControlType.Button));
+        v.header = v.doc.FindAll(TreeScope.Descendants,exact).Cast<Element>()
+              .Where(b=>Shown(b) && HasParent(b,ControlType.ToolBar)).SingleOrDefault();
+        if (v.header==null || !ActivePage.Matches(v.hwnd,q.title)) { v.code="target"; return v; }
+        v.anchor=v.pid+":"+v.hwnd.ToInt64()+":"+Id(v.doc);
+        var buttons=Children(v.doc,ControlType.Button).Where(Shown).ToArray();
+        Element yes=Only(buttons, Allow), no=Only(buttons,Deny);
+        if (yes!=null || no!=null || buttons.Any(b=>Approve.Contains(b.Current.Name))) {
+            if (q.paused || filled) { v.code="approval"; return v; }
+            Approval(v,yes,no);
+            return v;
+        }
+        v.editor=Children(v.doc,ControlType.Edit).Where(Shown).SingleOrDefault();
+        if (!Active(v.editor) || v.editor.Current.IsPassword ||
+            !v.editor.Current.ClassName.Split(' ').Contains("ProseMirror") ||
+            ((ValuePattern)v.editor.GetCurrentPattern(ValuePattern.Pattern)).Current.IsReadOnly) return v;
+        Element box=Tree.GetParent(v.editor);
+        var tools=Children(box,ControlType.Button,TreeScope.Children).Where(Shown).ToArray();
+        if (Value(v.editor)!=(filled ? q.text : "") ||
+            Children(box,ControlType.Button).Any(b=>Remove.Any(prefix=>b.Current.Name.StartsWith(prefix,StringComparison.Ordinal)))) {
+            v.code="draft"; return v;
+        }
+        v.stop=Only(tools,Stop);
+        v.submit=Only(tools, q.paused ? Send : Steer.Concat(Send).ToArray());
+        if (filled) {
+            if (!Active(v.submit) || Only(tools,Queue)!=null || (q.paused && v.stop!=null)) return v;
+        } else if (q.paused) {
+            if (v.stop!=null || v.submit==null || Active(v.submit)) return v;
+            v.recover=true;
+        } else {
+            if (!Active(v.stop)) return v;
+            v.suspend=true;
+            v.steer=true;
+        }
+        v.code="ok";
+        return v;
+    }
+
+    static void Reply(object data) { Console.WriteLine(Json.Serialize(data)); }
+    static bool Verify()
+    {
+        var watch=Stopwatch.StartNew();
+        Reply(new { code="verify" });
+        string s=Console.ReadLine();
+        return s!=null && watch.ElapsedMilliseconds<2000 && Json.Deserialize<Request>(s).go;
+    }
+    static bool Bound(Request q, View v)
+    {
+        return v.code=="ok" && v.anchor==q.anchor && Owner(v.hwnd)==v.pid && Unlocked() &&
+            v.doc.Current.Name==q.title && v.header.Current.Name==q.title && Shown(v.header);
+    }
+
+    static object Act(Request q)
+    {
+        var v=Scan(q,false);
+        if (q.op=="check") return v;
+        var denied=new { code="blocked" };
+        var uncertain=new { code="uncertain" };
+        if (!Bound(q,v) || v.request!=q.request) return denied;
+        Element button;
+        if ((q.op=="steer" && v.steer) || (q.op=="recover" && v.recover)) {
+            if (String.IsNullOrWhiteSpace(q.text) || q.text.Length>1000 || q.text.Any(Char.IsControl)
+                || q.text.TrimStart().StartsWith("/") || !Verify() || !Bound(q,v) || Value(v.editor)!="") return denied;
+            var empty=Scan(q,false);
+            if (!Bound(q,empty) || empty.editor==null || !empty.editor.Equals(v.editor)
+                || empty.steer!=v.steer || empty.recover!=v.recover || Value(empty.editor)!="") return denied;
+            changed=true;
+            ((ValuePattern)empty.editor.GetCurrentPattern(ValuePattern.Pattern)).SetValue(q.text);
+            Thread.Sleep(240);
+            var filled=Scan(q,true);
+            if (!Bound(q,filled) || filled.submit==null || !filled.editor.Equals(v.editor)) return uncertain;
+            string label=filled.submit.Current.Name;
+            if (!Verify()) return uncertain;
+            var latest=Scan(q,true);
+            if (!Bound(q,latest) || latest.editor==null || latest.submit==null ||
+                !latest.editor.Equals(v.editor) || !latest.submit.Equals(filled.submit) ||
+                latest.submit.Current.Name!=label || Value(latest.editor)!=q.text) return uncertain;
+            button=latest.submit;
+        } else if (q.op=="suspend" && v.suspend) {
+            if (!Verify()) return denied;
+            var current=Scan(q,false);
+            if (!Bound(q,current) || !current.suspend || !current.stop.Equals(v.stop)) return denied;
+            button=current.stop;
+            if (!Stop.Contains(button.Current.Name)) return denied;
+        } else if ((q.op=="accept" || q.op=="decline") && v.request!="") {
+            if (!Verify()) return denied;
+            var card=Scan(q,false);
+            if (!Bound(q,card) || card.request!=q.request || card.approval!=v.approval) return denied;
+            button=q.op=="accept" ? card.yes : card.no;
+            if (!(q.op=="accept" ? Allow : Deny).Contains(button.Current.Name)) return denied;
+        } else return denied;
+        if (!Active(button) || !Bound(q,v)) return changed ? uncertain : denied;
+        changed=true;
+        ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        return new {code="sent"};
+    }
+    static bool changed;
+    [MTAThread]
+    public static void Main()
+    {
+        Console.InputEncoding = new UTF8Encoding(false);
+        Console.OutputEncoding = new UTF8Encoding(false);
+        string line;
+        while ((line=Console.ReadLine())!=null) {
+            changed=false;
+            try {
+                var q=Json.Deserialize<Request>(line);
+                if (String.IsNullOrWhiteSpace(q.title)) throw new ArgumentException();
+                Reply(Act(q));
+            } catch { Reply(new {code=changed ? "uncertain" : "controls"}); }
+        }
+    }
+}
+
+public static class ActivePage
+{
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("352FFBA8-0973-437C-A61F-F64CAFD81DF9")]
+    interface Condition {}
+    // Read-only subset of Windows UIAutomationClient interfaces, method order from UIAutomationCore.tlb.
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE")]
+    interface Client
+    {
+        void CompareElements(); void CompareRuntimeIds(); void GetRootElement();
+        Element ElementFromHandle(IntPtr hwnd);
+        void ElementFromPoint(); void GetFocusedElement(); void GetRootElementBuildCache();
+        void ElementFromHandleBuildCache(); void ElementFromPointBuildCache(); void GetFocusedElementBuildCache();
+        void CreateTreeWalker(); void ControlViewWalker(); void ContentViewWalker(); void RawViewWalker();
+        void RawViewCondition(); void ControlViewCondition(); void ContentViewCondition();
+        void CreateCacheRequest(); void CreateTrueCondition(); void CreateFalseCondition();
+        Condition CreatePropertyCondition(int propertyId, [MarshalAs(UnmanagedType.Struct)] object value);
+    }
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E")]
+    interface Element
+    {
+        void SetFocus(); void GetRuntimeId(); void FindFirst();
+        Elements FindAll(int scope, Condition condition);
+        void FindFirstBuildCache(); void FindAllBuildCache(); void BuildUpdatedCache();
+        [return:MarshalAs(UnmanagedType.Struct)]
+        object GetCurrentPropertyValue(int propertyId);
+    }
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("14314595-B4BC-4055-95F2-58F2E42C9855")]
+    interface Elements
+    {
+        int GetLength();
+        Element GetElement(int index);
+    }
+    public static bool Matches(IntPtr hwnd, string expected)
+    {
+        if (String.IsNullOrWhiteSpace(expected)) return false;
+        Client client = (Client)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E")));
+        Element window = client.ElementFromHandle(hwnd);
+        Elements buttons = window.FindAll(4, client.CreatePropertyCondition(30003, 50000));
+        int count = 0;
+        for (int i = 0, n = buttons.GetLength(); i < n; i++)
+        {
+            Element element = buttons.GetElement(i);
+            string aria = element.GetCurrentPropertyValue(30102) as string;
+            if (aria == null || Array.IndexOf(aria.Split(';'), "current=page") < 0) continue;
+            if (expected != element.GetCurrentPropertyValue(30005) as string) return false;
+            ++count;
+        }
+        return count == 1;
+    }
+}

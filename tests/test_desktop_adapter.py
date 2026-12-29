@@ -1,0 +1,136 @@
+"""Projection and pipe tests use only synthetic local rows and a stub helper."""
+
+import io
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from server.codex import CodexError, account_key
+from server.desktop_adapter import Adapter
+from server.media import key
+
+
+class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.tid = str(uuid4())
+        self.sid = str(uuid4())
+        self.db = self.connect(home / "state_1.sqlite")
+        self.db.executescript("""
+            CREATE TABLE threads(id,name,title,project_id,cwd,creator_user_id,creator_account_id,archived,rollout_path);
+            CREATE TABLE projects(id,name);
+            INSERT INTO projects VALUES('project','Example');
+        """)
+        self.db.execute(
+            "INSERT INTO threads VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                self.tid,
+                "示例分镜",
+                "旧标题",
+                "project",
+                str(home),
+                "user",
+                "account",
+                0,
+                f"rollout-{self.tid}_{self.sid}.jsonl",
+            ),
+        )
+        self.history = self.connect(home / "thread_history_1.sqlite")
+        self.history.executescript("""
+            CREATE TABLE thread_turns(thread_id,turn_id,status,started_at,completed_at,rollout_ordinal);
+            CREATE TABLE thread_items(thread_id,turn_id,item_type,item_json,rollout_ordinal);
+        """)
+        self.history.execute("INSERT INTO thread_turns VALUES(?, 'one', 'interrupted', 1, 2, 1)", (self.tid,))
+        self.history.execute(
+            "INSERT INTO thread_turns VALUES(?, 'two', 'inProgress', 3, NULL, 2)", (self.sid,)
+        )
+        self.history.execute(
+            "INSERT INTO thread_items VALUES(?, 'two', 'commandExecution', 'invalid',1)", (self.sid,)
+        )
+        self.message("校对示例")
+        self.spec = dict(
+            home=home,
+            root=home,
+            principal=account_key("user", "account"),
+            thread=key(self.tid),
+            project=key("project"),
+        )
+        self.adapter = Adapter(self.spec)
+
+    def connect(self, path):
+        db = sqlite3.connect(path, isolation_level=None)
+        self.addCleanup(db.close)
+        return db
+
+    def message(self, text):
+        parts = dict(content=[dict(type="text", text=text)])
+        self.history.execute(
+            "INSERT INTO thread_items VALUES(?, 'two', 'userMessage', ?,2)", (self.sid, json.dumps(parts))
+        )
+
+    def test_segment_and_visible_user_items_only(self):
+        initial = self.adapter.read()
+        self.assertEqual(
+            initial,
+            dict(
+                task=key(self.tid, "two"),
+                previous=key(self.tid, "one"),
+                state="inProgress",
+                messages=("校对示例",),
+            ),
+        )
+        self.message("追加排版")
+        self.assertEqual(self.adapter.read()["messages"], ("校对示例", "追加排版"))
+        self.assertFalse(self.adapter.perform(initial, {}, "suspend", "", lambda: True))
+
+    def test_target_ownership_project_and_ambiguity(self):
+        for k, v in [("root", Path("other")), ("project", "another"), ("principal", "other")]:
+            with self.assertRaises(CodexError):
+                Adapter(self.spec | {k: v}).read()
+        self.adapter.read()
+        self.db.execute(
+            "INSERT INTO threads VALUES(?, '示例分镜', '', 'other', '', 'other', 'other',0,'')",
+            (str(uuid4()),),
+        )
+        with self.assertRaises(CodexError):
+            self.adapter.read()
+        self.db.execute("UPDATE threads SET name='新标题' WHERE id=?", (self.tid,))
+        with self.assertRaises(CodexError):
+            self.adapter.read()
+        self.db.execute("UPDATE threads SET archived=1")
+        with self.assertRaises(CodexError):
+            Adapter(self.spec).read()
+
+    def test_changed_selection_or_revocation_never_opens_link(self):
+        head = self.adapter.read()
+        target = {"code": "target"}
+        with (
+            patch("os.startfile", create=True) as launch,
+            patch.object(self.adapter, "scan", return_value=target),
+        ):
+            self.assertFalse(self.adapter.perform(head, target, "locate", "", lambda: False))
+            self.assertFalse(self.adapter.perform(head, {"code": "ok"}, "locate", "", lambda: True))
+            launch.assert_not_called()
+            self.assertTrue(self.adapter.perform(head, target, "locate", "", lambda: True))
+            launch.assert_called_once_with("codex://threads/" + self.tid)
+
+    def test_pipe_rechecks_lease_before_each_write(self):
+        head = self.adapter.read()
+        child = Mock(
+            stdin=io.BytesIO(),
+            stdout=io.BytesIO(b'{"code":"verify"}\n{"code":"verify"}\n{"code":"uncertain"}\n'),
+        )
+        self.adapter.child = child
+        grant = Mock(side_effect=[True, True, True, False])
+        screen = {"code": "ok", "anchor": "one"}
+        with patch.object(self.adapter, "scan", return_value=screen), self.assertRaises(CodexError):
+            self.adapter.perform(head, screen, "steer", "单行文本", grant)
+        msg, first, last = map(json.loads, child.stdin.getvalue().splitlines())
+        self.assertEqual(msg["text"], "单行文本")
+        self.assertNotIn(self.tid, json.dumps(msg))
+        self.assertEqual((first, last), ({"go": True}, {"go": False}))
+        self.assertEqual(grant.call_count, 4)

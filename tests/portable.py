@@ -171,6 +171,8 @@ def verify():
             exe = target / "Codex-Orbit" / BINARY
             assert exe.read_bytes() == (OUT / BINARY).read_bytes()
             with zipfile.ZipFile(OUT / SOURCEZIP) as project:
+                assert "Codex-Orbit/scripts/DesktopLink.cs" in project.namelist()
+                assert "Codex-Orbit/scripts/desktop.py" in project.namelist()
                 for name in project.namelist():
                     assert not set(Path(name).parts) & {
                         ".codex",
@@ -192,6 +194,7 @@ def verify():
             assert ".codex" not in name
         # Match the static directory, not the separately packaged websockets module.
         normalized = {p.replace("\\", "/") for p in toc}
+        assert "DesktopLink.exe" in normalized
         names = {p for p in normalized if p.startswith("web/")}
         assert any(p.startswith("websockets/") and p.endswith(".pyd") for p in normalized)
         inner = CArchiveReader(str(exe)).open_embedded_archive("PYZ.pyz")
@@ -200,6 +203,8 @@ def verify():
             "server.live_host",
             "server.live_engine",
             "server.native_queue",
+            "server.desktop",
+            "server.desktop_adapter",
         } <= set(inner.toc)
         assert names == {p.relative_to(ROOT).as_posix() for p in STATIC.rglob("*") if p.is_file()}
         smoke(exe, target / "没有历史记录", 0)

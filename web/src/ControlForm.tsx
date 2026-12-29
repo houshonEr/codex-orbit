@@ -221,7 +221,7 @@ export function ControlForm({
         : selected.archived
           ? '原对话已归档，请先在电脑上恢复。'
           : selected.state === 'running' || selected.thread === inUse?.thread
-            ? '此对话正在执行。可在控制页追加指令，其他客户端的活动任务请在原客户端处理。'
+            ? '此对话正在执行。请在控制页核对桌面接管或追加指令等可用操作。'
             : ''
   const text = prompt.trim() + (box ? '\n\n' + describe(box) : '')
   const imageError = image && !snapshot ? '原快照已不可用，请重新选择。' : ''

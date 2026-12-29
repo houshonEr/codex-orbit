@@ -84,7 +84,24 @@ export type LiveStatus = {
   nativeAllowed: boolean
   messages: NativeMessage[]
 }
+export type DesktopStatus = {
+  supported: boolean
+  selectable: boolean
+  mobile: boolean
+  state: 'off' | 'checking' | 'ready' | 'blocked' | 'sending' | 'paused' | 'ended'
+  task: string
+  token: string
+  note: string
+  capabilities: ('steer' | 'suspend' | 'recover' | 'approve' | 'locate')[]
+  approval?: { id: string; detail: string } | null
+  receipt?: {
+    state: 'pending' | 'confirmed' | 'uncertain' | 'failed'
+    text: string
+    created: number
+  }
+}
 export type Status = {
+  desktop?: DesktopStatus
   live?: LiveStatus
   project: string
   local: boolean
@@ -179,7 +196,14 @@ export function useControl(
         callbacks.current.onChange()
         const old = last.jobs.find(active)
         const current = data.jobs.find(active)
-        if (old?.id !== current?.id || current?.thread !== old?.thread) void callbacks.current.refresh()
+        if (
+          old?.id !== current?.id ||
+          current?.thread !== old?.thread ||
+          last.desktop?.task !== data.desktop?.task ||
+          (last.desktop?.state !== data.desktop?.state &&
+            ['paused', 'ended'].includes(data.desktop?.state || ''))
+        )
+          void callbacks.current.refresh()
       }
     },
     [project, local, scope],
@@ -224,6 +248,7 @@ export function useControl(
   }, [read])
   const running =
     status?.jobs.some(active) ||
+    (status?.desktop && !['off', 'ended'].includes(status.desktop.state)) ||
     status?.live?.host === 'online' ||
     status?.live?.host === 'starting' ||
     status?.live?.messages?.some((m) => ['checking', 'removing', 'sending'].includes(m.state))
@@ -282,6 +307,7 @@ export function useControl(
   }
   return {
     status,
+    desktop: status?.desktop?.state !== 'off' ? status?.desktop : undefined,
     enabled,
     busy,
     notice,

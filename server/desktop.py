@@ -1,0 +1,365 @@
+"""One visible desktop conversation, bound to one local confirmation and phone lease."""
+
+from __future__ import annotations
+
+import secrets
+import threading
+import time
+from contextlib import suppress
+
+from .codex import CodexError
+from .control_target import live_target
+from .desktop_adapter import Adapter, available
+from .live_host import _bound
+from .relay import ms
+from .text import clean
+
+OPS = {
+    "desktop/allow": {"allowed", "device", "until", "confirm"},
+    "desktop/connect": {"task", "device", "until", "confirm"},
+    "desktop/disconnect": {"task", "confirm"},
+    "desktop/locate": {"task", "token", "confirm"},
+    "desktop/steer": {"task", "token", "text", "confirm"},
+    "desktop/suspend": {"task", "token", "confirm"},
+    "desktop/recover": {"task", "token", "text", "confirm"},
+    "desktop/decide": {"task", "token", "request", "decision", "confirm"},
+}
+PC_ONLY = {"desktop/allow"}
+RIGHT = {
+    "locate": "execute",
+    "steer": "execute",
+    "suspend": "interrupt",
+    "recover": "execute",
+    "approve": "approve",
+}
+LABEL = {
+    "locate": "定位桌面对话",
+    "steer": "向桌面追加指令",
+    "suspend": "停止桌面当前轮次",
+    "recover": "在桌面恢复任务",
+    "accept": "桌面审批 · 仅本次允许",
+    "decline": "桌面审批 · 拒绝",
+}
+NOTES = {
+    "locked": "请解锁电脑，并保持应用窗口可见。",
+    "window": "请保持一个可见的 Codex 桌面主窗口，取消最小化。",
+    "target": "桌面没有选中目标对话。请打开原对话并让它在侧栏可见。",
+    "changed": "窗口或对话已改变。请在电脑重新连接。",
+    "draft": "电脑输入框已有内容或附件。请先在电脑核对，星轨不会覆盖草稿。",
+    "approval": "无法完整核对这张审批卡，请在桌面应用或已配对的 ChatGPT 中处理。",
+    "controls": "未识别到匹配本轮的桌面控件，请在原窗口检查。",
+    "unavailable": "暂时无法核验桌面对话、项目或轮次。请检查是否有重名对话、窗口被遮挡或版本不兼容。",
+    "stale": "该轮次已经结束或有新的轮次。请断开后重新选择。",
+}
+VERIFY = {
+    "locate": "已在桌面核对原对话。",
+    "steer": "已在原轮次核对追加内容。",
+    "suspend": "电脑已确认本轮中断，已有文件改动保留。",
+    "recover": "已在原对话核对恢复指令和新轮次。",
+}
+UNCERTAIN = "未能确认执行结果，请核对桌面、草稿及原生队列。避免重复提交。"
+
+
+class Desktop:
+    """Access and state updates run under Control.lock. UIA and history reads never do."""
+
+    def __init__(self, control):
+        self.control = control
+        self.supported = available()
+        self.selectable = None
+        self.session = None
+        self.worker = None
+        self.mutex = threading.Lock()
+
+    def reset(self):
+        self.selectable = None
+        self.disconnect()
+
+    def disconnect(self):
+        if self.session:
+            self.session.wake.set()
+        self.session = None
+
+    def bound(self, project):
+        return self.session if self.session and self.session.spec["project"] == project else None
+
+    def status(self, project, lease, mobile):
+        row = self.bound(project)
+        selectable = bool(lease and self.selectable is lease)
+        if not row or not lease or row.lease is not lease:
+            return dict(
+                supported=self.supported,
+                state="off",
+                mobile=False,
+                selectable=selectable,
+                task="",
+                token="",
+                capabilities=[],
+                note="请先断开其他项目中的桌面连接。" if self.session and not mobile else "",
+            )
+        return row.status() | dict(mobile=row.mobile, selectable=selectable)
+
+    def mutate(self, op, fields, actor, scope, view):
+        c = self.control
+        pid, task = fields["project"], fields.get("task")
+        row = self.bound(pid)
+        target = c.lease
+        if op in ("desktop/connect", "desktop/allow"):
+            if not self.supported:
+                raise ValueError("此版本未安装 Windows 桌面连接组件。")
+            if (
+                not target
+                or actor
+                and (self.selectable is not actor or op != "desktop/connect")
+                or target.project != pid
+                or fields["device"] != ("" if actor else target.grant.device)
+                or type(fields["until"]) is not int
+                or fields["until"] != target.until
+            ):
+                raise CodexError("stale")
+            if op == "desktop/allow":
+                if "execute" not in target.rights:
+                    raise ValueError("手机选取桌面任务需要执行权限。")
+                self.selectable = target if fields["allowed"] else None
+                if row and row.mobile and not self.selectable:
+                    self.disconnect()
+                c._log(pid, "允许手机选择桌面任务" if self.selectable else "关闭手机选择桌面任务")
+                return
+            if (
+                self.session
+                or pid in c.active
+                or any(j.project == pid for j in c.queue)
+                or task in c.links.tasks
+            ):
+                raise CodexError("busy")
+            spec = live_target(c.app, scope, view, pid, task)
+            if not c._valid(spec, target):
+                raise CodexError("changed")
+            self.session = row = Binding(self, spec, target)
+            row.mobile = bool(actor)
+            self.worker = threading.Thread(target=row.run, name="orbit-desktop", daemon=True)
+            try:
+                self.worker.start()
+            except RuntimeError:
+                self.reset()
+                raise CodexError("failed") from None
+            c._log(pid, "连接指定桌面对话", bool(actor))
+            return
+        if not row or row.task != task or target is not row.lease:
+            raise CodexError("stale")
+        if op == "desktop/disconnect":
+            if actor and (self.selectable is not actor or not row.mobile):
+                raise CodexError("stale")
+            self.disconnect()
+            c._log(pid, "断开桌面对话", bool(actor))
+            return
+        kind = op.split("/")[1]
+        name = "approve" if kind == "decide" else kind
+        data = row.status()
+        if (
+            not fields["token"]
+            or data["token"] != fields["token"]
+            or name not in data["capabilities"]
+            or not row.valid()
+            or row.action
+        ):
+            raise CodexError("stale")
+        if name == "approve":
+            kind = fields["decision"]
+            if kind not in ("accept", "decline") or fields["request"] != data["approval"]["id"]:
+                raise CodexError("stale")
+        row.action = (kind, fields.get("text", ""), row.head, row.screen)
+        row.publish("sending", "正在重新核对桌面控件和最新轮次。")
+        row.receipt = dict(state="pending", text="等待电脑确认。", created=ms())
+        row.wake.set()
+        c._log(pid, LABEL[kind], bool(actor))
+
+
+class Binding:
+    def __init__(self, service, spec, lease):
+        self.service, self.spec, self.lease = service, spec, lease
+        self.c = service.control
+        self.task = spec["task"]
+        self.mobile = False
+        self.wake = threading.Event()
+        self.action = self.head = self.screen = self.receipt = None
+        self.mark = self.anchor = self.handled = None
+        self.stamp = 0
+        self.publish("checking", "正在确认电脑上选中的对话。")
+
+    def valid(self):
+        with self.c.lock:
+            return self.service.session is self and self.c._valid(self.spec, self.lease) and _bound(self.spec)
+
+    def status(self):
+        if self.data["capabilities"] and time.monotonic() - self.stamp > 9:
+            return dict(
+                self.data,
+                state="checking",
+                capabilities=[],
+                token="",
+                note="正在更新桌面状态。",
+                approval=None,
+            )
+        return self.data | ({"receipt": self.receipt} if self.receipt else {})
+
+    def publish(self, state, note, head=None, screen=None, caps=()):
+        self.head, self.screen = head, screen
+        caps = [cap for cap in caps if RIGHT[cap] in self.lease.rights]
+        mark = (
+            state,
+            self.task,
+            tuple(caps),
+            (screen or {}).get("anchor"),
+            (screen or {}).get("request"),
+            (screen or {}).get("approval"),
+            (head or {}).get("messages"),
+        )
+        if self.mark != mark or time.monotonic() - self.stamp > 9:
+            self.token = secrets.token_hex(16)
+            self.mark = mark
+        self.stamp = time.monotonic()
+        self.data = dict(
+            supported=True, state=state, task=self.task, note=note, token=self.token, capabilities=caps
+        )
+        if "approve" in caps:
+            self.data["approval"] = dict(id=self.token, detail=screen["approval"])
+
+    def update(self, head, screen):
+        if not head or head["task"] != self.task or head["state"] not in ("inProgress", "interrupted"):
+            self.publish("ended", NOTES["stale"])
+            return
+        if not screen or screen["code"] != "ok":
+            code = screen["code"] if screen else "unavailable"
+            self.publish(
+                "blocked",
+                NOTES.get(code, NOTES["unavailable"]),
+                head,
+                screen,
+                ["locate"] if code == "target" else [],
+            )
+            return
+        if not screen.get("anchor") or self.anchor and self.anchor != screen["anchor"]:
+            self.publish("blocked", NOTES["changed"])
+            return
+        self.anchor = screen["anchor"]
+        if head["state"] == "interrupted":
+            if not screen.get("recover"):
+                self.publish("blocked", NOTES["controls"])
+                return
+            self.publish("paused", "原轮次已中断，恢复将在桌面原对话开启下一轮。", head, screen, ["recover"])
+            return
+        if screen.get("approval"):
+            detail = screen["approval"]
+            if (
+                len(detail) > 3500
+                or not detail.strip()
+                or clean(detail) != detail
+                or not screen.get("request")
+                or screen["request"] == self.handled
+                or any(
+                    ord(ch) < 32
+                    and ch not in "\n\t"
+                    or 0x202A <= ord(ch) <= 0x202E
+                    or 0x2066 <= ord(ch) <= 0x2069
+                    for ch in detail
+                )
+            ):
+                self.publish("blocked", NOTES["approval"])
+                return
+            self.publish("ready", "桌面正在等待一次性审批。", head, screen, ["approve"])
+            return
+        caps = [k for k in ("steer", "suspend") if screen.get(k)]
+        if not caps:
+            self.publish("blocked", NOTES["controls"])
+        else:
+            self.publish("ready", "当前桌面对话已核对，操作沿用桌面权限。", head, screen, caps)
+
+    def _verify(self, adapter, kind, text, before, screen):
+        """Only acknowledge an observed effect, never infer delivery from a successful UI invocation."""
+        deadline = time.monotonic() + 9
+        while self.valid() and time.monotonic() < deadline:
+            head = adapter.read()
+            same = head["task"] == before["task"]
+            if kind == "steer" and same and head["messages"][len(before["messages"]) :] == (text,):
+                return head
+            if kind == "suspend" and same and head["state"] == "interrupted":
+                return head
+            if (
+                kind == "recover"
+                and not same
+                and head["messages"] == (text,)
+                and head.get("previous", before["task"]) == before["task"]
+            ):
+                return head
+            if not same and kind != "recover":
+                return None
+            if kind in ("locate", "accept", "decline"):
+                after = adapter.scan(head)
+                if after["code"] == "ok" and (not self.anchor or self.anchor == after["anchor"]):
+                    if kind == "locate" or after.get("request") != screen.get("request"):
+                        return head
+            self.wake.wait(0.35)
+        return None
+
+    def _send(self, adapter, action):
+        kind, text, before, screen = action
+        outcome, message = "uncertain", UNCERTAIN
+        updated = None
+        try:
+            if self.valid() and adapter.perform(before, screen, kind, text, self.valid):
+                if kind in ("accept", "decline"):
+                    self.handled = screen["request"]
+                updated = self._verify(adapter, kind, text, before, screen)
+                if updated:
+                    outcome = "confirmed"
+                    message = VERIFY.get(kind, "已点击所选选项，原审批卡已消失。请核对执行结果。")
+            else:
+                outcome, message = "failed", "未发送。对话、授权或控件已变化，请核对电脑。"
+        except Exception:
+            pass  # An interrupted UI call must never be retried automatically.
+        with self.c.lock:
+            if self.service.session is self:
+                if updated and kind == "recover":
+                    self.task = updated["task"]
+                self.receipt = dict(state=outcome, text=message, created=ms())
+                self.action = None
+                self.publish("checking", "正在读取桌面最新状态。")
+                self.c._log(self.spec["project"], LABEL[kind] + " · " + message)
+
+    def run(self):
+        adapter = None
+        # Rebinding must not overlap a previous window operation still winding down.
+        with self.service.mutex:
+            try:
+                while self.valid():
+                    with self.c.lock:
+                        self.wake.clear()
+                        todo = self.action
+                    if todo:
+                        self._send(adapter, todo)
+                        continue
+                    try:
+                        if adapter is None:
+                            adapter = Adapter(self.spec)
+                        head = adapter.read()
+                        screen = adapter.scan(head) if head["task"] == self.task else None
+                        if not self.valid():
+                            break
+                        with self.c.lock:
+                            if not self.action:
+                                self.update(head, screen)
+                                if self.data["state"] == "ended":
+                                    break
+                    except Exception:
+                        with self.c.lock:
+                            if not self.action:
+                                self.publish("blocked", NOTES["unavailable"])
+                    self.wake.wait(2)
+            finally:
+                if adapter:
+                    with suppress(Exception):
+                        adapter.close()
+                with self.c.lock:
+                    if self.service.session is self and self.data["state"] != "ended":
+                        self.service.disconnect()

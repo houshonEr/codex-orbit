@@ -44,7 +44,7 @@ export function TerminalCard({ gate, project }: ToolProps) {
   const { status, busy, clear, act } = gate
   const { live, local } = status
   const [dialog, select] = useState<'start' | 'close'>()
-  if (!live || !local) return null
+  if (!live || !local || (gate.desktop && live.host === 'off')) return null
   const { host, supported, note } = live
   const running = Object.keys(live.tasks).length > 0 || status.jobs.some(active)
   const start = dialog === 'start'
@@ -183,6 +183,7 @@ export function MessagePermission({ gate }: { gate: Gate }) {
   const allow = intent?.allow
   if (!status.live || !enabled || !status.rights.includes('execute')) return null
   const granted = status.live.nativeAllowed
+  if (gate.desktop && !granted) return null
   if (!status.local)
     return granted ? (
       <div className="ct-pills">

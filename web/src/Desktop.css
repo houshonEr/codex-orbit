@@ -1,0 +1,123 @@
+/* A single Windows conversation is bound to the current device grant. */
+.dt-start {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  border-color: var(--ct-forest);
+  background: linear-gradient(106deg, var(--soft-green), var(--card) 88%);
+}
+.dt-symbol {
+  color: var(--teal);
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border: 1px solid var(--ct-forest);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 3px 0 var(--ct-forest);
+}
+.ct-page .dt-start button.primary {
+  min-height: 42px;
+}
+.dt-card h2 svg,
+.dt-device .ct-line {
+  color: var(--teal);
+}
+.dt-card[data-waiting='true'] h2 svg,
+.dt-card[data-desktop='paused'] .ct-stage {
+  color: var(--ct-signal);
+}
+.dt-card[data-desktop='ended'] .ct-stage {
+  color: var(--muted);
+}
+.dt-card .ct-pending h3 {
+  font-size: 15px;
+}
+.dt-heading {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.dt-device {
+  padding: 13px;
+  background: var(--soft-green);
+  border: 1px solid var(--ct-forest);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.dt-receipt {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--teal);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.dt-receipt[data-receipt='failed'],
+.dt-receipt[data-receipt='uncertain'] {
+  color: var(--ct-signal);
+  background: var(--ct-wash);
+}
+.dt-receipt svg {
+  align-self: start;
+  margin-top: 3px;
+}
+.dt-receipt time {
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+.dt-foot,
+.dt-alt {
+  padding-top: 6px;
+  border-top: 1px dashed var(--ct-forest);
+}
+.dt-foot {
+  margin-bottom: -6px;
+}
+.dt-alt {
+  padding-top: 12px;
+  display: grid;
+  gap: 6px;
+}
+.dt-alt a {
+  min-height: 36px;
+}
+@container command (max-width: 645px) {
+  .dt-start {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .dt-start .primary {
+    grid-column: 1/-1;
+  }
+  .dt-symbol {
+    width: 42px;
+    height: 42px;
+  }
+  .ct-page .dt-actions > button {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+}
+@container command (max-width: 475px) {
+  .dt-actions > button {
+    flex: 1 1 auto;
+  }
+  .dt-card h3 {
+    font-size: 16px;
+  }
+  .dt-card .ct-stage {
+    font-size: 13px;
+  }
+  .dt-receipt {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 3px;
+  }
+  .dt-receipt time {
+    grid-column: 2;
+  }
+}

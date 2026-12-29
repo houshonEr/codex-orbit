@@ -14,6 +14,7 @@ from .accounts import credential_revision
 from .codex import CodexError
 from .control_engine import ControlEngine
 from .control_target import _target, live_target, prepare, project_identity, validate
+from .desktop import OPS, PC_ONLY, Desktop
 from .live import HOST_ERRORS, LOCAL, OPERATIONS, Links
 from .media import key
 from .relay import MESSAGES as RELAY_MESSAGES
@@ -48,6 +49,7 @@ TASK = {
     "send": {"ticket", "confirm"},
 }
 ACTIONS = {
+    **OPS,
     **OPERATIONS,
     "pause": {"paused"},
     "move": {"id", "direction"},
@@ -167,6 +169,7 @@ class Control:
         self.lease: Lease | None = None
         self.devices = []
         self.links = Links(self)
+        self.desktop = Desktop(self)
         self.checkpoints = {}
         self.drafts: dict[str, Draft] = {}
         self.receipts: dict[tuple[str, str], str] = {}
@@ -225,6 +228,7 @@ class Control:
         if not lease:
             return
         self.lease = None
+        self.desktop.reset()
         self.links.allowed = None
         self._log(lease.project, "结束手机控制")
         self.receipts = {k: v for k, v in self.receipts.items() if k[0] != lease.channel}
@@ -247,6 +251,7 @@ class Control:
         owner = scope.principal if scope and not self.closed and not self.app.stopping.is_set() else ""
         if self.owner != owner:
             self.owner, self.channel = owner, _token()
+            self.desktop.reset()
             self.links.reset()
             self.checkpoints.clear()
             self.lease = None
@@ -323,6 +328,8 @@ class Control:
             self._sync(None)
             workers = [j.worker for j in self.active.values()]
         monitor = getattr(self.links, "worker", None)
+        if self.desktop.worker:
+            self.desktop.worker.join(timeout=3)
         if monitor:
             monitor.join(timeout=28)
         deadline = time.monotonic() + 4
@@ -480,16 +487,21 @@ class Control:
                 else {}
             )
             attention = [t for t, state in pending.items() if state in ("input", "approval")]
+            desktop = self.desktop.bound(pid)
+            linked = desktop and desktop.status()["state"] in ("ready", "sending")
+            if linked and desktop.status().get("approval"):
+                attention.insert(0, desktop.task)
             row = dict(
                 project=pid,
                 enabled=bool(lease),
-                running=int(bool(active) and not waiting),
+                running=int(bool(active) and not waiting or bool(linked) and not attention),
                 waiting=int(waiting) + len(attention),
                 available=len(pending),
                 inspect=("" if waiting else next(iter(attention), next(iter(pending), ""))),
                 queued=queued,
                 paused=pid in self.paused,
-                activeThread=item.get("thread", ""),
+                desktop=bool(desktop),
+                activeThread=desktop.spec["thread"] if desktop else item.get("thread", ""),
                 canExecute=not grant or "execute" in lease.rights,
             )
             row["rev"] = key(json.dumps(row), item.get("id", ""), str(item.get("updated", "")))
@@ -527,6 +539,7 @@ class Control:
             rights=sorted(lease.rights) if lease else [],
             channel=self.channel if not grant else lease.channel if lease else "",
             paused=bool(permitted and project in self.paused),
+            desktop=self.desktop.status(project, lease, bool(grant)),
             live=self.links.data(project, view, permitted, lease, bool(grant)),
             jobs=jobs,
             log=log,
@@ -593,6 +606,7 @@ class Control:
             and (
                 grant.principal != scope.principal
                 or op in ("enable", "disable")
+                or op in PC_ONLY
                 or op in LOCAL
                 or not self.app.remote.valid_grant(grant)
             )
@@ -611,7 +625,9 @@ class Control:
         if grant and not lease or fields["channel"] != (lease.channel if lease else self.channel):
             raise RemoteDenied()
         if lease and op != "attach":
-            if op == "respond":
+            if op in OPS:
+                right = {"desktop/suspend": "interrupt", "desktop/decide": "approve"}.get(op, "execute")
+            elif op == "respond":
                 right = "execute" if fields["decision"] == "answer" else "approve"
             else:
                 right = (
@@ -852,7 +868,30 @@ class Control:
             if signature != previous:
                 raise ValueError("该操作编号已用于另一项请求，请核对最新记录。")
             return
-        if op.startswith("terminal/"):
+        if op in OPS:
+            if "text" in fields:
+                text = _input(fields["text"])
+                if (
+                    len(text) > 500
+                    or len(text.splitlines()) > 1
+                    or text.startswith("/")
+                    or any(
+                        ord(ch) < 32 or 0x202A <= ord(ch) <= 0x202E or 0x2066 <= ord(ch) <= 0x2069
+                        for ch in text
+                    )
+                ):
+                    raise ValueError("请输入 500 字以内的单行普通文字。")
+                fields = dict(fields, text=text)
+            self.desktop.mutate(op, fields, lease, scope, view)
+        elif self.desktop.bound(fields["project"]) and op in (
+            "attach",
+            "recover",
+            "send",
+            "native/add",
+            "terminal/start",
+        ):
+            raise ValueError("本项目已连接桌面对话，请先在电脑断开。")
+        elif op.startswith("terminal/"):
             self.links.terminal(op, _target(self.app, scope, view, fields["project"], "new", ""))
         elif op.startswith("native/"):
             if op == "native/add":
@@ -890,7 +929,7 @@ class Control:
         candidate = self._candidate(scope, fields, devices, view, cap) if op == "enable" else None
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
-        if (op in ("enable", "send", "pause") or op in OPERATIONS) and current():
+        if (op in ("enable", "send", "pause") or op in OPERATIONS or op in OPS) and current():
             # Another tab may have removed the proposed snapshot or switched the project root.
             view = self.app.board.account(scope)
         with self.lock:

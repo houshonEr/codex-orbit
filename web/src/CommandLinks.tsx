@@ -18,6 +18,7 @@ type Summary = {
   project: string
   enabled: boolean
   canExecute: boolean
+  desktop?: boolean
   activeThread: string
   inspect?: string
   available?: number
@@ -36,7 +37,12 @@ export function useCommands(project = '') {
     open: route?.open,
     board: route?.board,
     status,
-    canSend: !!route?.open && !!project && project !== 'unassigned' && !!(route.local || status?.canExecute),
+    canSend:
+      !!route?.open &&
+      !!project &&
+      project !== 'unassigned' &&
+      !status?.desktop &&
+      !!(route.local || status?.canExecute),
   }
 }
 export function useCommandSummary(allowed: boolean, auto: boolean) {
@@ -110,6 +116,7 @@ export function CommandStrip() {
     active &&
     [
       active.waiting > 0 && active.waiting + ' 项待确认',
+      active.desktop && '桌面接管',
       !active.waiting && !!active.available && active.available + ' 项可接入',
       active.running > 0 && active.running + ' 项执行中',
       active.queued > 0 && active.queued + ' 项排队',
@@ -118,7 +125,7 @@ export function CommandStrip() {
       .filter(Boolean)
       .join(' · ')
   const Icon = count ? ShieldCheck : active?.paused ? CirclePause : Radio
-  const create = local || active?.canExecute
+  const create = !active?.desktop && (local || active?.canExecute)
   const inspect = () => open({ project: active?.project, task: active?.inspect, inspect: !!active?.inspect })
   return (
     <section className={'command-strip' + (count ? ' awaiting' : '')} aria-label="电脑控制">
@@ -140,7 +147,9 @@ export function CommandStrip() {
       <button
         className={'command-launch ' + (count || create ? 'primary' : 'secondary')}
         onClick={() =>
-          count ? inspect() : open({ project: active?.project, compose: !!create, mode: 'new' })
+          count || active?.desktop
+            ? inspect()
+            : open({ project: active?.project, compose: !!create, mode: 'new' })
         }
       >
         {count ? (
@@ -150,7 +159,7 @@ export function CommandStrip() {
         ) : (
           <SlidersHorizontal size={16} />
         )}
-        {count ? '待确认 ' + count : create ? '新建任务' : '控制设置'}
+        {count ? '待确认 ' + count : active?.desktop ? '查看接管' : create ? '新建任务' : '控制设置'}
       </button>
     </section>
   )

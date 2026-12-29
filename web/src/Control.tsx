@@ -53,8 +53,9 @@ import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ControlForm } from './ControlForm'
 import { CommandContext } from './CommandLinks'
 import './control.css'
-import { LiveTasks, OfficialGuide } from './LiveTasks'
+import { LiveTasks } from './LiveTasks'
 import { TerminalCard, MessagePermission, ResumePoint } from './LiveTools'
+import { DesktopCard, DesktopPermission, OfficialGuide } from './Desktop'
 
 export type { ControlSeed } from './controlState'
 
@@ -122,9 +123,9 @@ function ControlProject(props: Current) {
 }
 
 function Console({ gate, project, board, actions, seed, local, choose }: Current & { gate: Gate }) {
-  const { enabled, status, busy, notice, error, clear, can, time } = gate
+  const { enabled, status, busy, notice, error, clear, can, time, desktop } = gate
   const [form, compose] = useState<ControlSeed | undefined>(() =>
-    seed.compose && can('execute') && !notice && !error ? seed : undefined,
+    seed.compose && !desktop && can('execute') && !notice && !error ? seed : undefined,
   )
   const route = useContext(CommandContext)
   const linked = route?.projects.find((p) => p.enabled && p.project !== project.id)?.project
@@ -137,14 +138,15 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
   const live = status.jobs.find(active)
   const queue = status.jobs.filter((j) => j.state === 'queued')
   const latest = status.jobs.filter((j) => !active(j) && j.state !== 'queued')
-  const point = !live ? latest.find((job) => job.state === 'paused' && !job.recovered) : undefined
+  const point = !live && !desktop ? latest.find((job) => job.state === 'paused' && !job.recovered) : undefined
   const history = latest.filter((j) => j !== point)
   const others = threads.filter((t) => t.state === 'running' && !t.archived && t.thread !== live?.thread)
+  const desktopTask = desktop && board.tasks.find((t) => t.project === project.id && t.id === desktop.task)
   const external = (
     <LiveTasks
       gate={gate}
       project={project}
-      tasks={others}
+      tasks={others.filter((t) => t.id !== desktop?.task)}
       inspect={seed.inspect ? seed.task : undefined}
       actions={actions}
     />
@@ -163,7 +165,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
     grant(true)
   }
   const permitted = local || enabled
-  const side = <AccessCard gate={gate} grant={manage} choose={choose} />
+  const side = <AccessCard gate={gate} project={project} grant={manage} choose={choose} />
   const source = (job: Job) => (job.thread ? threads.find((t) => t.thread === job.thread) : undefined)
   const decisions = decision && (
     <DecisionSheet
@@ -200,7 +202,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
               手机授权
             </button>
           )}
-          {can('execute') && (
+          {!desktop && can('execute') && (
             <button className="primary" onClick={() => open()} disabled={busy}>
               <Plus size={17} />
               新建任务
@@ -271,7 +273,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
           </Empty>
           <div className="lv-locked-info">
             <p className="ct-note">
-              对于独立运行的桌面任务，可在手机的 ChatGPT 应用中连接电脑，核对可用操作。
+              桌面任务需要在电脑上确认连接，或另行开启「允许手机选任务」。也可用 ChatGPT 手机应用配对。
             </p>
             <OfficialGuide />
           </div>
@@ -298,6 +300,14 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
           )}
           <div className="ct-grid">
             <div className="ct-stack ct-main">
+              <DesktopCard
+                gate={gate}
+                project={project}
+                task={desktopTask}
+                candidates={others.filter((t) => !status.live?.tasks[t.id])}
+                actions={actions}
+                grant={manage}
+              />
               {live ? (
                 <Active
                   key={live.id}
@@ -319,7 +329,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
                     open={open}
                   />
                 </section>
-              ) : !others.length || status.paused || queue.length > 0 ? (
+              ) : (!others.length && !desktop) || status.paused || queue.length > 0 ? (
                 <section className="ct-panel ct-ready">
                   <div className="ct-radar">
                     <Radio size={26} />
@@ -336,7 +346,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
                             : '在这台电脑的 Codex 中执行任务，或从已有对话继续。'}
                     </p>
                   </div>
-                  {can('execute') && !status.paused && !queue.length && (
+                  {!desktop && can('execute') && !status.paused && !queue.length && (
                     <button className="secondary" onClick={() => open({ mode: 'resume' })}>
                       <MessageSquarePlus size={15} />
                       继续对话
@@ -345,38 +355,40 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
                 </section>
               ) : null}
               {external}
-              <Queue jobs={queue} gate={gate} submit={submit} />
-              <section className="ct-panel ct-history">
-                <div className="ct-between">
-                  <h2>
-                    <History size={18} />
-                    最近任务
-                  </h2>
-                  <span className="ct-muted">本次运行</span>
-                </div>
-                {!history.length && (
-                  <p className="ct-note">
-                    任务结束后在这里核对结果。已同步的 Codex 对话可在项目时间轴中回看。
-                  </p>
-                )}
-                {history.slice(0, limit).map((job) => (
-                  <Result
-                    key={job.id}
-                    project={project}
-                    job={job}
-                    task={source(job)}
-                    gate={gate}
-                    open={open}
-                    actions={actions}
-                  />
-                ))}
-                {history.length > limit && (
-                  <button className="text-link" onClick={() => more(limit + 5)}>
-                    查看更多
-                    <ChevronDown size={15} />
-                  </button>
-                )}
-              </section>
+              {(!desktop || !!queue.length) && <Queue jobs={queue} gate={gate} submit={submit} />}
+              {(!desktop || !!history.length) && (
+                <section className="ct-panel ct-history">
+                  <div className="ct-between">
+                    <h2>
+                      <History size={18} />
+                      最近任务
+                    </h2>
+                    <span className="ct-muted">本次运行</span>
+                  </div>
+                  {!history.length && (
+                    <p className="ct-note">
+                      任务结束后在这里核对结果。已同步的 Codex 对话可在项目时间轴中回看。
+                    </p>
+                  )}
+                  {history.slice(0, limit).map((job) => (
+                    <Result
+                      key={job.id}
+                      project={project}
+                      job={job}
+                      task={source(job)}
+                      gate={gate}
+                      open={open}
+                      actions={actions}
+                    />
+                  ))}
+                  {history.length > limit && (
+                    <button className="text-link" onClick={() => more(limit + 5)}>
+                      查看更多
+                      <ChevronDown size={15} />
+                    </button>
+                  )}
+                </section>
+              )}
             </div>
             <aside className="ct-stack ct-rail">
               {side}
@@ -413,11 +425,11 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
               </section>
               <p className="ct-note ct-about">
                 <LockKeyhole size={15} />
-                星轨与共享终端支持本轮控制。独立客户端的审批请在原端或官方手机应用处理。重启会清空星轨队列、暂停点和操作记录。
+                桌面接管仅对电脑确认的对话生效。无法核对的审批请回原窗口处理。重启会清空星轨队列、暂停点和操作记录。
               </p>
             </aside>
           </div>
-          {form && can('execute') && (
+          {form && !desktop && can('execute') && (
             <ControlForm
               gate={gate}
               project={project}
@@ -447,10 +459,12 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
 
 function AccessCard({
   gate,
+  project,
   grant,
   choose,
 }: {
   gate: Gate
+  project: Project
   grant: () => void
   choose: (id: string) => void
 }) {
@@ -489,6 +503,11 @@ function AccessCard({
               管理授权
             </button>
           )}
+          <DesktopPermission
+            gate={gate}
+            project={project}
+            key={'desktop:' + status.device + ':' + status.until}
+          />
           <MessagePermission gate={gate} key={status.device + ':' + status.until} />
         </>
       ) : status.other ? (
@@ -680,7 +699,7 @@ function AccessSheet({
             MCP 也可能生效。
           </div>
           <p className="ct-note">
-            到期或撤销后，手机发起的星轨执行会请求中断，排队任务会取消。电脑发起的任务保持运行。下一轮留言需单独授权。
+            到期或撤销后，手机发起的星轨执行会请求中断，排队任务会取消。桌面任务保持运行。桌面接管、允许手机选任务和下一轮留言都需在电脑另行确认。
           </p>
         </>
       )}
@@ -1055,7 +1074,7 @@ function Result({
           <p className="ct-preview">{job.prompt}</p>
           {job.text && <p className="ct-output">{job.text}</p>}
           {stopped && <p className="ct-note">中断保留已产生的更改。请核对进展，在原对话中另起一轮继续。</p>}
-          {paused && !job.recovered && (
+          {!gate.desktop && paused && !job.recovered && (
             <p className="ct-note">
               {job.recoverable
                 ? gate.can('execute')
@@ -1065,14 +1084,15 @@ function Result({
             </p>
           )}
           <div className="ct-line">
-            {paused && <ResumePoint job={job} gate={gate} project={project} />}
+            {!gate.desktop && paused && <ResumePoint job={job} gate={gate} project={project} />}
             {task && (
               <button className="text-link" onClick={() => actions.open(task)}>
                 查看原对话
                 <ArrowUpRight size={14} />
               </button>
             )}
-            {gate.can('execute') &&
+            {!gate.desktop &&
+              gate.can('execute') &&
               !(paused && !job.recovered && job.recoverable) &&
               (task ? (
                 <>
