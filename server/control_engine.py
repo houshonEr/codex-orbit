@@ -249,7 +249,7 @@ def _refuse(proc, method, mid, params):
         proc.send({"id": mid, "error": {"code": -32601, "message": "Unsupported in Orbit"}})
 
 
-def _safe_thread(thread, root, project, *, loaded=False, legacy=False):
+def _safe_thread(thread, root, project, *, loaded=False, legacy=False, active=False):
     if (
         not _same(thread.get("cwd"), root)
         or (thread.get("projectId") != project and not (legacy and thread.get("projectId") is None))
@@ -263,7 +263,9 @@ def _safe_thread(thread, root, project, *, loaded=False, legacy=False):
     ):
         raise CodexError("target")
     status = (thread.get("status") or {}).get("type")
-    if status not in (("idle",) if loaded else ("notLoaded", "idle")):
+    if active and (not loaded or status != "active"):
+        raise CodexError("foreign")
+    if not active and status not in (("idle",) if loaded else ("notLoaded", "idle")):
         raise CodexError("foreign")
     if loaded:
         environments = thread.get("environments")
@@ -347,6 +349,7 @@ class ControlEngine:
         self._final = ""
         self._received_end = False
         self._verified = False
+        self._observer = False
 
     def interrupt(self):
         with self._lock:
@@ -404,6 +407,8 @@ class ControlEngine:
             "account/read",
             "project/list",
             "thread/list",
+            "thread/loaded/list",
+            "thread/read",
             "thread/turns/list",
             "thread/start",
             "thread/resume",
@@ -426,7 +431,7 @@ class ControlEngine:
                 if event["method"] == "account/updated":
                     if self._verified:
                         raise CodexError("changed")
-                elif self._submitted:
+                elif self._submitted or self._observer:
                     if len(self._early) >= 64:
                         raise CodexError("detached")
                     self._early.append(event)
@@ -612,7 +617,7 @@ class ControlEngine:
         self._turn = _text(turn["id"], 160)
         with self._lock:
             self._active = True
-        self._emit("running", {})
+        self._emit("running", {"task": key(self._thread, self._turn)})
 
     def _show_next(self):
         if self._current or self._stop.is_set() or not self._pending:
@@ -658,12 +663,16 @@ class ControlEngine:
             or not params.get("itemId")
             or len(self._pending) >= 12
         ):
-            _refuse(self.proc, method, mid, params)
+            if not self._observer:
+                _refuse(self.proc, method, mid, params)
             return
         try:
             changes = self._changes.get(params["itemId"])
             pages = _pages(method, params, self.root, self.spec["write"], changes)
         except (KeyError, ValueError, TypeError, OSError, RuntimeError):
+            if self._observer:
+                self._emit("progress", {"text": "本次操作无法在手机完整核对，请在原终端处理。"})
+                return
             _refuse(self.proc, method, mid, params)
             text = (
                 "已拒绝整轮或长期授权。如确有需要，请在电脑上处理。"

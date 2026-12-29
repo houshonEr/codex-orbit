@@ -53,6 +53,8 @@ import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ControlForm } from './ControlForm'
 import { CommandContext } from './CommandLinks'
 import './control.css'
+import { LiveTasks, OfficialGuide } from './LiveTasks'
+import { TerminalCard, MessagePermission, ResumePoint } from './LiveTools'
 
 export type { ControlSeed } from './controlState'
 
@@ -134,7 +136,19 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
   const threads = useMemo(() => latestThreads(board.tasks, project.id), [board.tasks, project.id])
   const live = status.jobs.find(active)
   const queue = status.jobs.filter((j) => j.state === 'queued')
-  const history = status.jobs.filter((j) => !active(j) && j.state !== 'queued')
+  const latest = status.jobs.filter((j) => !active(j) && j.state !== 'queued')
+  const point = !live ? latest.find((job) => job.state === 'paused' && !job.recovered) : undefined
+  const history = latest.filter((j) => j !== point)
+  const others = threads.filter((t) => t.state === 'running' && !t.archived && t.thread !== live?.thread)
+  const external = (
+    <LiveTasks
+      gate={gate}
+      project={project}
+      tasks={others}
+      inspect={seed.inspect ? seed.task : undefined}
+      actions={actions}
+    />
+  )
   const target = decision?.job ? status.jobs.find((j) => j.id === decision.job) : undefined
   const submit = (kind: Decision, job?: Job, value?: string) => {
     clear()
@@ -255,6 +269,12 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
               检查授权
             </button>
           </Empty>
+          <div className="lv-locked-info">
+            <p className="ct-note">
+              对于独立运行的桌面任务，可在手机的 ChatGPT 应用中连接电脑，核对可用操作。
+            </p>
+            <OfficialGuide />
+          </div>
         </div>
       ) : (
         <>
@@ -287,7 +307,19 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
                   actions={actions}
                   task={source(live)}
                 />
-              ) : (
+              ) : point ? (
+                <section className="ct-panel lv-point">
+                  <Result
+                    key={point.id}
+                    job={point}
+                    task={source(point)}
+                    gate={gate}
+                    actions={actions}
+                    project={project}
+                    open={open}
+                  />
+                </section>
+              ) : !others.length || status.paused || queue.length > 0 ? (
                 <section className="ct-panel ct-ready">
                   <div className="ct-radar">
                     <Radio size={26} />
@@ -299,7 +331,9 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
                         ? '恢复后，电脑将按顺序执行等待中的任务。'
                         : queue.length
                           ? '任务将在当前项目逐一启动。'
-                          : '在这台电脑的 Codex 中执行任务，或从已有对话继续。'}
+                          : status.live?.host === 'online'
+                            ? '在共享终端发起对话，稍后可在这里接入执行中的任务。'
+                            : '在这台电脑的 Codex 中执行任务，或从已有对话继续。'}
                     </p>
                   </div>
                   {can('execute') && !status.paused && !queue.length && (
@@ -309,7 +343,8 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
                     </button>
                   )}
                 </section>
-              )}
+              ) : null}
+              {external}
               <Queue jobs={queue} gate={gate} submit={submit} />
               <section className="ct-panel ct-history">
                 <div className="ct-between">
@@ -327,6 +362,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
                 {history.slice(0, limit).map((job) => (
                   <Result
                     key={job.id}
+                    project={project}
                     job={job}
                     task={source(job)}
                     gate={gate}
@@ -344,6 +380,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
             </div>
             <aside className="ct-stack ct-rail">
               {side}
+              <TerminalCard gate={gate} project={project} />
               <section className="ct-panel">
                 <div className="ct-between">
                   <h2>
@@ -376,7 +413,7 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
               </section>
               <p className="ct-note ct-about">
                 <LockKeyhole size={15} />
-                仅可控制星轨发起的执行任务。其他客户端正在执行的任务与审批，请在原客户端处理。退出星轨后队列和操作记录会清空。
+                星轨与共享终端支持本轮控制。独立客户端的审批请在原端或官方手机应用处理。重启会清空星轨队列、暂停点和操作记录。
               </p>
             </aside>
           </div>
@@ -452,6 +489,7 @@ function AccessCard({
               管理授权
             </button>
           )}
+          <MessagePermission gate={gate} key={status.device + ':' + status.until} />
         </>
       ) : status.other ? (
         <>
@@ -475,8 +513,8 @@ function AccessCard({
 }
 
 const rightText: Record<Right, string> = {
-  execute: '新建、续聊与分支，追加指令和回答问题',
-  interrupt: '中断本轮，调整或暂停队列，取消排队',
+  execute: '新建、续聊、分支、恢复任务、追加指令和答复',
+  interrupt: '暂停或中断本轮，调整、暂停或取消排队',
   approve: '处理命令、文件等操作请求，可单次允许或拒绝',
 }
 
@@ -638,11 +676,11 @@ function AccessSheet({
           )}
           <div className="ct-alert">
             <CircleAlert size={16} />
-            设备将能查看本项目全部控制任务，并按授权操作星轨在手机和电脑上发起的任务。电脑可能读取项目外文件，本机插件、钩子与
+            设备可查看本项目全部控制任务，也能接入共享终端，按授权操作电脑和手机发起的任务。电脑可能读取项目外文件，本机插件、钩子与
             MCP 也可能生效。
           </div>
           <p className="ct-note">
-            到期或撤销后，手机发起的排队任务将被取消，正在执行的任务会请求中断。重启后需重新授权。
+            到期或撤销后，手机发起的星轨执行会请求中断，排队任务会取消。电脑发起的任务保持运行。下一轮留言需单独授权。
           </p>
         </>
       )}
@@ -654,6 +692,7 @@ const decisions = {
   pause: ['暂停项目队列', '确认暂停', '已暂停后续排队，当前轮次继续执行'],
   resume: ['恢复项目队列', '确认恢复', '已恢复本项目队列'],
   cancel: ['取消排队任务', '确认取消排队', '已取消本次排队'],
+  suspend: ['暂停当前任务', '确认暂停任务', '已请求暂停，等待电脑确认恢复点。'],
   interrupt: ['中断当前轮次', '确认中断', '中断请求已送达，请等待电脑确认'],
   steer: ['追加指令', '确认追加', '追加指令已送达'],
   accept: ['核对操作', '仅允许这一次', '已提交本次允许决定，请等待电脑处理'],
@@ -694,9 +733,11 @@ function DecisionSheet({
         ? question && question.id === request
         : kind === 'cancel'
           ? job.state === 'queued'
-          : kind === 'steer'
-            ? job.state === 'running'
-            : active(job) && job.state !== 'stopping')
+          : kind === 'suspend'
+            ? !!job.point && ['running', 'waiting'].includes(job.state)
+            : kind === 'steer'
+              ? job.state === 'running'
+              : active(job) && job.state !== 'stopping')
   async function confirm() {
     if (!valid || busy) return
     if (kind === 'steer' && !check) {
@@ -761,6 +802,15 @@ function DecisionSheet({
           ) : (
             <p>本次请求将被拒绝。Codex 可能通过其他方式继续工作。</p>
           )}
+        </>
+      ) : kind === 'suspend' ? (
+        <>
+          <div className="ct-progress">
+            <OctagonPause size={17} />
+            <p>中断当前轮次并暂停本项目的星轨队列。收到中断确认后，星轨会保留一个恢复点。</p>
+          </div>
+          <p>已执行的操作不会撤销。恢复时将在同一对话另起一轮，无法冻结运行中的进程。</p>
+          <p className="ct-note">重启星轨或原对话出现新进度后，恢复点会失效。原生队列中的留言须另行撤回。</p>
         </>
       ) : kind === 'interrupt' ? (
         <p>将请求中断当前轮次。已发生的更改不会自动撤销。中断完成后可核对进度，在原会话发起下一轮接着做。</p>
@@ -876,8 +926,8 @@ function Metadata({ job }: { job: Job }) {
         {job.mobile ? <Smartphone size={14} /> : <Monitor size={14} />}
         {job.mobile ? '手机' : '电脑'}发起
       </span>
-      <span>{modes[job.mode]}</span>
-      <span>{job.write ? '项目可写' : '只读分析'}</span>
+      <span>{job.mode === 'attach' ? '共享终端' : modes[job.mode]}</span>
+      <span>{job.mode === 'attach' ? '沿用终端权限' : job.write ? '项目可写' : '只读分析'}</span>
       {job.caption && (
         <span>
           <FileImage size={14} />
@@ -934,11 +984,17 @@ function Active({
           <p>{job.text || '等待读取本轮进展…'}</p>
         </div>
       )}
-      <div className="ct-line">
+      <div className="ct-line lv-actions">
         {gate.can('execute') && job.state === 'running' && (
-          <button className="secondary" disabled={gate.busy} onClick={() => submit('steer', job)}>
+          <button className="primary" disabled={gate.busy} onClick={() => submit('steer', job)}>
             <MessageSquarePlus size={15} />
             追加指令
+          </button>
+        )}
+        {gate.can('interrupt') && !!job.point && (job.state === 'running' || job.state === 'waiting') && (
+          <button className="secondary" disabled={gate.busy} onClick={() => submit('suspend', job)}>
+            <Pause size={15} />
+            暂停任务
           </button>
         )}
         {gate.can('interrupt') && job.state !== 'stopping' && (
@@ -962,21 +1018,24 @@ function Result({
   job,
   task,
   gate,
+  project,
   open,
   actions,
 }: {
   job: Job
   task?: Task
   gate: Gate
+  project: Project
   open: (seed: ControlSeed) => void
   actions: TaskActions
 }) {
+  const paused = job.state === 'paused'
   const stopped = job.state === 'interrupted'
-  const [expanded, expand] = useState(stopped || job.state === 'failed')
+  const [expanded, expand] = useState((paused && !job.recovered) || stopped || job.state === 'failed')
   const Icon =
     job.state === 'done'
       ? CircleCheck
-      : stopped
+      : stopped || paused
         ? OctagonPause
         : job.state === 'cancelled'
           ? Ban
@@ -985,7 +1044,7 @@ function Result({
     <article className="ct-result" data-state={job.state}>
       <button className="ct-entry" aria-expanded={expanded} onClick={() => expand(!expanded)}>
         <Icon size={16} />
-        <span>{states[job.state]}</span>
+        <span>{paused && job.recovered ? '已续接' : states[job.state]}</span>
         <b>{job.title}</b>
         <time>{relative(job.updated, gate.time)}</time>
         <ChevronDown size={15} />
@@ -996,7 +1055,17 @@ function Result({
           <p className="ct-preview">{job.prompt}</p>
           {job.text && <p className="ct-output">{job.text}</p>}
           {stopped && <p className="ct-note">中断保留已产生的更改。请核对进展，在原对话中另起一轮继续。</p>}
+          {paused && !job.recovered && (
+            <p className="ct-note">
+              {job.recoverable
+                ? gate.can('execute')
+                  ? '恢复后会从原对话另起一轮。已完成的操作仍然保留。'
+                  : '请在电脑恢复，此设备需要执行权限。'
+                : '暂时无法恢复。请检查原对话是否已同步、是否出现新轮次，以及共享终端是否在线。'}
+            </p>
+          )}
           <div className="ct-line">
+            {paused && <ResumePoint job={job} gate={gate} project={project} />}
             {task && (
               <button className="text-link" onClick={() => actions.open(task)}>
                 查看原对话
@@ -1004,6 +1073,7 @@ function Result({
               </button>
             )}
             {gate.can('execute') &&
+              !(paused && !job.recovered && job.recoverable) &&
               (task ? (
                 <>
                   <button
@@ -1037,7 +1107,13 @@ function Result({
                 <button
                   className="text-link"
                   disabled={gate.busy}
-                  onClick={() => open({ prompt: job.prompt, task: job.task, mode: job.mode })}
+                  onClick={() =>
+                    open({
+                      prompt: job.prompt,
+                      task: job.task,
+                      mode: job.mode === 'attach' ? 'resume' : job.mode,
+                    })
+                  }
                 >
                   复用文字
                 </button>

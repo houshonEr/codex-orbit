@@ -761,7 +761,9 @@ export default function DetailPanel({
               <MessagesSquare size={16} /> 引用本轮追问 <ChevronRight size={14} />
             </button>
           )}
-          {d && tab === 'result' && <ContinueTask task={task} />}
+          {d && (tab === 'result' || (task.state === 'running' && tab === 'progress')) && (
+            <ContinueTask task={task} />
+          )}
           {d && (
             <div className="detail-end">
               <ScrollText size={13} />

@@ -19,6 +19,8 @@ type Summary = {
   enabled: boolean
   canExecute: boolean
   activeThread: string
+  inspect?: string
+  available?: number
   waiting: number
   running: number
   queued: number
@@ -88,6 +90,7 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
   }, [refresh, allowed, auto, view])
   const first =
     projects.find((p) => p.waiting) ||
+    projects.find((p) => p.available) ||
     projects.find((p) => p.enabled) ||
     projects.find((p) => p.running || p.queued || p.paused)
   return { ready, projects, refresh, first, waiting: projects.reduce((n, p) => n + p.waiting, 0) }
@@ -99,6 +102,7 @@ export function CommandStrip() {
   const { open, projects, board, local } = route
   const active =
     projects.find((p) => p.waiting) ||
+    projects.find((p) => p.available) ||
     projects.find((p) => p.enabled) ||
     projects.find((p) => p.running || p.queued || p.paused)
   const count = projects.reduce((n, p) => n + p.waiting, 0)
@@ -106,6 +110,7 @@ export function CommandStrip() {
     active &&
     [
       active.waiting > 0 && active.waiting + ' 项待确认',
+      !active.waiting && !!active.available && active.available + ' 项可接入',
       active.running > 0 && active.running + ' 项执行中',
       active.queued > 0 && active.queued + ' 项排队',
       active.paused && '队列已暂停',
@@ -114,9 +119,10 @@ export function CommandStrip() {
       .join(' · ')
   const Icon = count ? ShieldCheck : active?.paused ? CirclePause : Radio
   const create = local || active?.canExecute
+  const inspect = () => open({ project: active?.project, task: active?.inspect, inspect: !!active?.inspect })
   return (
     <section className={'command-strip' + (count ? ' awaiting' : '')} aria-label="电脑控制">
-      <button className="command-state" onClick={() => open({ project: active?.project })}>
+      <button className="command-state" onClick={inspect}>
         <i>
           <Icon size={17} />
         </i>
@@ -133,7 +139,9 @@ export function CommandStrip() {
       </button>
       <button
         className={'command-launch ' + (count || create ? 'primary' : 'secondary')}
-        onClick={() => open({ project: active?.project, compose: !!create && !count, mode: 'new' })}
+        onClick={() =>
+          count ? inspect() : open({ project: active?.project, compose: !!create, mode: 'new' })
+        }
       >
         {count ? (
           <ShieldCheck size={16} />
@@ -151,8 +159,17 @@ export function ContinueTask({ task }: { task: Task }) {
   const { canSend, status, open, board } = useCommands(task.project)
   if (!open || !board || task.project === 'unassigned' || task.archived) return null
   const linked = status?.activeThread === task.thread
-  if (!linked && board.tasks.some((t) => t.thread === task.thread && t.state === 'running'))
-    return <span className="task-no-control">由其他客户端执行 · 仅查看</span>
+  const current = board.tasks.find((t) => t.thread === task.thread && t.state === 'running')
+  if (!linked && current)
+    return (
+      <button
+        className="secondary command-continue"
+        onClick={() => open({ project: task.project, task: current.id, inspect: true })}
+      >
+        <Radio size={15} />
+        {status?.inspect === current.id ? '接入本轮' : '电脑任务 · 查看控制方式'}
+      </button>
+    )
   if (!linked && !canSend) return null
   return (
     <button

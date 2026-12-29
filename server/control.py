@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from .accounts import credential_revision
 from .codex import CodexError
 from .control_engine import ControlEngine
-from .control_target import prepare, project_identity, validate
+from .control_target import _target, live_target, prepare, project_identity, validate
+from .live import HOST_ERRORS, LOCAL, OPERATIONS, Links
 from .media import key
 from .relay import MESSAGES as RELAY_MESSAGES
 from .relay import content, ms
@@ -23,6 +24,7 @@ from .text import clean, shorten
 
 MESSAGES = {
     **RELAY_MESSAGES,
+    **HOST_ERRORS,
     "busy": "任务状态已变化，请核对最新进度。",
     "timeout": "操作超时，请到电脑核对任务状态。",
     "stale": "该操作已处理或已失效，请刷新后重试。",
@@ -46,6 +48,7 @@ TASK = {
     "send": {"ticket", "confirm"},
 }
 ACTIONS = {
+    **OPERATIONS,
     "pause": {"paused"},
     "move": {"id", "direction"},
     "cancel": {"id"},
@@ -53,7 +56,13 @@ ACTIONS = {
     "steer": {"id", "text"},
     "respond": {"id", "request", "decision", "answer"},
 }
-FINISHED = {"done": "任务完成", "failed": "任务未完成", "interrupted": "已中断本轮", "cancelled": "取消排队"}
+FINISHED = {
+    "done": "任务完成",
+    "failed": "任务未完成",
+    "interrupted": "已中断本轮",
+    "cancelled": "取消排队",
+    "paused": "已暂停并保存恢复点",
+}
 LIMIT_ACTIVE = 4
 LIMIT_PROJECT = 12
 LIMIT_QUEUE = 36
@@ -83,12 +92,12 @@ def _check_fields(op, fields):
     if fields.keys() != expected or any(
         not isinstance(value, str)
         for name, value in fields.items()
-        if name not in {"rights", "minutes", "confirm", "paused", "queue", "write"}
+        if name not in {"rights", "minutes", "confirm", "until", "allowed", "paused", "queue", "write"}
     ):
         raise ValueError("请检查任务参数。")
     if "confirm" in fields and fields["confirm"] is not True:
         raise ValueError("请核对后确认。")
-    for name in ("paused", "queue", "write"):
+    for name in ("paused", "queue", "write", "allowed"):
         if name in fields and type(fields[name]) is not bool:
             raise ValueError("请检查任务选项。")
     if "nonce" in fields and not re.fullmatch("[a-fA-F0-9]{32}", fields["nonce"]):
@@ -129,6 +138,9 @@ class Job:
     worker: threading.Thread | None = None
     answering: str = ""
     revoked: bool = False
+    suspending: bool = False
+    attached_by: Lease | None = None
+    recovery: dict | None = None
 
     @property
     def project(self):
@@ -154,6 +166,8 @@ class Control:
         self.channel = _token()
         self.lease: Lease | None = None
         self.devices = []
+        self.links = Links(self)
+        self.checkpoints = {}
         self.drafts: dict[str, Draft] = {}
         self.receipts: dict[tuple[str, str], str] = {}
         self.active: dict[str, Job] = {}
@@ -190,9 +204,18 @@ class Control:
         if job.revoked:
             return
         job.revoked = True
-        job.set(state="stopping", question=None, text="授权已结束，正在请求中断。")
+        job.set(
+            state="stopping",
+            question=None,
+            text="授权已结束，正在断开接入。"
+            if job.item["mode"] == "attach"
+            else "授权已结束，正在请求中断。",
+        )
         try:
-            job.engine.interrupt()
+            if job.item["mode"] == "attach":
+                job.engine.detach()
+            else:
+                job.engine.interrupt()
         except CodexError:
             # A worker that has not yet started its turn also checks valid() before sending.
             pass
@@ -202,6 +225,7 @@ class Control:
         if not lease:
             return
         self.lease = None
+        self.links.allowed = None
         self._log(lease.project, "结束手机控制")
         self.receipts = {k: v for k, v in self.receipts.items() if k[0] != lease.channel}
         self.drafts = {k: d for k, d in self.drafts.items() if d.lease is not lease}
@@ -209,7 +233,7 @@ class Control:
             if job.lease is lease:
                 self._cancel(job, "手机授权已结束。")
         for job in self.active.values():
-            if job.lease is lease:
+            if job.lease is lease or job.attached_by is lease:
                 self._revoke(job)
 
     def _same_root(self, lease, scope, view):
@@ -223,6 +247,8 @@ class Control:
         owner = scope.principal if scope and not self.closed and not self.app.stopping.is_set() else ""
         if self.owner != owner:
             self.owner, self.channel = owner, _token()
+            self.links.reset()
+            self.checkpoints.clear()
             self.lease = None
             self.devices = []
             for job in self.active.values():
@@ -296,6 +322,9 @@ class Control:
             self.closed = True
             self._sync(None)
             workers = [j.worker for j in self.active.values()]
+        monitor = getattr(self.links, "worker", None)
+        if monitor:
+            monitor.join(timeout=28)
         deadline = time.monotonic() + 4
         for worker in workers:
             if worker and worker.ident is not None:
@@ -306,7 +335,19 @@ class Control:
         job.engine = None
         if job.session != self.channel:
             return
+        if job.revoked and job.item["mode"] == "attach":
+            self._log(job.project, "已断开接入，原任务请在电脑核对")
+            if any(j.project == job.project for j in self.queue):
+                self.paused.add(job.project)
+                self._log(job.project, "已暂停后续排队")
+            return
+        if state == "interrupted" and job.suspending and not job.revoked and job.item.get("point"):
+            state = "paused"
+            text = "电脑已确认中断。进度保留在原对话，恢复时从下一轮继续。"
+            self.checkpoints[job.item["id"]] = (job.spec["rootId"], job.spec["model"], job.spec["effort"])
         job.set(state=state, text=shorten(clean(text), 14000), question=None)
+        if len(self.history) == self.history.maxlen:
+            self.checkpoints.pop(self.history[-1][1]["id"], None)
         self.history.appendleft((job.project, job.item))
         self._log(job.project, FINISHED[state], job.item["mobile"] if mobile is None else mobile)
         # Do not start queued work after an unconfirmed interruption or a failed task.
@@ -324,9 +365,12 @@ class Control:
         if job.revoked or job.item["state"] == "stopping":
             return
         if kind == "thread":
-            job.set(thread=data["thread"])
+            job.set(thread=data["thread"], write=data.get("write", job.item["write"]))
         elif kind == "running":
-            job.set(state="running")
+            if job.recovery:
+                job.recovery["recovered"] = True
+                self.checkpoints.pop(job.recovery["id"], None)
+            job.set(state="running", point=data.get("task", ""))
         elif kind == "progress":
             job.set(text=shorten(clean(data["text"]), 6000))
         elif kind == "question":
@@ -407,7 +451,7 @@ class Control:
             return lease
         return None
 
-    def _summary(self, projects, grant):
+    def _summary(self, projects, grant, view):
         rows = []
         for pid in sorted(projects):
             lease = self._access(pid, grant)
@@ -417,15 +461,32 @@ class Control:
             if active and active.session != self.channel:
                 active = None
             queued = sum(j.project == pid for j in self.queue)
-            if not lease and not active and not queued and pid not in self.paused:
+            online = self.links.online(pid)
+            if not lease and not active and not queued and pid not in self.paused and not online:
                 continue
             item = active.item if active else {}
             waiting = item.get("state") == "waiting"
+            pending = (
+                {
+                    t["id"]: self.links.tasks[t["id"]]
+                    for t in view.manifest["tasks"]
+                    if online
+                    and t["project"] == pid
+                    and t["id"] in self.links.tasks
+                    and t["state"] == "running"
+                    and t["thread"] != item.get("thread")
+                }
+                if online
+                else {}
+            )
+            attention = [t for t, state in pending.items() if state in ("input", "approval")]
             row = dict(
                 project=pid,
                 enabled=bool(lease),
                 running=int(bool(active) and not waiting),
-                waiting=int(waiting),
+                waiting=int(waiting) + len(attention),
+                available=len(pending),
+                inspect=("" if waiting else next(iter(attention), next(iter(pending), ""))),
                 queued=queued,
                 paused=pid in self.paused,
                 activeThread=item.get("thread", ""),
@@ -435,7 +496,7 @@ class Control:
             rows.append(row)
         return {"projects": rows}
 
-    def _status(self, project, grant, devices, known):
+    def _status(self, project, grant, devices, known, view):
         lease = self._access(project, grant)
         permitted = not grant or lease
         jobs, log = [], []
@@ -444,7 +505,16 @@ class Control:
             if active and active.session == self.channel:
                 jobs.append(active.item.copy())
             jobs.extend(job.item.copy() for job in self.queue if job.project == project)
-            jobs.extend([row for pid, row in self.history if pid == project][:20])
+            recent = [row for pid, row in self.history if pid == project][:20]
+            for row in recent:
+                if row["state"] == "paused":
+                    row = dict(
+                        row,
+                        recoverable=bool(self._point(view, row))
+                        and not active
+                        and (not row.get("shared") or self.links.online(project)),
+                    )
+                jobs.append(row)
             log = [row for pid, row in self.log if pid == project][:50]
         result = dict(
             project=project,
@@ -457,6 +527,7 @@ class Control:
             rights=sorted(lease.rights) if lease else [],
             channel=self.channel if not grant else lease.channel if lease else "",
             paused=bool(permitted and project in self.paused),
+            live=self.links.data(project, view, permitted, lease, bool(grant)),
             jobs=jobs,
             log=log,
         )
@@ -476,7 +547,7 @@ class Control:
             if p["approved"] and not p.get("unavailable")
         ]
 
-    def _candidate(self, scope, fields, devices, view):
+    def _candidate(self, scope, fields, devices, view, cap=None):
         minutes = fields["minutes"]
         rights = fields["rights"]
         if type(minutes) is not int or minutes not in (30, 120, 480):
@@ -493,13 +564,19 @@ class Control:
         target = self.app.remote.approved_grant(fields["device"])
         if not target or target.principal != scope.principal:
             raise RemoteDenied()
+        now, start = ms(), time.monotonic()
+        until = now + minutes * 60000
+        if cap is not None:
+            if type(cap) is not int or not now < cap <= until:
+                raise ValueError("请重新核对控制授权的截止时间。")
+            until = cap
         return Lease(
             target,
             fields["project"],
             project_identity(self.app, scope, view, fields["project"]),
             frozenset(rights),
-            time.monotonic() + minutes * 60,
-            ms() + minutes * 60000,
+            start + (until - now) / 1000,
+            until,
         )
 
     def _authenticate(self, op, fields, scope, view, grant, current):
@@ -516,6 +593,7 @@ class Control:
             and (
                 grant.principal != scope.principal
                 or op in ("enable", "disable")
+                or op in LOCAL
                 or not self.app.remote.valid_grant(grant)
             )
         ):
@@ -532,11 +610,15 @@ class Control:
             return lease
         if grant and not lease or fields["channel"] != (lease.channel if lease else self.channel):
             raise RemoteDenied()
-        if lease:
+        if lease and op != "attach":
             if op == "respond":
                 right = "execute" if fields["decision"] == "answer" else "approve"
             else:
-                right = "execute" if op in TASK or op == "steer" else "interrupt"
+                right = (
+                    "execute"
+                    if op in TASK or op in ("steer", "recover") or op.startswith("native/")
+                    else "interrupt"
+                )
             if right not in lease.rights:
                 raise ValueError("此手机未获准执行本项操作，请在电脑核对控制授权。")
         return lease
@@ -624,6 +706,88 @@ class Control:
             self.queue[n] = job
         self._log(project, "上移排队任务" if destination < at else "下移排队任务", mobile)
 
+    def _point(self, view, row):
+        if row["id"] not in self.checkpoints or row.get("recovered"):
+            return None
+        turn = view.details.get(row.get("point"))
+        if (
+            not turn
+            or turn.get("archived")
+            or turn["state"] != "interrupted"
+            or turn["thread"] != row["thread"]
+        ):
+            return None
+        latest = max(
+            (t for t in view.manifest["tasks"] if t["thread"] == row["thread"]),
+            key=lambda t: (t["number"], t["updated"]),
+            default=None,
+        )
+        return turn if latest and latest["id"] == turn["id"] else None
+
+    def _connect(self, op, fields, scope, view, lease):
+        project = fields["project"]
+        if project in self.active or len(self.active) >= LIMIT_ACTIVE:
+            raise CodexError("busy")
+        is_attach = op == "attach"
+        checkpoint = None
+        if is_attach:
+            spec = live_target(self.app, scope, view, project, fields["task"])
+            shared = True
+        else:
+            checkpoint = next(
+                (row for pid, row in self.history if pid == project and row["id"] == fields["id"]), None
+            )
+            if not checkpoint or not self._point(view, checkpoint):
+                raise CodexError("stale")
+            root, model, effort = self.checkpoints[checkpoint["id"]]
+            spec = prepare(
+                self.app,
+                scope,
+                view,
+                dict(
+                    project=project,
+                    task=checkpoint["point"],
+                    mode="resume",
+                    prompt=_input(fields["text"]),
+                    image="",
+                    upload="",
+                    write=fields["write"],
+                    model=model,
+                    effort=effort,
+                    queue=False,
+                ),
+            )
+            if root != spec["rootId"] or spec["latest"] != checkpoint["point"]:
+                raise CodexError("stale")
+            shared = bool(checkpoint.get("shared"))
+        if not self._valid(spec, lease):
+            raise RemoteDenied()
+        now = ms()
+        item = {k: spec[k] for k in ("task", "mode", "title", "prompt", "caption", "write", "thread")}
+        item.update(
+            id=_token(),
+            created=now,
+            updated=now,
+            state="starting",
+            shared=shared,
+            mobile=bool(lease and not is_attach),
+            text="",
+            question=None,
+        )
+        job = Job(
+            spec, None if is_attach else lease, item, self.channel, attached_by=lease if is_attach else None
+        )
+        job.recovery = checkpoint
+        job.engine = self.links.engine(spec) if shared else ControlEngine()
+        job.worker = threading.Thread(target=self._run, args=(job,), name="orbit-connect", daemon=True)
+        self.active[project] = job
+        try:
+            job.worker.start()
+        except RuntimeError:
+            self.active.pop(project, None)
+            raise CodexError("failed") from None
+        self._log(project, "接入电脑轮次" if is_attach else "从暂停点继续", bool(lease))
+
     def _live_action(self, op, fields, mobile):
         project = fields["project"]
         job = self.active.get(project)
@@ -636,10 +800,17 @@ class Control:
             or not self._valid(job.spec, job.lease)
         ):
             raise CodexError("stale")
-        if op == "interrupt":
+        if op in ("interrupt", "suspend"):
+            if op == "suspend" and (
+                not job.item.get("point") or job.item["state"] not in ("running", "waiting")
+            ):
+                raise CodexError("busy")
             job.engine.interrupt()
+            if op == "suspend":
+                job.suspending = True
+                self.paused.add(project)
             job.set(state="stopping", question=None, text="已请求中断，正在等待电脑确认。")
-            label = "请求中断本轮"
+            label = "请求暂停本轮与队列" if op == "suspend" else "请求中断本轮"
         elif op == "steer":
             if job.item["state"] != "running" or job.answering:
                 raise CodexError("busy")
@@ -681,7 +852,15 @@ class Control:
             if signature != previous:
                 raise ValueError("该操作编号已用于另一项请求，请核对最新记录。")
             return
-        if op == "send":
+        if op.startswith("terminal/"):
+            self.links.terminal(op, _target(self.app, scope, view, fields["project"], "new", ""))
+        elif op.startswith("native/"):
+            if op == "native/add":
+                fields = dict(fields, text=_input(fields["text"]))
+            self.links.native(op, fields, lease, scope, view)
+        elif op in ("attach", "recover"):
+            self._connect(op, fields, scope, view, lease)
+        elif op == "send":
             self._send(fields, scope, view, lease)
         elif op in ("pause", "cancel", "move"):
             self._queued_action(op, fields, bool(lease))
@@ -693,6 +872,7 @@ class Control:
 
     def act(self, op, body, scope, view, grant, current):
         fields = dict(body)
+        cap = fields.pop("until", None) if op == "enable" and not grant else None
         known = fields.pop("known", "") if op == "status" else ""
         if not isinstance(known, str) or len(known) > 64:
             raise ValueError("请检查控制页版本。")
@@ -700,17 +880,17 @@ class Control:
         with self.lock:
             self._authenticate(op, fields, scope, view, grant, current)
             if op == "summary":
-                return self._summary(self._projects(view), grant)
+                return self._summary(self._projects(view), grant, view)
         project = fields["project"]
         # Reading Tailscale or preparing images may take time. Check view, grant and channel
         # again afterwards, in the same critical section as the requested change.
         # Do not delay a desktop stop or a decision on an unrelated device lookup. Device
         # labels are for display only. Grant creation always fetches and checks the peer anew.
         devices = self._devices(scope) if not grant and op in ("status", "enable") else None
-        candidate = self._candidate(scope, fields, devices, view) if op == "enable" else None
+        candidate = self._candidate(scope, fields, devices, view, cap) if op == "enable" else None
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
-        if op in ("enable", "send", "pause") and current():
+        if (op in ("enable", "send", "pause") or op in OPERATIONS) and current():
             # Another tab may have removed the proposed snapshot or switched the project root.
             view = self.app.board.account(scope)
         with self.lock:
@@ -734,4 +914,4 @@ class Control:
                 return self._preview(spec, lease, fields["queue"])
             elif op != "status":
                 self._mutate(op, fields, scope, view, lease)
-            return self._status(project, grant, [] if grant else self.devices, known)
+            return self._status(project, grant, [] if grant else self.devices, known, view)

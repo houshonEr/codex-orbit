@@ -73,6 +73,12 @@ const images = new Set(
     'mobile-control120',
     'approve120',
     'queue120',
+    'live130',
+    'terminal130',
+    'mobile-live130',
+    'steer130',
+    'recover130',
+    'external130',
   ].map((n) => n + '.webp'),
 )
 // Reserve image space so bookmarks stay accurate even before long mobile screenshots decode.

@@ -112,7 +112,7 @@ def _target(app, scope, view, project, mode, task):
         raise ValueError("无法核实当前登录，请在电脑上重新检查。")
     latest = ""
     thread = ""
-    if mode in ("resume", "fork"):
+    if mode in ("resume", "fork", "attach"):
         detail = view.details.get(task)
         if (
             not detail
@@ -123,9 +123,14 @@ def _target(app, scope, view, project, mode, task):
             raise ValueError("原对话已归档或不属于当前项目。")
         thread = detail["thread"]
         turns = [t for t in view.manifest["tasks"] if t["thread"] == thread]
-        if not turns or any(t["state"] == "running" for t in turns):
+        if mode == "attach":
+            if not turns or detail["state"] != "running":
+                raise ValueError("本轮已结束，请重新查看电脑进度。")
+        elif not turns or any(t["state"] == "running" for t in turns):
             raise ValueError("该对话还在执行。请在原客户端处理，或到控制中心查看已接入的任务。")
         latest = max(turns, key=lambda t: (t["number"], t["updated"]))["id"]
+        if mode == "attach" and latest != task:
+            raise ValueError("原对话已更新，请确认当前轮次。")
     elif mode != "new" or task:
         raise ValueError("请选择新建、继续或分支，并核对来源。")
     return dict(
@@ -140,6 +145,22 @@ def _target(app, scope, view, project, mode, task):
         project=project,
         mode=mode,
         task=task,
+    )
+
+
+def live_target(app, scope, view, project, task):
+    spec = _target(app, scope, view, project, "attach", task)
+    return dict(
+        **spec,
+        title=shorten(clean(view.details[task]["title"]), 70),
+        prompt="",
+        image=b"",
+        caption="",
+        imageId="",
+        write=False,
+        model="",
+        effort="",
+        queue=False,
     )
 
 
@@ -159,6 +180,8 @@ def prepare(app, scope, view, fields):
         "effort"
     ] not in ("", "low", "medium", "high", "xhigh"):
         raise ValueError("请检查模型名称或推理强度。")
+    if fields["mode"] == "attach":
+        raise ValueError("请在电脑任务中选择接入当前轮次。")
     prompt = content(fields["prompt"], 6000)
     spec = _target(app, scope, view, fields["project"], fields["mode"], fields["task"])
     image, caption = _attachment(view, fields["project"], fields["image"], fields["upload"])

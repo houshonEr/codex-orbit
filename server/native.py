@@ -87,15 +87,17 @@ def _desktop_package() -> Path | None:
     return None
 
 
-def locate(name: Literal["codex", "tailscale"]) -> Path | None:
+def locate(name: Literal["codex", "tailscale"], *, cli_only: bool = False) -> Path | None:
     """No client-provided paths. A local administrator can pin a trusted executable."""
     if name not in ("codex", "tailscale"):
         raise ValueError("unknown native application")
     override = os.environ.get("ORBIT_" + name.upper() + "_PATH")
     if override:
-        return _binary(Path(override).expanduser())
+        path = _binary(Path(override).expanduser())
+        if not cli_only or path and path.name.lower() in ("codex.exe", "codex"):
+            return path
     windows = os.name == "nt"
-    if name == "codex" and windows and getattr(sys, "frozen", False):
+    if name == "codex" and windows and not cli_only and getattr(sys, "frozen", False):
         bundled = portable_server(Path(sys.executable).resolve().parent)
         if bundled:
             return bundled
@@ -143,6 +145,14 @@ def locate(name: Literal["codex", "tailscale"]) -> Path | None:
             if binary:
                 return binary
     return None
+
+
+def locate_cli() -> Path | None:
+    """The interactive terminal needs the CLI, even when the portable server is installed."""
+    path = locate("codex", cli_only=True)
+    if not path or path.name.lower() not in ("codex.exe", "codex"):
+        return None
+    return path
 
 
 def child_environment() -> dict[str, str]:

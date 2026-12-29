@@ -11,6 +11,7 @@ export type ControlSeed = {
   box?: { x: number; y: number; w: number; h: number }
   prompt?: string
   compose?: boolean
+  inspect?: boolean
 }
 export type Right = 'execute' | 'interrupt' | 'approve'
 export const rights: Record<Right, string> = {
@@ -26,6 +27,7 @@ export const states = {
   waiting: '等待确认',
   stopping: '正在中断',
   interrupted: '已中断',
+  paused: '已暂停',
   done: '已完成',
   failed: '执行失败',
   cancelled: '已取消',
@@ -49,7 +51,11 @@ export type Job = {
   id: string
   thread: string
   task: string
-  mode: Mode
+  mode: Mode | 'attach'
+  point?: string
+  shared?: boolean
+  recovered?: boolean
+  recoverable?: boolean
   title: string
   prompt: string
   caption: string
@@ -61,7 +67,25 @@ export type Job = {
   text: string
   question: Question | null
 }
+export type NativeMessage = {
+  id: string
+  task: string
+  text: string
+  checkable?: boolean
+  created: number
+  state: 'sending' | 'queued' | 'gone' | 'checking' | 'removing' | 'uncertain' | 'failed'
+  mobile: boolean
+}
+export type LiveStatus = {
+  host: 'off' | 'starting' | 'online' | 'offline' | 'other'
+  supported: boolean
+  tasks: Record<string, 'running' | 'input' | 'approval'>
+  note: string
+  nativeAllowed: boolean
+  messages: NativeMessage[]
+}
 export type Status = {
+  live?: LiveStatus
   project: string
   local: boolean
   enabled: boolean
@@ -198,7 +222,11 @@ export function useControl(
       window.removeEventListener('online', read)
     }
   }, [read])
-  const running = status?.jobs.some(active)
+  const running =
+    status?.jobs.some(active) ||
+    status?.live?.host === 'online' ||
+    status?.live?.host === 'starting' ||
+    status?.live?.messages?.some((m) => ['checking', 'removing', 'sending'].includes(m.state))
   useEffect(() => {
     const timer = window.setInterval(read, running || offline ? 1800 : 4000)
     return () => clearInterval(timer)

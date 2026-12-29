@@ -90,7 +90,11 @@ export async function inspect(p, label = '', node = null) {
   )
   assert.deepEqual(over, [], label + ' ' + JSON.stringify(over))
   if (label && process.env.ORBIT_PROJECT_SHOTS === '1') {
-    const directory = label.endsWith('120') ? '.local/v120' : '.local/v110'
+    const directory = label.endsWith('130')
+      ? '.local/v130'
+      : label.endsWith('120')
+        ? '.local/v120'
+        : '.local/v110'
     await mkdir(directory, { recursive: true })
     const image = await (node || p).screenshot({ animations: 'disabled' })
     await sharp(image)

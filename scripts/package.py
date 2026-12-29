@@ -40,7 +40,7 @@ def licenses():
         texts.append("=" * 72 + "\n" + title + "\n" + "=" * 72 + "\n" + body.strip() + "\n")
 
     add("Python " + sys.version.split()[0], Path(sys.base_prefix) / "LICENSE.txt")
-    for name in ("pillow", "qrcode", "colorama", "pyinstaller"):
+    for name in ("pillow", "qrcode", "colorama", "pyinstaller", "websockets"):
         dist = importlib.metadata.distribution(name)
         for part in dist.files or []:
             if "/licenses/" in part.as_posix() and part.name.lower().startswith(("license", "copying")):
@@ -177,6 +177,13 @@ def archives(with_codex=False):
         "docs/changes-1.0.0.md",
         "docs/changes-1.1.0.md",
         "docs/changes-1.2.0.md",
+        "docs/changes-1.3.0.md",
+        "docs/live130.webp",
+        "docs/terminal130.webp",
+        "docs/mobile-live130.webp",
+        "docs/steer130.webp",
+        "docs/recover130.webp",
+        "docs/external130.webp",
         "docs/control120.webp",
         "docs/grant120.webp",
         "docs/compose120.webp",

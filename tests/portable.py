@@ -190,7 +190,17 @@ def verify():
         for name in toc:
             assert not name.lower().endswith((".sqlite", ".db", ".json", ".log", ".jsonl", ".env", ".pem"))
             assert ".codex" not in name
-        names = {p.replace("\\", "/") for p in toc if p.startswith("web")}
+        # Match the static directory, not the separately packaged websockets module.
+        normalized = {p.replace("\\", "/") for p in toc}
+        names = {p for p in normalized if p.startswith("web/")}
+        assert any(p.startswith("websockets/") and p.endswith(".pyd") for p in normalized)
+        inner = CArchiveReader(str(exe)).open_embedded_archive("PYZ.pyz")
+        assert {
+            "websockets.sync.client",
+            "server.live_host",
+            "server.live_engine",
+            "server.native_queue",
+        } <= set(inner.toc)
         assert names == {p.relative_to(ROOT).as_posix() for p in STATIC.rglob("*") if p.is_file()}
         smoke(exe, target / "没有历史记录", 0)
         fixture = Fixture(target, 2)
