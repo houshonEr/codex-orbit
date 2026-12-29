@@ -55,7 +55,7 @@ async function check(p, width) {
     [
       document.documentElement,
       ...document.querySelectorAll(
-        '.project-desk,.desk-tabs,.desk-hero,.desk-top,.turn-layout,.evolution,.turn-content,.turn-facts,.turn-select,.turn-heading,.turn-mobile,.turn-actions,.turn-links,.turn-meta,.turn-labels',
+        '.project-desk,.desk-tabs,.desk-hero,.desk-top,.turn-layout,.evolution,.turn-content,.turn-facts,.turn-select,.turn-heading,.turn-mobile,.turn-actions,.turn-actions .command-continue,.turn-links,.turn-meta,.turn-labels',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -138,6 +138,10 @@ async function verify(p, phone = false) {
   const running = await active()
   assert.notEqual(running, id)
   assert.equal(await p.locator('.turn-facts').getAttribute('data-id'), running)
+  if (!phone) {
+    await p.locator('.turn-actions .command-continue').filter({ hasText: '查看控制方式' }).waitFor()
+    for (const width of [1700, 1920, 1680, 1440]) await check(p, width)
+  }
   await p.evaluate(() => window.scrollTo(0, 120))
   const y = await p.evaluate(() => window.scrollY)
   await tab(p, 'files').click()

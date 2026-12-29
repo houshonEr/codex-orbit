@@ -404,6 +404,12 @@
   grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
   gap: 8px;
 }
+.turn-actions .command-continue {
+  grid-column: 1 / -1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .turn-actions .secondary {
   justify-content: center;
   min-height: 38px;
