@@ -23,7 +23,17 @@ from .text import clean
 UUID = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
 ROLLOUT = re.compile(rf"({UUID})(?:_({UUID}))?\.jsonl$", re.I)
 MAIN = {"vscode", "cli", "exec", "appServer", "app_server", "codex", "desktop", "unknown"}
-PUBLIC = {"userMessage", "agentMessage", "fileChange", "imageView", "plan", "planUpdate", "planUpdated"}
+PLAN = {
+    "plan",
+    "planUpdate",
+    "planUpdated",
+    "plan_update",
+    "plan_updated",
+    "turnPlanUpdated",
+    "turn_plan_updated",
+}
+PUBLIC = {"userMessage", "agentMessage", "fileChange", "imageView"} | PLAN
+LOG_ITEMS = {kind.lower() for kind in PUBLIC | {"commandExecution"}}
 OTHER = "unassigned"
 
 
@@ -256,17 +266,12 @@ def from_log(path: Path, cwd: str) -> list[Turn]:
                     }[kind]
                     if p.get("last_agent_message") and not cur.result:
                         cur.take({"type": "agentMessage", "text": p["last_agent_message"]}, t, cwd, True)
+                elif kind in PLAN:
+                    cur.take(p, t, cwd)
                 elif kind == "item_completed":
                     item = p.get("item") or {}
                     k = item.get("type", "").lower()
-                    if k not in (
-                        "usermessage",
-                        "agentmessage",
-                        "commandexecution",
-                        "filechange",
-                        "imageview",
-                        "plan",
-                    ):
+                    if k not in LOG_ITEMS:
                         continue
                     if k == "agentmessage" and "text" not in item:
                         item["text"] = "".join(i["text"] for i in item.get("content", []) if "text" in i)

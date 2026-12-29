@@ -244,7 +244,9 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     window.scrollTo(0, 0)
   }
   const open = (task: Task, initial: Tab = 'result', image = false) => {
-    if (!selected) history.pushState({ orbit: true }, '', '#task=' + task.id)
+    if (!selected && history.state?.orbitActivity)
+      history.replaceState({ orbit: true }, '', '#task=' + task.id)
+    else if (!selected) history.pushState({ orbit: true }, '', '#task=' + task.id)
     else history.replaceState(history.state, '', '#task=' + task.id)
     setTab(initial)
     select(task.id)

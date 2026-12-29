@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from .brief import summarize
 from .media import Photo, key, pathstr, prioritize_cover, project_file
 from .text import (
     ATTACHMENT,
@@ -111,16 +112,23 @@ class Turn:
             if not isinstance(raw, str):
                 return
             msg = clean(raw)
+            questions = item.get("questions")
+            if not msg and isinstance(questions, list):
+                msg = "\n\n".join(
+                    q
+                    for entry in questions
+                    if isinstance(entry, dict) and (q := clean(entry.get("question")))
+                )
             # Async questions can carry both phase=final_answer AND be the
             # temporary final_agent_item_id while the actual task is still live.
-            interim = item.get("delivery") == "async" or bool(item.get("questions"))
+            interim = item.get("delivery") == "async" or bool(questions)
             if not interim and (final or item.get("phase") in ("final_answer", "finalAnswer")):
                 self.result = msg
                 self.candidates.extend(("result", m[2], stamp) for m in LINK.finditer(raw))
                 self.candidates.extend(("result", m[1], stamp) for m in ATTACHMENT.finditer(raw))
             elif msg and (not self.notes or self.notes[-1]["text"] != msg):
                 self.notes.append(
-                    {"time": stamp, "text": msg, "kind": "question" if item.get("questions") else "message"}
+                    {"time": stamp, "text": msg, "kind": "question" if questions else "message"}
                 )
                 self.events.append((stamp, "notes"))
         elif kind == "imageview":
@@ -141,14 +149,17 @@ class Turn:
                         row[attr] += old[attr]
                 row["time"] = stamp
                 self.changes[row["name"]] = row
-        elif kind in ("plan", "planupdate", "planupdated"):
-            entries = item.get("plan", [])
+        elif kind in ("plan", "planupdate", "planupdated", "turnplanupdated"):
+            entries = item.get("plan")
             if isinstance(entries, list):
-                self.steps = [
-                    {"text": clean(i.get("step", "")), "status": i.get("status", "pending")}
-                    for i in entries
-                    if isinstance(i, dict) and i.get("step")
-                ][:40]
+                self.steps = []
+                for entry in entries:
+                    if not isinstance(entry, dict) or not (text := clean(entry.get("step", ""))):
+                        continue
+                    status = entry.get("status", "pending")
+                    if status not in ("completed", "pending", "in_progress", "inProgress"):
+                        status = "unknown"
+                    self.steps.append({"text": text, "status": status})
                 self.step_time = stamp
         elif kind == "commandexecution":
             self.commands += 1
@@ -235,6 +246,15 @@ class Turn:
         if state == "running" and note:
             summary = flat(note["text"])
         step = next((i["text"] for i in self.steps if i["status"] in ("in_progress", "inProgress")), None)
+        brief, digest = summarize(
+            state=state,
+            requests=self.requests,
+            notes=self.notes,
+            result=result,
+            files=len(files),
+            steps=self.steps,
+            step=step,
+        )
         task_id = key(thread["id"], self.uid)
         data = {
             "id": task_id,
@@ -244,6 +264,7 @@ class Turn:
             "state": state,
             "title": title,
             "summary": shorten(summary, 235),
+            "brief": brief,
             "hasResult": bool(result),
             "started": self.start,
             "updated": updated,
@@ -272,6 +293,7 @@ class Turn:
             "activity": activity,
             "tracks": tracks,
             "highlights": points,
+            "digest": digest,
             "changes": files,
             "images": pictures,
             "plan": self.steps,

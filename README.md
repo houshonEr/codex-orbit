@@ -1,12 +1,25 @@
 # 星轨 · Codex Orbit
 
-**在电脑上运行 Codex，在手机上看它做到哪一步。** 星轨把本机对话按项目整理成图文任务。正在做的事、最新回复、成果图片和改动文件，都可以点开查看。
+**在电脑上运行 Codex，在手机上看它做到哪一步。** 星轨把本机对话按项目整理成图文任务。查看正在执行的计划，读完一轮的核心改动，再把两次成果放在一起对照。
 
-**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/Codex-Orbit-0.2.1-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
+**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v0.3.0/Codex-Orbit-0.3.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
 
 ![电脑任务总览，按项目查看正在进行和最近完成的任务](docs/overview.webp)
 
 *截图使用示例账号与模拟任务。星轨是独立开发的本地查看工具，与 OpenAI 无隶属关系。*
+
+## v0.3.0 有什么新功能
+
+| 想了解什么 | 从哪里看 |
+| --- | --- |
+| 现在需要我处理什么？ | 「任务总览」优先显示等待答复的进行中任务。点计划进度条，查看当前步骤和已完成项。 |
+| 最近在忙哪些项目？ | 点「任务活动」里的柱子查看当天或该时段新建的任务。从「项目动态」进入项目时间轴。 |
+| 这轮做了什么，还有哪些问题？ | 点开任务，在「任务摘要」里看改动、验证记录和待办。摘要在本机提取，可向下查看原文。 |
+| 两版成果差在哪？ | 进入「项目一览 → 具体项目 → 时间轴 → 跨轮对比」。选两轮，查看共同修改的文件，拖动分隔线对照图片。 |
+
+![跨轮对比示例。左边是日间星图，右边是夜间星图，下方列出两轮改动文件](docs/compare.webp)
+
+没有公开计划时，星轨只显示实际进展。图片读取项目内的当前文件。想保留前后两版，请让 Codex 用不同的文件名分别保存。[查看进度与摘要](docs/guide.md#查看进度与摘要) · [时间轴与跨轮对比](docs/guide.md#时间轴与跨轮对比)
 
 ## 第一次使用
 
@@ -20,17 +33,17 @@
 
 | 下载 | 适用情况 |
 | --- | --- |
-| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/Codex-Orbit-0.2.1-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
-| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/Codex-Orbit-0.2.1-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
-| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/Codex-Orbit-0.2.1-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
+| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.3.0/Codex-Orbit-0.3.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
+| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.3.0/Codex-Orbit-0.3.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
+| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v0.3.0/Codex-Orbit-0.3.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
 
-两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v0.2.1/SHA256SUMS.txt) 核对文件。升级时先从系统托盘退出旧版，再解压到新文件夹。
+两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v0.3.0/SHA256SUMS.txt) 核对文件。升级时先从系统托盘退出旧版，再解压到新文件夹。
 
 ## 在手机上接着看
 
-| 看正在做什么 | 找到新进展 | 复核最终结果 |
+| 看正在做什么 | 找到新进展 | 阅读任务摘要 |
 | --- | --- | --- |
-| ![手机任务总览](docs/phone.webp) | ![最近更新和未读进展](docs/updates.webp) | ![任务详情、回复和改动文件](docs/reply.webp) |
+| ![手机任务总览](docs/phone.webp) | ![最近更新和未读进展](docs/updates.webp) | ![任务详情、验证记录和待办](docs/reply.webp) |
 
 **外出或使用移动网络**　电脑和手机安装 [Tailscale](https://tailscale.com/download) 并连接同一账号。在电脑看板点「手机访问 → 外出访问」，找到自己的手机，确认授权后用手机扫码。出门前关闭手机 Wi-Fi 试一次。
 
@@ -40,12 +53,7 @@
 
 [设置手机访问、验证连接与撤销设备](docs/guide.md#手机访问)
 
-## 用它做什么
-
-- **按项目跟进**　「项目一览」汇总各项目的任务和配图。铃铛优先显示未读进展、待答复问题和最终结果。
-- **回看每一轮**　从「任务记录」筛选状态、日期和图片。按 `Ctrl+K` 搜索请求、回复和文件名，点书签保存常看的任务。
-- **核对改动**　在任务详情查看原始请求、进展、文件和同一对话。两张以上图片支持「双图对照」。活动图反映事件次数，文件统计取自成功的补丁记录。
-- **从桌面切到手机**　外出访问开启后，在任务详情点手机图标。已授权的手机扫码即可打开这一轮。
+点铃铛可查看未读进展。按 `Ctrl+K` 搜索请求、计划、回复和文件名。外出访问开启后，点电脑任务详情里的手机图标，已授权的手机扫码就能打开同一轮。
 
 ## 遇到问题
 
@@ -56,6 +64,6 @@
 | 登录后没有任务 | 核对「当前账号」、工作区和本机数据目录，再在这台电脑的 Codex 中开始一轮对话。 |
 | 手机打不开 | 请使用电脑生成的手机地址。手机里的 `127.0.0.1` 指向手机自己。检查电脑休眠和两端网络。 |
 
-[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-0.2.1.md)
+[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-0.3.0.md)
 
 在 [Issues](https://github.com/houshonEr/codex-orbit/issues) 反馈时请只附版本号、现象和脱敏后的复现步骤。请勿公开真实任务、账号、设备地址、二维码、登录链接或配置文件。

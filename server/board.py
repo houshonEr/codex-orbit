@@ -244,6 +244,7 @@ class Board:
                             detail["conversation"],
                             *(it["text"] for it in detail["requests"]),
                             *(it["text"] for it in detail["notes"]),
+                            *(it["text"] for it in detail["plan"]),
                             *(it["name"] for it in detail["changes"]),
                             *(it["name"] for it in detail["images"]),
                             *(it["relative"] for it in detail["artifacts"]),

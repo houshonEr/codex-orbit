@@ -1,6 +1,6 @@
 {
   "name": "codex-orbit",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "prettier": {
@@ -11,7 +11,8 @@
   "scripts": {
     "build": "tsc --noEmit -p web/tsconfig.json && vite build web --config web/vite.config.ts",
     "dev": "vite web --config web/vite.config.ts",
-    "test:ui": "node tests/browser.mjs && node tests/linked_browser.mjs",
+    "test:ui": "node tests/browser.mjs && node tests/linked_browser.mjs && node tests/mission.mjs",
+    "test:mission": "node tests/mission.mjs",
     "test:account": "node tests/linked_browser.mjs",
     "test:soak": "node tests/soak.mjs"
   },

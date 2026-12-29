@@ -21,6 +21,7 @@ import {
   Layers,
   LayoutGrid,
   List,
+  ListTree,
   Microscope,
   Orbit,
   PenTool,
@@ -192,13 +193,26 @@ export function StateBadge({ state, mini = false }: { state: State; mini?: boole
   )
 }
 
-export function LayoutButtons({ layout, change }: { layout: Layout; change: (m: Layout) => void }) {
+export function LayoutButtons({
+  layout,
+  change,
+  timeline,
+}: {
+  layout: Layout
+  change: (m: Layout) => void
+  timeline?: { active: boolean; show: () => void }
+}) {
   return (
     <div className="toggle" role="group" aria-label="显示方式">
+      {timeline && (
+        <button className="timeline-choice" aria-pressed={timeline.active} onClick={timeline.show}>
+          <ListTree size={16} /> 时间轴
+        </button>
+      )}
       <button
         aria-label="卡片视图"
         title="卡片视图"
-        aria-pressed={layout === 'grid'}
+        aria-pressed={!timeline?.active && layout === 'grid'}
         onClick={() => change('grid')}
       >
         <LayoutGrid size={16} />
@@ -206,7 +220,7 @@ export function LayoutButtons({ layout, change }: { layout: Layout; change: (m: 
       <button
         aria-label="列表视图"
         title="列表视图"
-        aria-pressed={layout === 'list'}
+        aria-pressed={!timeline?.active && layout === 'list'}
         onClick={() => change('list')}
       >
         <List size={18} />

@@ -8,5 +8,6 @@ import './detail.css'
 import './mobile.css'
 import './connect.css'
 import './updates.css'
+import './mission.css'
 
 createRoot(document.getElementById('root')!).render(<Connection />)

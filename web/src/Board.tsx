@@ -1,6 +1,8 @@
 import { useFeed } from './feed'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { MiniActivity } from './Trace'
+import { ProjectEvolution } from './Evolution'
+import { ActivityPanel, ProjectPulse, PlanProgress } from './Mission'
 import {
   ArrowRight,
   ArrowUpDown,
@@ -70,6 +72,8 @@ function TaskCard({
 }) {
   const project = projectFor(actions.projects, task.project)
   const live = task.state === 'running'
+  const question = live && task.news.kind === 'question'
+  const highlight = task.brief?.focus || task.step || task.summary
   const stamp = live ? '已运行 ' + elapsed(now - task.started) : relative(task.updated, now)
   return (
     <article className={'task ' + (row ? 'row' : 'tile') + (live ? ' active-task' : '')} data-id={task.id}>
@@ -77,7 +81,14 @@ function TaskCard({
       <div className="card-core">
         <div className="card-kicker">
           <ProjectLabel project={project} />
-          <StateBadge state={task.state} mini />
+          {question ? (
+            <span className="status mini interrupted">
+              <CircleHelp size={13} />
+              等你回复
+            </span>
+          ) : (
+            <StateBadge state={task.state} mini />
+          )}
         </div>
         <h3>
           <button className="stretch" onClick={() => actions.open(task)} title={task.title}>
@@ -85,7 +96,10 @@ function TaskCard({
             {task.title}
           </button>
         </h3>
-        <p className="excerpt">{task.step || task.summary || '暂时没有公开回复'}</p>
+        <p className="excerpt">{highlight || '暂时没有公开回复'}</p>
+        {live && (
+          <PlanProgress task={task} highlight={highlight} open={() => actions.open(task, 'progress')} />
+        )}
       </div>
       <div className="card-tail">
         <div className="card-data">
@@ -139,7 +153,12 @@ function Tasks({
 }
 
 export function Home({ board, actions, now, layout, setLayout, navigate }: Common) {
-  const running = board.tasks.filter((t) => t.state === 'running').sort((a, b) => b.started - a.started)
+  const running = board.tasks
+    .filter((t) => t.state === 'running')
+    .sort(
+      (a, b) =>
+        Number(b.news.kind === 'question') - Number(a.news.kind === 'question') || b.updated - a.updated,
+    )
   const completed = board.tasks.filter((t) => t.state === 'done')
   const projects = board.projects.filter((p) => p.id !== 'unassigned').length
   const recentlyStopped = board.tasks.filter((t) => t.state !== 'done' && t.state !== 'running').slice(0, 3)
@@ -179,57 +198,63 @@ export function Home({ board, actions, now, layout, setLayout, navigate }: Commo
         </div>
       </section>
       <div className="content home-content">
-        {running.length > 0 && (
-          <section className="live-section">
-            <SectionHead right={<LayoutButtons layout={layout} change={setLayout} />}>
-              <Radio className="section-icon" size={22} />
-              进行中 <span className="count">{running.length}</span>
-            </SectionHead>
-            <Tasks items={running} actions={actions} now={now} layout={layout} feature />
-          </section>
-        )}
-        <section>
-          <SectionHead
-            right={
-              <div className="head-controls">
-                <button className="text-link" onClick={() => navigate('history', '', 'done')}>
-                  查看全部
-                  <ArrowRight size={15} />
-                </button>
-                {!running.length && <LayoutButtons layout={layout} change={setLayout} />}
-              </div>
-            }
-          >
-            <CircleCheckBig className="section-icon" size={20} />
-            最近完成
-          </SectionHead>
-          {completed.length ? (
-            <Tasks
-              items={completed.slice(0, 6)}
-              actions={actions}
-              now={now}
-              layout={running.length ? 'list' : layout}
-            />
-          ) : (
-            <div className="quiet">完成的任务会保留在这里。</div>
+        <div className="mission-feed">
+          {running.length > 0 && (
+            <section className="live-section">
+              <SectionHead right={<LayoutButtons layout={layout} change={setLayout} />}>
+                <Radio className="section-icon" size={22} />
+                进行中 <span className="count">{running.length}</span>
+              </SectionHead>
+              <Tasks items={running} actions={actions} now={now} layout={layout} feature />
+            </section>
           )}
-        </section>
-        {recentlyStopped.length > 0 && (
-          <section>
+          <section className="recent-finish">
             <SectionHead
               right={
-                <button className="text-link" onClick={() => navigate('history')}>
-                  全部记录
-                  <ArrowRight size={15} />
-                </button>
+                <div className="head-controls">
+                  <button className="text-link" onClick={() => navigate('history', '', 'done')}>
+                    查看全部
+                    <ArrowRight size={15} />
+                  </button>
+                  {!running.length && <LayoutButtons layout={layout} change={setLayout} />}
+                </div>
               }
             >
-              <History className="section-icon" size={21} />
-              未完成记录
+              <CircleCheckBig className="section-icon" size={20} />
+              最近完成
             </SectionHead>
-            <Tasks items={recentlyStopped} actions={actions} now={now} layout="list" />
+            {completed.length ? (
+              <Tasks
+                items={completed.slice(0, 6)}
+                actions={actions}
+                now={now}
+                layout={running.length ? 'list' : layout}
+              />
+            ) : (
+              <div className="quiet">完成的任务会保留在这里。</div>
+            )}
           </section>
-        )}
+          {recentlyStopped.length > 0 && (
+            <section className="recent-stop">
+              <SectionHead
+                right={
+                  <button className="text-link" onClick={() => navigate('history')}>
+                    全部记录
+                    <ArrowRight size={15} />
+                  </button>
+                }
+              >
+                <History className="section-icon" size={21} />
+                未完成记录
+              </SectionHead>
+              <Tasks items={recentlyStopped} actions={actions} now={now} layout="list" />
+            </section>
+          )}
+        </div>
+        <aside className="mission-rail" aria-label="活动与项目">
+          <ActivityPanel actions={actions} tasks={board.tasks} now={now} />
+          <ProjectPulse board={board} now={now} navigate={navigate} />
+        </aside>
       </div>
     </>
   )
@@ -271,7 +296,7 @@ export function Projects({ board, actions, now, navigate }: Common) {
                       <time>{relative(latest.updated, now)}</time>
                     </div>
                     <h3>{latest.title}</h3>
-                    <p className="excerpt">{latest.summary}</p>
+                    <p className="excerpt">{latest.brief?.focus || latest.summary}</p>
                   </div>
                 </>
               ) : (
@@ -324,6 +349,11 @@ export function Records({
 }: RecordsProps) {
   const { api } = useFeed()
   const [more, setMore] = useState(PAGE)
+  const [timeline, setTimeline] = useState(true)
+  const projectTasks = useMemo(
+    () => (project ? board.tasks.filter((t) => t.project === project.id) : []),
+    [board.tasks, project],
+  )
   const [period, changePeriod] = useState(0)
   const [photos, setPhotos] = useState(false)
   const [desc, setDesc] = useState(true)
@@ -471,7 +501,14 @@ export function Records({
             <ArrowUpDown size={14} />
             {desc ? '最近更新' : '最早更新'}
           </button>
-          <LayoutButtons layout={layout} change={setLayout} />
+          <LayoutButtons
+            layout={layout}
+            change={(m) => {
+              setTimeline(false)
+              setLayout(m)
+            }}
+            timeline={project ? { active: timeline, show: () => setTimeline(true) } : undefined}
+          />
         </div>
       </div>
       {searchError && isQuery ? (
@@ -480,7 +517,11 @@ export function Records({
         <Spinner label="正在搜索请求、进展和结果" />
       ) : items.length ? (
         <>
-          <Tasks actions={actions} items={items.slice(0, more)} layout={layout} now={now} />
+          {project && timeline ? (
+            <ProjectEvolution items={items.slice(0, more)} all={projectTasks} actions={actions} now={now} />
+          ) : (
+            <Tasks actions={actions} items={items.slice(0, more)} layout={layout} now={now} />
+          )}
           {more < items.length ? (
             <button className="load-more" onClick={() => setMore(more + PAGE)}>
               加载更多{' '}

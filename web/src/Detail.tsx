@@ -8,18 +8,24 @@ import {
   ArrowUpRight,
   Check,
   ChevronRight,
+  Circle,
   CircleCheck,
+  CircleDot,
   Clock3,
   Copy,
   File,
   FileDiff,
-  ListChecks,
+  Flag,
   FolderOpen,
+  ListChecks,
+  ListFilter,
   MessageSquareText,
   MessagesSquare,
   Radio,
+  ScanSearch,
   ScrollText,
   Smartphone,
+  Target,
   Terminal,
   Timer,
   UserRound,
@@ -44,6 +50,7 @@ import { Close, Empty, Modal, ProjectLabel, SaveButton, Spinner, StateBadge, Sta
 import TaskLink from './TaskLink'
 import Gallery, { ImageStrip } from './Gallery'
 import Trace, { ActivityOverview } from './Trace'
+import './brief.css'
 
 function Rich({ text }: { text: string }) {
   return (
@@ -98,6 +105,110 @@ function Original({ entries }: { entries: Note[] }) {
   )
 }
 
+function PlanMeter({ detail: d }: { detail: Detail }) {
+  const total = d.plan.length
+  const done = d.plan.filter((p) => p.status === 'completed').length
+  if (!total) return null
+  return (
+    <span
+      className="plan-meter"
+      aria-label="计划已完成"
+      role="progressbar"
+      aria-valuenow={done}
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuetext={`已完成 ${done} 项，共 ${total} 项`}
+    >
+      <span aria-hidden className={total > 18 ? 'continuous' : ''}>
+        {total <= 18 ? (
+          d.plan.map((p, i) => (
+            <i
+              key={i}
+              className={p.status === 'completed' ? 'done' : isActiveStep(d, p.status) ? 'current' : ''}
+            />
+          ))
+        ) : (
+          <i className="done" style={{ flexBasis: (done / total) * 100 + '%' }} />
+        )}
+      </span>
+      <b>
+        {done} / {total}
+      </b>
+    </span>
+  )
+}
+
+function isActiveStep(detail: Detail, status: string) {
+  return detail.state === 'running' && (status === 'in_progress' || status === 'inProgress')
+}
+
+function TaskBrief({ detail: d, openPlan }: { detail: Detail; openPlan: () => void }) {
+  const digest = d.digest
+  const plan = !!d.plan.length
+  const goal = digest?.goal
+  const changes = digest?.changes ?? d.highlights.slice(0, 3)
+  const checks = digest?.verification ?? []
+  const pending = digest?.pending ?? []
+  const points = changes.length + checks.length + pending.length
+  // A short answer reads better in full. Live questions stay next to their original wording.
+  const show = d.result.length >= 90 && (points > 1 || (points > 0 && d.result.length > 260))
+  if (!show && !plan) return null
+  const rows = [
+    { icon: Target, label: '目标', lines: goal && goal !== d.title ? [goal] : [] },
+    { icon: FileDiff, label: d.files ? '核心改动' : '结果要点', lines: changes },
+    { icon: ScanSearch, label: '验证记录', lines: checks },
+    { icon: Flag, label: '待办与问题', lines: pending, attention: true },
+  ]
+  return (
+    <section className="result-summary task-brief" aria-label={show ? '任务摘要' : '计划进度'}>
+      {show && (
+        <>
+          <div className="detail-heading">
+            <h3>
+              <ListFilter size={17} />
+              任务摘要
+            </h3>
+            <span>本机提取</span>
+          </div>
+          <dl>
+            {rows
+              .filter((r) => r.lines.length)
+              .map(({ icon: Icon, label, lines, attention }) => (
+                <div key={label} className={attention ? 'brief-attention' : ''}>
+                  <dt>
+                    <Icon size={14} />
+                    {label}
+                  </dt>
+                  <dd>
+                    {lines.map((line, i) => (
+                      <p key={i}>{line}</p>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+          </dl>
+        </>
+      )}
+      {plan && (
+        <button className="brief-plan" onClick={openPlan}>
+          <span>
+            <ListChecks size={16} />
+            计划进度
+            <PlanMeter detail={d} />
+            <ChevronRight size={15} />
+          </span>
+          {d.brief?.stage && (
+            <span className="brief-stage">
+              <CircleDot size={14} />
+              {d.brief.stage}
+            </span>
+          )}
+        </button>
+      )}
+    </section>
+  )
+}
+
 function Progress({ detail: d }: { detail: Detail }) {
   const [ascending, order] = useState(false)
   const notes = d.notes.map((m, i) => ({ ...m, step: i + 1 }))
@@ -135,13 +246,19 @@ function Progress({ detail: d }: { detail: Detail }) {
           <h3>
             <ListChecks size={17} />
             任务计划
+            <PlanMeter detail={d} />
           </h3>
-          {d.plan.map((p, i) => (
-            <p key={i}>
-              {p.status === 'completed' ? <CircleCheck size={15} /> : <i />}
-              {p.text}
-            </p>
-          ))}
+          {d.plan.map((p, i) => {
+            const done = p.status === 'completed'
+            const active = isActiveStep(d, p.status)
+            const Icon = done ? CircleCheck : active ? CircleDot : Circle
+            return (
+              <p key={i} className={active ? 'plan-active' : done ? 'plan-done' : ''}>
+                <Icon role="img" aria-label={done ? '已完成' : active ? '进行中' : '未标记完成'} size={15} />
+                {p.text}
+              </p>
+            )
+          })}
         </div>
       )}
       <div className="detail-heading">
@@ -351,15 +468,22 @@ function Result({
   }
   const latest = d.notes.at(-1)
   const hasResult = !!d.result
+  const followup = d.requests.at(-1)
+  const replied = d.state === 'running' && latest && followup && latest.time < followup.time
   return (
     <div className="result">
-      {!hasResult && (
+      {!hasResult && (latest || !d.plan.length || d.state !== 'running') && (
         <div className={'live-update ' + d.state}>
           <div className="detail-heading">
-            <h3>{d.state === 'running' ? <Radio size={16} /> : <Activity size={16} />}最新进展</h3>
-            <time>{when(latest?.time || d.updated)}</time>
+            <h3>
+              {d.state === 'running' ? <Radio size={16} /> : <Activity size={16} />}
+              {d.news.kind === 'question' ? '等待回复' : '最新进展'}
+            </h3>
+            <time>{when(replied ? followup.time : latest?.time || d.updated)}</time>
           </div>
-          {latest ? (
+          {replied ? (
+            <p>已收到补充请求，等待 Codex 更新进展。</p>
+          ) : latest ? (
             <Rich text={latest.text} />
           ) : (
             <p>
@@ -368,6 +492,7 @@ function Result({
                 : '本轮没有留下进度说明或最终回复。'}
             </p>
           )}
+          {d.news.kind === 'question' && <p className="muted">请在 Codex 中回复。</p>}
           {d.state === 'unknown' && <p className="muted">该轮未记录结束事件，请在 Codex 中确认当前状态。</p>}
           {!!d.notes.length && (
             <button className="text-link" onClick={() => tab('progress')}>
@@ -377,22 +502,7 @@ function Result({
           )}
         </div>
       )}
-      {hasResult && d.highlights.length > 1 && d.result.length > 260 && (
-        <div className="result-summary">
-          <div className="detail-heading">
-            <h3>
-              <ListChecks size={17} />
-              {d.files ? '核心改动' : '结果摘要'}
-            </h3>
-            <span>摘自最终回复</span>
-          </div>
-          <ul>
-            {d.highlights.slice(0, 3).map((p, i) => (
-              <li key={i}>{p}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <TaskBrief detail={d} openPlan={() => tab('progress')} />
       <div className="references">
         <Original entries={d.requests} />
         <Deliverables items={d.artifacts} local={local} />

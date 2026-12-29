@@ -10,7 +10,9 @@ const { version } = JSON.parse(read('package.json'))
 const repo = 'https://github.com/houshonEr/codex-orbit'
 const docs = repo + '/blob/v' + version + '/docs/'
 const images = new Set(
-  ['account', 'approval', 'login', 'overview', 'phone', 'updates', 'reply'].map((n) => n + '.webp'),
+  ['account', 'approval', 'login', 'overview', 'timeline', 'compare', 'phone', 'updates', 'reply'].map(
+    (n) => n + '.webp',
+  ),
 )
 const targets = new Set()
 const anchors = new Set()
@@ -67,6 +69,11 @@ th{background:#ebeede}
 th:first-child:nth-last-child(2){width:30%}
 footer{font-size:14px}
 @media(max-width:620px){body{font-size:15px}header,footer{padding:17px 4px}header span{font-size:11px}main{padding:20px 15px}th,td{font-size:14px;padding:6px}td:has(img){padding:2px}h2{font-size:21px;margin-top:24px;padding-top:19px}}
+@media screen and (max-width:620px){
+  table:has(img) thead{display:none}
+  table:has(img),table:has(img) tbody,table:has(img) tr,table:has(img) td{display:block}
+  table:has(img) td{width:min(320px,100%);margin:10px auto;border-radius:8px}
+}
 @media print{body,main{background:white}main{padding:0;border:none;box-shadow:none}header,footer{display:none}h2,h3{break-after:avoid}img,tr{break-inside:avoid}pre{white-space:pre-wrap}}
 `
 const page = `<!doctype html>

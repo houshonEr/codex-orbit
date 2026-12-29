@@ -20,6 +20,7 @@ export interface News {
   time: number
 }
 export interface Task {
+  brief?: { focus: string; completed: number; total: number; stage: string }
   news: News
   id: string
   thread: string
@@ -60,6 +61,7 @@ export interface Change {
   del: number
 }
 export interface Detail extends Task {
+  digest?: { goal: string; changes: string[]; verification: string[]; pending: string[] }
   tracks: Record<'notes' | 'commands' | 'patches', number[]>
   requests: Note[]
   result: string
