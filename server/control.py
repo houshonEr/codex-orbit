@@ -22,6 +22,7 @@ from .desktop_pick import Picker
 from .inbox import project_inbox
 from .live import HOST_ERRORS, LOCAL, OPERATIONS, Links
 from .media import key
+from .policy import Policy, check_manage
 from .receipts import WINDOW, Deliveries, reference
 from .relay import MESSAGES as RELAY_MESSAGES
 from .relay import content, ms
@@ -59,10 +60,11 @@ RESUMED_ACTIONS = {
     "desktop/decide",
     "trust/end",
 }
-TRUST_PC = {"trust/save", "trust/forget", "trust/auto", "trust/batch"}
+TRUST_PC = {"trust/save", "trust/forget", "trust/auto", "trust/batch", "trust/manage"}
 SIMPLE = {
     "summary": set(),
     "hub": set(),
+    "trust/manage": {"ticket", "device", "projects", "action", "days", "remove", "confirm"},
     "trust/batch": {"ticket", "device", "projects", "rights", "days", "confirm"},
     "trust/switch": {"project", "task", "ticket", "confirm"},
     "trust/return": {"project", "id", "ticket"},
@@ -130,6 +132,7 @@ def _check_fields(op, fields):
         not in {
             "rights",
             "projects",
+            "remove",
             "minutes",
             "days",
             "confirm",
@@ -146,6 +149,8 @@ def _check_fields(op, fields):
     for name in ("paused", "queue", "write", "allowed"):
         if name in fields and type(fields[name]) is not bool:
             raise ValueError("请检查任务选项。")
+    if op == "trust/manage":
+        check_manage(fields)
     if op == "trust/batch":
         check_batch(fields)
     if op in ("trust/return", "trust/pick", "trust/switch", "trust/batch") and not re.fullmatch(
@@ -226,6 +231,7 @@ class Control:
         self.auto = Automatic(self)
         self.picker = Picker(self)
         self.hub = Hub(self)
+        self.policy = Policy(self)
         self.checkpoints = {}
         self.drafts: dict[str, Draft] = {}
         self.receipts: dict[tuple[str, str], str] = {}
@@ -423,6 +429,7 @@ class Control:
             self.owner, self.channel = owner, _token()
             self.auto.offers.clear()
             self.hub.setup = None
+            self.policy = Policy(self)
             self.desktop.reset()
             self.links.reset()
             self.checkpoints.clear()
@@ -843,7 +850,7 @@ class Control:
             raise RemoteDenied()
         projects = self._projects(view)
         self._sync(scope, view)
-        if op in ("summary", "hub", "trust/batch"):
+        if op in ("summary", "hub", "trust/batch", "trust/manage"):
             return None
         project = fields["project"]
         if project not in projects or scope.projects is not None and project not in scope.projects:
@@ -1235,9 +1242,12 @@ class Control:
         # Do not delay a desktop stop or a decision on an unrelated device lookup. Device
         # labels are for display only. Grant creation always fetches and checks the peer anew.
         devices = (
-            self._devices(scope) if not grant and op in ("status", "enable", "hub", "trust/batch") else None
+            self._devices(scope)
+            if not grant and op in ("status", "enable", "hub", "trust/batch", "trust/manage")
+            else None
         )
-        approved = self.app.remote.approved_grant(fields["device"]) if op == "trust/batch" else None
+        approving = op == "trust/batch" or (op == "trust/manage" and fields["action"] == "renew")
+        approved = self.app.remote.approved_grant(fields["device"]) if approving else None
         candidate = self._candidate(scope, fields, devices, view, cap) if op == "enable" else None
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
@@ -1254,6 +1264,7 @@ class Control:
                 "trust/pick",
                 "trust/switch",
                 "trust/batch",
+                "trust/manage",
             )
             or op in OPERATIONS
             or op in OPS
@@ -1264,10 +1275,15 @@ class Control:
             lease = self._authenticate(op, fields, scope, view, grant, current)
             if devices is not None:
                 self.devices = devices
-            if op in ("hub", "trust/batch"):
+            if op in ("hub", "trust/batch", "trust/manage"):
                 if op == "trust/batch":
                     self.hub.add(fields, scope, view, devices, approved)
-                return self.hub.read(scope, view, grant, devices or [])
+                elif op == "trust/manage":
+                    self.policy.apply(fields, scope, view, devices, approved)
+                hub = self.hub.read(scope, view, grant, devices or [])
+                if not grant:
+                    hub["management"] = self.policy.read(scope, view, devices)
+                return hub
             if candidate:
                 if self.lease:
                     raise ValueError("请先关闭已有的手机控制授权。")

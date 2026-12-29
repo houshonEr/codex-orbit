@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current,.ib-tabs,.ib-list,.ib-detail,.ib-item,.ib-paper,.ib-columns,.rc-page,.rc-view,.rc-list,.rc-recheck,.rc-tabs,.rc-grid,.ct-toolbar',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current,.ib-tabs,.ib-list,.ib-detail,.ib-item,.ib-paper,.ib-columns,.rc-page,.rc-view,.rc-list,.rc-recheck,.rc-tabs,.rc-grid,.ct-toolbar,.tm-page,.tm-rule,.tm-editor,.tm-warning,.tm-diffs,.tm-grid,.tm-actions,.tm-result',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -26,42 +26,47 @@ async function check(page, label, scope = page) {
   const hubShot = label?.endsWith('200')
   const inboxShot = label?.endsWith('210')
   const receiptShot = label?.endsWith('220')
+  const policyShot = label?.endsWith('230')
   if (
     label &&
-    (receiptShot
-      ? ['1', label].includes(process.env.ORBIT_220_SHOTS)
-      : inboxShot
-        ? ['1', label].includes(process.env.ORBIT_210_SHOTS)
-        : hubShot
-          ? ['1', label].includes(process.env.ORBIT_200_SHOTS)
-          : pickerShot
-            ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
-            : automaticShot
-              ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
-              : trustShot
-                ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
-                : lockShot
-                  ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
-                  : process.env.ORBIT_PROJECT_SHOTS === '1' ||
-                    (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+    (policyShot
+      ? ['1', label].includes(process.env.ORBIT_230_SHOTS)
+      : receiptShot
+        ? ['1', label].includes(process.env.ORBIT_220_SHOTS)
+        : inboxShot
+          ? ['1', label].includes(process.env.ORBIT_210_SHOTS)
+          : hubShot
+            ? ['1', label].includes(process.env.ORBIT_200_SHOTS)
+            : pickerShot
+              ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
+              : automaticShot
+                ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
+                : trustShot
+                  ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
+                  : lockShot
+                    ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
+                    : process.env.ORBIT_PROJECT_SHOTS === '1' ||
+                      (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
   ) {
-    const dir = receiptShot
-      ? '.local/v220'
-      : inboxShot
-        ? '.local/v210'
-        : hubShot
-          ? '.local/v200'
-          : pickerShot
-            ? '.local/v190'
-            : automaticShot
-              ? '.local/v180'
-              : trustShot
-                ? '.local/v170'
-                : lockShot
-                  ? '.local/v160'
-                  : current
-                    ? '.local/v150'
-                    : '.local/v140'
+    const dir = policyShot
+      ? '.local/v230'
+      : receiptShot
+        ? '.local/v220'
+        : inboxShot
+          ? '.local/v210'
+          : hubShot
+            ? '.local/v200'
+            : pickerShot
+              ? '.local/v190'
+              : automaticShot
+                ? '.local/v180'
+                : trustShot
+                  ? '.local/v170'
+                  : lockShot
+                    ? '.local/v160'
+                    : current
+                      ? '.local/v150'
+                      : '.local/v140'
     await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
@@ -77,7 +82,8 @@ async function check(page, label, scope = page) {
           pickerShot ||
           hubShot ||
           inboxShot ||
-          receiptShot
+          receiptShot ||
+          policyShot
             ? ''
             : '140') +
           '.webp',
@@ -2222,5 +2228,280 @@ await fixture(async ({ pc, phone, call }) => {
   await Promise.all([mobile, pc].map((page) => page.unrouteAll({ behavior: 'wait' })))
   console.log(
     '✓ scoped receipts, desktop and inbox disconnect, read-only recheck, operation and channel mismatch, legacy, filters and 320–1440 px',
+  )
+}, 'control')
+
+// Synthetic policies. No rule, device or task is obtained from a live profile.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const [sky, sea, museum] = ['星图工作室', '潮汐观测站', '微型博物馆'].map(
+    (name) => board.projects.find((p) => p.name === name).id,
+  )
+  const source = board.tasks.find((t) => t.project === sky && t.state === 'running')
+  const task = source.id
+  const day = 86400000
+  const now = Date.now()
+  const phoneA = { id: '1'.repeat(24), name: '随行手机', os: 'iOS' }
+  const phoneB = { id: '2'.repeat(24), name: '工作手机', os: 'Android' }
+  let peers = [phoneA, phoneB]
+  let serial = 1
+  let failed = false
+  let writes = []
+  const ticket = () => serial.toString(16).padStart(32, '0')
+  const make = (project, device, days, rights, active = false) => ({
+    project,
+    device: device.id,
+    until: now + days * day,
+    rights,
+    active,
+    temporary: false,
+    canRenew: !active,
+    automatic: project === sky,
+    paused: false,
+  })
+  let rules = [
+    make(sky, phoneA, 3, ['execute', 'interrupt', 'approve']),
+    make(sea, phoneA, 41, ['execute', 'approve']),
+    make(museum, phoneB, 21, ['execute', 'interrupt'], true),
+  ]
+  const visible = (local) => rules.filter((r) => local || r.device === phoneA.id)
+  const hub = (local) => ({
+    local,
+    serverTime: now,
+    inbox: [],
+    setup: '',
+    free: 9,
+    activeProject: local ? rules.find((r) => r.active)?.project || '' : '',
+    activeTask: '',
+    devices: local ? peers : [],
+    management: local ? { ticket: ticket(), rules } : undefined,
+    projects: visible(local).map((r) => ({
+      project: r.project,
+      mode: r.active ? 'active' : 'trusted',
+      until: r.active ? now + 3600000 : r.until,
+      rights: r.rights,
+      trustedUntil: r.until,
+      trustedRights: r.rights,
+      reason: '',
+      ticket: local ? '' : 'a'.repeat(32),
+      tasks:
+        r.project === sky
+          ? [{ task, state: 'running', approval: false, current: false, selectable: !local }]
+          : [],
+    })),
+  })
+  async function setup(page, local) {
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request()
+      const op = req.url().split('/api/control/')[1],
+        fields = req.postDataJSON()
+      const send = (json) => route.fulfill({ json })
+      if (op === 'summary')
+        return send({
+          hub: true,
+          inbox: { approve: 0, answer: 0, join: 0 },
+          projects: visible(local).map((r) => ({
+            project: r.project,
+            enabled: false,
+            trusted: true,
+            waiting: 0,
+            queued: 0,
+            running: 0,
+            rev: String(serial),
+          })),
+        })
+      if (op === 'hub') return send(hub(local))
+      if (op === 'status') return route.fallback()
+      writes.push({ op, fields, local, ticket: ticket() })
+      serial++
+      if (op !== 'trust/manage' || !local || failed) return route.abort()
+      rules = rules.flatMap((r) => {
+        if (!fields.projects.includes(r.project)) return [r]
+        if (fields.action === 'revoke') return []
+        if (fields.action === 'renew') return [{ ...r, until: now + fields.days * day }]
+        return [{ ...r, rights: r.rights.filter((v) => !fields.remove.includes(v)) }]
+      })
+      return send(hub(true))
+    })
+    await page.reload()
+    if (local) {
+      await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+      await button(page, '全项目任务台').click()
+      await button(page, '管理信任').click()
+      await page.locator('.tm-rule').first().waitFor()
+    } else {
+      await page.locator('.mobile-nav .command-nav').click()
+      await page.locator('.tm-warning').waitFor()
+    }
+  }
+  await setup(pc, true)
+  await setup(mobile, false)
+  const rule = (name) => pc.locator('.tm-rule').filter({ hasText: name }).locator('input')
+  const skyRule = rule('星图工作室'),
+    seaRule = rule('潮汐观测站'),
+    museumRule = rule('微型博物馆')
+  const review = button(pc, '核对变更')
+  assert.equal(await pc.locator('.tm-rule input:checked').count(), 0)
+  assert.equal(await button(mobile, '管理信任').count(), 0)
+  await mobile.setViewportSize({ width: 390, height: 806 })
+  await check(mobile, 'policyphone230')
+  await button(mobile, '查看信任详情').click()
+  const phoneDetail = sheet(mobile, '本手机的项目信任')
+  await phoneDetail.getByText('信任至', { exact: false }).first().waitFor()
+  assert.equal(await phoneDetail.locator('.tm-read').count(), 2)
+  for (const label of ['续期', '收窄权限', '撤销', '核对变更'])
+    assert.equal(await button(mobile, label).count(), 0)
+  for (const width of [320, 390, 768]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await button(phoneDetail, '返回').click()
+  await pc.getByLabel('搜索项目信任').fill('单次审批')
+  assert.equal(await pc.locator('.tm-rule').count(), 2)
+  await pc.getByLabel('搜索项目信任').fill('')
+  await button(pc, '即将到期').click()
+  assert.equal(await pc.locator('.tm-rule').count(), 1)
+  await button(pc, '全部').click()
+  await pc.getByLabel('筛选信任设备').selectOption({ index: 1 })
+  assert.equal(await pc.locator('.tm-rule').count(), 2)
+  await button(pc, '选中同设备项目').click()
+  await pc.getByLabel('筛选信任设备').selectOption('')
+  assert.equal(await museumRule.isDisabled(), true)
+  assert.equal(await review.isDisabled(), true)
+  await button(pc, '90 天').click()
+  await check(pc, 'policywide230')
+  await review.click()
+  const renewal = sheet(pc, '核对续期')
+  await renewal.waitFor()
+  await check(pc, 'policyrenew230', renewal)
+  assert.equal(writes.length, 0)
+  serial++
+  await pc.evaluate(() => window.dispatchEvent(new Event('online')))
+  await renewal.getByText(/授权状态已变化/).waitFor()
+  assert.equal(await button(renewal, '确认续期').count(), 0)
+  await button(renewal, '返回').click()
+  await review.click()
+  await button(renewal, '确认续期').click()
+  await pc
+    .locator('.tm-result')
+    .getByText(/已续期/)
+    .waitFor()
+  await check(pc, 'policyresult230', pc.locator('.tm-result'))
+  await button(mobile, '同步任务台').click()
+  await mobile.locator('.tm-summary').waitFor()
+  assert.equal(await mobile.locator('.tm-warning').count(), 0)
+  assert.deepEqual(writes[0].fields, {
+    ticket: writes[0].ticket,
+    projects: [sky, sea],
+    device: phoneA.id,
+    action: 'renew',
+    days: 90,
+    remove: [],
+    confirm: true,
+  })
+  await button(pc, '收起变更回执').click()
+  await skyRule.check()
+  await seaRule.check()
+  await button(pc, '收窄权限').click()
+  assert.equal(await review.isDisabled(), true)
+  await pc.getByLabel('移除单次审批').check()
+  await pc.locator('.theme-btn').click()
+  await check(pc, 'policyreduce230')
+  await review.click()
+  const narrow = sheet(pc, '核对收窄权限')
+  await button(narrow, '确认收窄权限').click()
+  await pc
+    .locator('.tm-result')
+    .getByText(/已收窄权限/)
+    .waitFor()
+  assert.deepEqual(writes[1].fields, {
+    ticket: writes[1].ticket,
+    projects: [sky, sea],
+    device: phoneA.id,
+    action: 'restrict',
+    days: 0,
+    remove: ['approve'],
+    confirm: true,
+  })
+  await pc.locator('.theme-btn').click()
+  await button(pc, '收起变更回执').click()
+  await museumRule.check()
+  assert.equal(await review.isDisabled(), true)
+  await button(pc, '撤销').click()
+  await review.click()
+  const revoke = sheet(pc, '核对撤销')
+  await revoke.getByText(/本次接管将结束/).waitFor()
+  await check(pc, 'policyrevoke230', revoke)
+  await button(revoke, '确认撤销').click()
+  await pc
+    .locator('.tm-result')
+    .getByRole('heading', { name: /已撤销/ })
+    .waitFor()
+  assert.deepEqual(writes[2].fields, {
+    ticket: writes[2].ticket,
+    projects: [museum],
+    device: phoneB.id,
+    action: 'revoke',
+    days: 0,
+    remove: [],
+    confirm: true,
+  })
+  await button(pc, '收起变更回执').click()
+  peers = [{ ...phoneA, name: '192.0.2.1' }]
+  rules = rules.map((r) => ({ ...r, temporary: r.project === sea, canRenew: false, until: now + day }))
+  serial++
+  await button(pc, '同步项目信任').click()
+  await pc.getByText(/临时控制中/).waitFor()
+  assert.equal(await seaRule.isDisabled(), true)
+  const rendered = await pc.locator('.tm-page').innerText()
+  assert.ok(!rendered.includes(phoneA.id) && !rendered.includes('192.0.2.1'))
+  await skyRule.check()
+  assert.equal(await review.isDisabled(), true)
+  await button(pc, '收窄权限').click()
+  await pc.getByLabel('移除单次审批').check()
+  assert.equal(await review.isDisabled(), true)
+  await pc.getByLabel('移除暂停本轮').check()
+  await review.click()
+  failed = true
+  await button(narrow, '确认收窄权限').click()
+  await narrow.getByText(/未收到回执/).waitFor()
+  await pc.evaluate(() => window.dispatchEvent(new Event('online')))
+  assert.equal(await button(narrow, '确认收窄权限').count(), 0)
+  await button(narrow, '返回').click()
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await pc.setViewportSize({ width, height: 920 })
+    await check(pc)
+  }
+  assert.equal(writes.length, 4)
+  assert.ok(writes.every((w) => w.local && w.op === 'trust/manage'))
+  failed = false
+  await button(pc, '清空选择').click()
+  peers = []
+  rules = rules.map((r) => ({ ...r, temporary: false }))
+  serial++
+  await button(pc, '同步项目信任').click()
+  await pc
+    .locator('.tm-rule')
+    .getByText(/待核实设备/)
+    .first()
+    .waitFor()
+  await skyRule.check()
+  await seaRule.check()
+  await button(pc, '续期').click()
+  assert.equal(await review.isDisabled(), true)
+  await button(pc, '收窄权限').click()
+  await pc.getByLabel('移除暂停本轮').check()
+  await review.click()
+  await narrow.getByText(/权限无需调整/).waitFor()
+  await button(narrow, '确认收窄权限').click()
+  await pc
+    .locator('.tm-result')
+    .getByRole('heading', { name: /已收窄权限 · 1 个项目/ })
+    .waitFor()
+  assert.equal(writes.length, 5)
+  await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ trust management, device isolation, exact expiry, restrict, active revoke, stale offer, lost receipt, redaction and read-only phone',
   )
 }, 'control')

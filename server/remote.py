@@ -277,6 +277,31 @@ class Remote:
                 raise RemoteDenied()
             self.settings.add_trust(grant.principal, expected, additions)
 
+    def management_scope(self, scope, devices):
+        """Include offline approvals so local revocation never needs a live peer."""
+        with self._mutex:
+            if not scope or self.accounts.current() != scope:
+                raise RemoteDenied()
+            listed = self.device_scope(scope.principal, devices)
+            modes = self._active(scope)
+            versions = tuple(sorted((d, mode, self._versions.get(d, 0)) for d, mode in modes.items()))
+            return self._generation, listed, versions
+
+    def edit_projects(self, scope, devices, reviewed, device, expected, changes, approved):
+        with self._mutex:
+            if self.management_scope(scope, devices) != reviewed:
+                raise RemoteDenied()
+            extending = any(new and new.until > expected[pid].until for pid, new in changes.items())
+            if extending and (
+                not approved
+                or approved.principal != scope.principal
+                or approved.device != device
+                or not any(d["id"] == device for d in devices)
+                or not self._valid(approved)
+            ):
+                raise RemoteDenied()
+            self.settings.edit_trust(scope.principal, device, expected, changes, generation=reviewed[0])
+
     def valid_grant(self, grant: Grant) -> bool:
         with self._mutex:
             return self._valid(grant)

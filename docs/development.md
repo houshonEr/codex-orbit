@@ -99,6 +99,12 @@ $env:ORBIT_STAGE = '1'
 
 `control/status` 在 rev 中包含本项目、本通道的 receipts。前端仅在服务端支持时增加 track，断线后只读查询，核对项目、通道、操作与完整编号。桌面由窗口观察结果更新，控制任务由 running、steered、resolved 和结束事件更新。共享端撤回或解决请求不能证明由本端批准。可运行 `python -m unittest tests.test_receipts tests.test_receipts_http tests.test_control_engine.EngineTests`。
 
+### 项目信任管理
+
+本机 `control/hub` 返回 management，包含当前可见规则的简要信息和短时确认票据。手机只有 projects 中与当前授权匹配的 trustedUntil、trustedRights 和服务端时间。修改使用本机独占的 `control/trust/manage`。续期、收窄和撤销按同一设备分组，在控制锁内重新核对项目和租约，设备锁内核对授权版本，最后由 Settings.edit_trust 比较完整快照后一次写入。
+
+自动接管的暂停状态和原有任务引用在续期或收窄时保留。不能对临时控制中的项目执行批量变更。撤销活动的长期信任只结束接管，不向原桌面任务发中断命令。测试命令为 `python -m unittest tests.test_policy tests.test_policy_http tests.test_hub_http`。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

@@ -177,6 +177,8 @@ class Hub:
                     rights=sorted(access.rights) if access else [],
                     until=access.until if access else 0,
                     mode=mode,
+                    trustedUntil=rule.until if rule else 0,
+                    trustedRights=sorted(rule.rights) if rule else [],
                     reason=self._reason(pid, grant, lease, rule),
                     tasks=tasks,
                     ticket=offer["ticket"] if offer else "",
@@ -194,6 +196,7 @@ class Hub:
                         item["reason"] = "请先授权外出设备。" if not devices else "无法核验项目目录。"
         return dict(
             local=not grant,
+            serverTime=ms(),
             projects=visible,
             inbox=inbox,
             activeProject=active.project if active else "",

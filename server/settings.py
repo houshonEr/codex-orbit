@@ -8,7 +8,7 @@ import re
 import tempfile
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .media import key
@@ -298,6 +298,45 @@ class Settings:
             ):
                 raise ValueError("信任范围或设备已变化，请重新核对。")
             self._commit(True, owner, self._devices, rules | additions)
+
+    def edit_trust(self, owner, device, expected, changes, *, generation=None):
+        """Compare the full reviewed snapshot and commit all replacements together."""
+        with self._lock:
+            rules = self.trusted(owner)
+            if (
+                not changes
+                or not self._linked
+                or not owner
+                or owner != self._owner
+                or rules != expected
+                or generation is not None
+                and self._generation != generation
+            ):
+                raise ValueError("设备信任已变化，请刷新后重试。")
+            for project, new in changes.items():
+                old = rules.get(project)
+                if not old or old.device != device or self._devices.get(device) != old.mode:
+                    raise ValueError("项目或设备授权已变化，请重新核对。")
+                if new is None:
+                    del rules[project]
+                    continue
+                # Only the id and either the validity period or a subset of
+                # existing rights may change. Never replace a root, pin or mode.
+                if not ID.fullmatch(new.id) or new.id == old.id or not new.active():
+                    raise ValueError("请重新核对设备信任。")
+                if new.until > old.until:
+                    if new.until - new.created not in (30 * DAY, 90 * DAY):
+                        raise ValueError("请选择有效的信任期限。")
+                    allowed = replace(old, id=new.id, created=new.created, until=new.until)
+                else:
+                    rights = tuple(r for r in old.rights if r in new.rights)
+                    if "execute" not in rights or rights == old.rights:
+                        raise ValueError("请选择要移除的权限。")
+                    allowed = replace(old, id=new.id, rights=rights)
+                if new != allowed:
+                    raise ValueError("请重新核对设备信任的变更范围。")
+                rules[project] = new
+            self._commit(True, owner, self._devices, rules)
 
     def _except_device(self, owner, device):
         if self._owner != owner:

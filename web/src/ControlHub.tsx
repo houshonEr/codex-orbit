@@ -20,6 +20,14 @@ import { desktopRights, type Right, type Status, type InboxItem } from './contro
 import { InboxEntry, InboxList, type InboxFilter } from './ControlInbox'
 import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ProjectMark, Spinner } from './ui'
+import {
+  TrustManager,
+  PhoneTrust,
+  canManage,
+  deviceLabel,
+  type TrustRule,
+  type TrustChange,
+} from './ControlTrust'
 import './ControlHub.css'
 
 type Turn = {
@@ -30,6 +38,8 @@ type Turn = {
   selectable: boolean
 }
 type Member = {
+  trustedUntil?: number
+  trustedRights?: Right[]
   project: string
   rights: Right[]
   until: number
@@ -38,7 +48,9 @@ type Member = {
   tasks: Turn[]
   ticket: string
 }
-type Hub = {
+export type Hub = {
+  serverTime?: number
+  management?: { ticket: string; rules: TrustRule[] }
   inbox?: InboxItem[]
   local: boolean
   projects: Member[]
@@ -135,27 +147,32 @@ function useHub({ local, open, onChange }: Props) {
     fail('')
     tell('')
   }
-  async function submit(action: Batch | Row) {
+  async function submit(action: Batch | Row | TrustChange) {
     const live = current.current
     if (!visible() || writing.current || !live) return false
     const batch = 'projects' in action
     const member = !batch && live.projects.find((p) => p.project === action.project.id)
-    const valid = batch
-      ? local &&
-        !!action.ticket &&
-        action.ticket === live.setup &&
-        action.projects.length > 0 &&
-        action.projects.length <= live.free &&
-        action.projects.every((id) =>
-          live.projects.some((p) => p.project === id && p.mode === 'available'),
-        ) &&
-        live.devices.some((d) => d.id === action.device)
-      : !local &&
-        action.source === sourceOf(live) &&
-        member &&
-        member.ticket &&
-        member.ticket === action.member.ticket &&
-        member.tasks.some((t) => t.task === action.task.id && t.selectable && t.state === action.turn.state)
+    const valid =
+      'action' in action
+        ? local && canManage(live, action)
+        : batch
+          ? local &&
+            !!action.ticket &&
+            action.ticket === live.setup &&
+            action.projects.length > 0 &&
+            action.projects.length <= live.free &&
+            action.projects.every((id) =>
+              live.projects.some((p) => p.project === id && p.mode === 'available'),
+            ) &&
+            live.devices.some((d) => d.id === action.device)
+          : !local &&
+            action.source === sourceOf(live) &&
+            member &&
+            member.ticket &&
+            member.ticket === action.member.ticket &&
+            member.tasks.some(
+              (t) => t.task === action.task.id && t.selectable && t.state === action.turn.state,
+            )
     if (!valid) {
       fail('任务或授权已变化，请返回重新选择。')
       return false
@@ -166,11 +183,20 @@ function useHub({ local, open, onChange }: Props) {
     clear()
     try {
       if (batch) {
-        const result = await api<Hub>('control/trust/batch', action, AbortSignal.timeout(24000))
+        const manage = 'action' in action
+        const result = await api<Hub>(
+          manage ? 'control/trust/manage' : 'control/trust/batch',
+          action,
+          AbortSignal.timeout(24000),
+        )
         if (id !== serial.current) return false
-        if (!result.local) throw new Error()
+        if (!result.local || (manage && !result.management)) throw new Error()
         set(result)
         current.current = result
+        if (manage) {
+          onChange()
+          return result
+        }
         tell('已为 ' + action.projects.length + ' 个项目设置手机信任。')
       } else {
         const result = await api<Status>(
@@ -220,6 +246,7 @@ function useHub({ local, open, onChange }: Props) {
   }
 }
 type Gate = ReturnType<typeof useHub>
+export type HubGate = Gate
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 function matches(turn: Turn, state: HubFilter['state']) {
   return state === 'all' || (state === 'approval' ? turn.approval : turn.state === state)
@@ -229,6 +256,7 @@ export function ControlHub(props: Props) {
   const gate = useHub(props)
   const { data, busy, fresh, read, notice, error, clear } = gate
   const [batch, setup] = useState(false)
+  const [manage, admin] = useState(false)
   const [review, select] = useState<Row>()
   const search = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
@@ -250,6 +278,19 @@ export function ControlHub(props: Props) {
     )
   const projects = board.projects.filter((p) => p.id !== 'unassigned')
   const byId = new Map(projects.map((p) => [p.id, p]))
+  if (manage && local && data?.management)
+    return (
+      <TrustManager
+        gate={gate}
+        data={data}
+        projects={byId}
+        back={() => {
+          admin(false)
+          clear()
+          window.scrollTo(0, 0)
+        }}
+      />
+    )
   const tasks = new Map(board.tasks.map((t) => [t.id, t]))
   const members = (data?.projects ?? []).filter((m) => byId.has(m.project))
   const all: Row[] = []
@@ -317,6 +358,20 @@ export function ControlHub(props: Props) {
         <OrbitPlate />
         <div className="ct-line">
           {data?.inbox && <InboxEntry count={data.inbox.length} show={props.showInbox} busy={busy} />}
+          {local && data?.management && (
+            <button
+              className="secondary tm-open"
+              disabled={busy}
+              onClick={() => {
+                clear()
+                admin(true)
+                window.scrollTo(0, 0)
+              }}
+            >
+              <LockKeyhole size={16} />
+              管理信任
+            </button>
+          )}
           <button className="icon-btn" aria-label="同步任务台" onClick={read} disabled={busy}>
             <RotateCw size={17} />
           </button>
@@ -348,6 +403,7 @@ export function ControlHub(props: Props) {
         </p>
       )}
       {!data && !error && <Spinner label="正在核对项目信任和任务状态" />}
+      {!local && data && <PhoneTrust data={data} projects={byId} />}
       <div className="hb-grid">
         <section className="hb-main ct-stack" aria-label="跨项目任务">
           {active && (
@@ -722,7 +778,7 @@ function BatchGrant({
               <div className="ct-between">
                 <b className="ct-line">
                   <Smartphone size={17} />
-                  {peer?.name || peer?.os}
+                  {peer && deviceLabel(data, peer.id)}
                 </b>
                 <b>
                   {days} 天 · {scope.length} 个项目
@@ -764,7 +820,7 @@ function BatchGrant({
               <option value="">请选择设备</option>
               {data.devices.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name} · {d.os}
+                  {deviceLabel(data, d.id)}
                 </option>
               ))}
             </Choice>
