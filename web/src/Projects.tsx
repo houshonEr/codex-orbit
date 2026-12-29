@@ -21,6 +21,7 @@ import {
   Folder,
   Images,
   ListChecks,
+  MessagesSquare,
   Pin,
   Radio,
   Search,
@@ -48,6 +49,11 @@ import './projects.css'
 const ProjectAssistant = lazy(() =>
   import('./Assistant').catch(() => ({
     default: () => <Empty title="暂时无法加载助理" text="请检查连接并刷新页面。" />,
+  })),
+)
+const Relay = lazy(() =>
+  import('./Relay').catch(() => ({
+    default: () => <Empty title="暂时无法加载对话" text="请检查连接并刷新页面。" />,
   })),
 )
 
@@ -386,6 +392,7 @@ const tabs = [
   ['gallery', '成果', Images],
   ['files', '文件', FileDiff],
   ['milestones', '里程碑', Flag],
+  ['relay', '对话', MessagesSquare],
 ] as const
 
 function Description({ text }: { text: string }) {
@@ -428,7 +435,10 @@ export function ProjectDesk({
   refine,
   now,
 }: DeskProps) {
-  const [tab, select] = useState<(typeof tabs)[number][0]>('tasks')
+  const allowRelay = !!actions.relay && project.id !== 'unassigned'
+  const [tab, select] = useState<(typeof tabs)[number][0]>(
+    allowRelay && actions.relayStart !== undefined ? 'relay' : 'tasks',
+  )
   const images = useMemo(
     () => board.archive?.items.filter((p) => p.project === project.id) || [],
     [board.archive?.items, project.id],
@@ -524,17 +534,29 @@ export function ProjectDesk({
           <ProjectArt project={project} stats={stats} images={images} />
         )}
       </div>
-      <nav aria-label="项目工作台" className="desk-tabs">
-        {tabs.map(([key, label, Icon]) => (
-          <button key={key} data-tab={key} aria-pressed={key === tab} onClick={() => select(key)}>
-            <Icon size={16} />
-            {label}
-          </button>
-        ))}
+      <nav aria-label="项目工作台" className={'desk-tabs' + (allowRelay ? ' has-relay' : '')}>
+        {tabs
+          .filter(([key]) => key !== 'relay' || allowRelay)
+          .map(([key, label, Icon]) => (
+            <button key={key} data-tab={key} aria-pressed={key === tab} onClick={() => select(key)}>
+              <Icon size={16} />
+              {label}
+            </button>
+          ))}
         {!!stats.last && <time title={fullDate(stats.last)}>{relative(stats.last, now)} 更新</time>}
       </nav>
       {tab === 'tasks' ? (
         children
+      ) : tab === 'relay' && allowRelay ? (
+        <Suspense fallback={<Spinner label="正在打开对话" />}>
+          <Relay
+            key={project.id + ':' + (actions.relayStart || '')}
+            initialTask={actions.relayStart}
+            project={project}
+            tasks={tasks}
+            actions={actions}
+          />
+        </Suspense>
       ) : tab === 'assistant' ? (
         <Suspense fallback={<Spinner label="正在打开助理" />}>
           <ProjectAssistant

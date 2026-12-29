@@ -193,6 +193,8 @@ export interface Info {
   share?: Share
 }
 export interface TaskActions {
+  relay?: (task: Task) => void
+  relayStart?: string
   manage?: (project: string, patch: ProjectPatch) => Promise<void>
   report?: (project: string, range?: string) => void
   inspect?: (photo: string) => void

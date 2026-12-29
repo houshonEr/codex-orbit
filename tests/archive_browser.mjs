@@ -211,7 +211,26 @@ async function manual(page, original) {
   assert.equal(versions(paused, moon).length, 4)
   await button(page.locator('.main-nav'), '任务总览').click()
   await button(page, '立即同步').first().click()
+  // The preview used to move the save button while a pointer click was in flight.
+  let release
+  const blocked = new Promise((resolve) => {
+    release = resolve
+  })
+  const images = '**/api/image/**'
+  const pause = async (route) => {
+    await blocked
+    await route.fallback()
+  }
+  await page.route(images, pause)
   await page.locator('.task .stretch').filter({ hasText: '试排暖色版' }).click()
+  const capture = page.locator('.store-one')
+  await capture.waitFor()
+  const initial = await capture.boundingBox()
+  release()
+  await page.locator('.image-tiles.single img').evaluate((img) => img.decode())
+  await page.unroute(images, pause)
+  const ready = await capture.boundingBox()
+  assert.ok(Math.abs(ready.y - initial.y) <= 2, 'Loading the preview displaced the snapshot button')
   const response = page.waitForResponse((r) => r.url().endsWith('/api/archive/save'))
   await page.locator('.store-one').click()
   assert.equal((await response).status(), 200)

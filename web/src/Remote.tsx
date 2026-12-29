@@ -155,7 +155,7 @@ export function MobileSignIn({
           </div>
           <small className="gate-privacy">
             <LockKeyhole size={13} />
-            只读访问 · 每次登录最长 8 小时
+            默认只读 · 每次登录最长 8 小时
           </small>
         </>
       )}
@@ -201,7 +201,9 @@ function DevicePolicy({
         <Smartphone size={18} />
         {device.name}
       </h3>
-      <p>此设备可以只读查看当前账号在本机的任务、结果和图片。授权在重启后保留，可随时撤销。</p>
+      <p>
+        此设备可以查看当前账号在本机的任务、结果和图片。查看授权在重启后保留，可随时撤销。手机对话需在项目中单独开启。
+      </p>
       <div className="scope-list">
         {(['device', 'chatgpt'] as const).map((id) => (
           <button

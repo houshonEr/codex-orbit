@@ -56,6 +56,7 @@ export async function readBoard(
   view: string,
   previous: BoardVersion | null,
   signal: AbortSignal,
+  dialogue?: (status: string) => void,
 ): Promise<BoardVersion | null> {
   const baseline = previous?.tag && (previous.data.view || '') === view ? previous : null
   const response = await fetch(url, {
@@ -66,8 +67,12 @@ export async function readBoard(
     cache: 'no-store',
     signal,
   })
-  if (response.status === 304 && baseline) return null
+  if (response.status === 304 && baseline) {
+    dialogue?.(response.headers.get('X-Orbit-Dialogue') || '')
+    return null
+  }
   if (!response.ok) throw new HttpError('无法同步任务', response.status)
+  dialogue?.(response.headers.get('X-Orbit-Dialogue') || '')
   const tag = response.headers.get('ETag') || ''
   if (response.headers.get('X-Orbit-Delta') === '1') {
     if (!baseline) throw new Error('缺少完整历史')
@@ -76,7 +81,7 @@ export async function readBoard(
     } catch {
       // A stale or incomplete transition is recovered once, with a fresh authorized snapshot.
       if (signal.aborted) throw signal.reason
-      return readBoard(url, view, null, signal)
+      return readBoard(url, view, null, signal, dialogue)
     }
   }
   const data: Board = await response.json()

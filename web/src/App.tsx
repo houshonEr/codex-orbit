@@ -12,6 +12,7 @@ import {
   Images,
   LayoutDashboard,
   Menu,
+  MessagesSquare,
   PanelLeft,
   PanelLeftClose,
   Radio,
@@ -110,6 +111,8 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const searchInput = useRef<HTMLInputElement>(null)
   const [archiveFocus, focusImage] = useState('')
   const [archiveProject, focusProject] = useState('')
+  const [relayStart, setRelayStart] = useState<string>()
+  const [pulse, setPulse] = useState('')
   const [report, setReport] = useState<{ project: string; range?: string }>()
   const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | 'storage' | ''>(() => {
     if (isMobile) return ''
@@ -140,6 +143,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           feed.view,
           previous.current,
           controller.signal,
+          setPulse,
         )
         if (next) {
           const { data } = next
@@ -158,6 +162,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
         setOffline(false)
         setNow(Date.now())
       } catch (error) {
+        setPulse('')
         const unauthorized = error instanceof HttpError && [401, 403, 409].includes(error.status)
         if (isMobile || unauthorized) {
           setBoard(empty)
@@ -207,6 +212,8 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       setShowImage(false)
     }
     const hotkey = (e: KeyboardEvent) => {
+      if (e.isComposing || (e.target instanceof Element && e.target.closest('textarea,[contenteditable]')))
+        return
       if (document.querySelector('dialog[open]')) return
       if (
         ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') ||
@@ -259,6 +266,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   }
   const navigate = (to: View, p = '', f: Filter = 'all') => {
     focusImage('')
+    setRelayStart(undefined)
     setView(to)
     setProject(to === 'archive' ? '' : p)
     focusProject(to === 'archive' ? p : '')
@@ -296,7 +304,17 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     while (working.current) await new Promise((resolve) => setTimeout(resolve, 80))
     await sync()
   }
+  const canRelay = !!feed.view && !feed.computer && info.transport !== 'lan' && !!board.archive
+  const [pulseId, pulseMode] = pulse.split('-')
+  const pulseProject = canRelay && board.projects.find((p) => p.id === pulseId)
+  const openRelay = (id: string, task = '') => {
+    if (selected) closeDetail()
+    navigate('project', id)
+    setRelayStart(task)
+  }
   const actions: TaskActions = {
+    relay: canRelay ? (task) => openRelay(task.project, task.id) : undefined,
+    relayStart,
     inspect: board.archive ? pickArchive : undefined,
     report: (project, range) => setReport({ project, range }),
     manage:
@@ -584,6 +602,22 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
             </div>
           )}
           {!keyword && view === 'home' && <RecapBanner recap={recap} open={() => setModal('news')} />}
+          {pulseProject &&
+            !keyword &&
+            (view === 'home' || view === 'projects' || (project !== pulseId && pulseMode !== 'enabled')) && (
+              <button className={'dialogue-pulse ' + pulseMode} onClick={() => openRelay(pulseId)}>
+                <MessagesSquare size={18} />
+                <span>{pulseProject.name}</span>
+                <strong>
+                  {pulseMode === 'waiting'
+                    ? '对话等你回复'
+                    : pulseMode === 'active'
+                      ? '对话进行中'
+                      : '手机对话已开启'}
+                </strong>
+                <ChevronRight size={16} />
+              </button>
+            )}
           {board.mode === 'loading' ? (
             offline ? (
               <Empty title="服务连接中断" text="请检查电脑上星轨是否正在运行。" icon={WifiOff} />

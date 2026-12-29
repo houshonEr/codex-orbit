@@ -480,6 +480,65 @@
   font-size: 12px;
   color: var(--muted);
 }
+.dialogue-cite {
+  display: flex;
+  margin: 24px auto 0;
+  max-width: 100%;
+  min-height: 42px;
+}
+.dialogue-pulse {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: var(--teal);
+  background: var(--card);
+  margin: 16px var(--gap) 0;
+  width: calc(100% - 2 * var(--gap));
+  text-align: left;
+  font-size: 13px;
+}
+.dialogue-pulse > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dialogue-pulse.waiting strong {
+  color: var(--orange);
+}
+.dialogue-pulse:hover {
+  border-color: var(--teal);
+}
+@media (max-width: 1190px) {
+  .desk-tabs.has-relay {
+    gap: clamp(9px, 1.8vw, 20px);
+  }
+  .desk-tabs.has-relay time {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .desk-tabs.has-relay {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1fr);
+    gap: 2px;
+  }
+  .desk-tabs.has-relay button {
+    display: flex;
+    justify-content: center;
+    flex-direction: column;
+    min-height: 58px;
+    gap: 3px;
+    font-size: 12px;
+  }
+  .dialogue-pulse {
+    gap: 6px;
+    padding: 10px;
+  }
+}
 .project-desk .filters {
   gap: 6px;
   border: 0;

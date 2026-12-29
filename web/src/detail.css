@@ -306,8 +306,8 @@
   object-fit: cover;
 }
 .image-tiles.single button {
-  height: auto;
-  max-height: 300px;
+  /* Reserve the stage before the lazy preview loads so actions below it stay put. */
+  height: 300px;
 }
 .image-tiles.single img {
   object-fit: contain;

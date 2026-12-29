@@ -24,6 +24,7 @@ from .codex import CodexError
 from .media import MAX_BYTES, project_file
 from .pairing import COOKIE, SESSION_TTL, Pairing, addresses, allowed, qr_url
 from .power import Awake, platform_driver
+from .relay import MESSAGES, Relay
 from .remote import Remote, RemoteDenied
 from .remote import cookie as remote_cookie
 from .tailnet import tail_address
@@ -146,6 +147,7 @@ class App:
         self.remote_guard = threading.RLock()
         self.local = Server(self, "127.0.0.1", port, True)
         self.stopping = threading.Event()
+        self.relay = Relay(self, archive_dir) if self.archiving else None
 
     def enable(self, ip):
         if ip not in addresses():
@@ -238,6 +240,12 @@ class App:
                     if (not status["pin"] and not status["paired"]) or not self.lan_is_current():
                         self.disable()
             self.sync_remote()
+            if self.relay:
+                try:
+                    self.relay.tick()
+                except (OSError, sqlite3.Error):
+                    # Failed local history writes are retried, never resend a turn.
+                    pass
 
     def collect(self):
         # Independent of browser tabs, visibility and UI refresh preferences.
@@ -265,6 +273,11 @@ class App:
             self.local.serve_forever(0.2)
         finally:
             self.stopping.set()
+            if self.relay:
+                try:
+                    self.relay.close()
+                except (OSError, sqlite3.Error):
+                    pass
             self.awake.close()
             self.disable()
             with self.remote_guard:
@@ -542,7 +555,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/project/issue",
             )
         )
-        if post and path != "/api/search" and not manage:
+        relay = post and not machine and app.relay and (local or grant) and path.startswith("/api/relay/")
+        if post and path != "/api/search" and not manage and not relay:
             return self.error("接口不存在", 404)
         if path == "/api/search":
             term = body.get("q")
@@ -579,6 +593,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.error("访问权限已变化，请重新连接。", 401)
         if not local and snapshot.manifest.get("warning"):
             return self.error("暂时无法读取电脑上的记录。", 503)
+        if relay and scope:
+            if self.headers.get("X-Orbit-View") != scope.stamp or snapshot.manifest.get("warning"):
+                return self.error("当前账号或项目已变化，请刷新看板。", 409)
+            try:
+                data = app.relay.act(path.removeprefix("/api/relay/"), body, scope, snapshot, grant, current)
+            except CodexError as exc:
+                return self.error(MESSAGES.get(exc.code, MESSAGES["failed"]), 409)
+            except (OSError, sqlite3.Error):
+                return self.error("无法读写对话历史，请检查电脑空间。请先刷新确认状态，避免重复发送。", 503)
+            except ValueError as exc:
+                return self.error(str(exc))
+            if not current():
+                return self.error("对话权限已变化。", 401)
+            if accepts_gzip(self.headers.get("Accept-Encoding", "")) and data.get("history"):
+                return self.reply(
+                    200,
+                    gzip.compress(encode_json(data), compresslevel=3, mtime=0),
+                    headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+                )
+            return self.json(data)
         if manage and post and scope:
             if self.headers.get("X-Orbit-View") != scope.stamp:
                 return self.error("请刷新后再操作。", 409)
@@ -660,6 +694,10 @@ class Handler(BaseHTTPRequestHandler):
             )
         if path == "/api/board":
             headers = {"ETag": snapshot.etag, "Vary": "Accept-Encoding, X-Orbit-View, X-Orbit-Delta"}
+            if app.relay and scope and (local or grant) and not snapshot.manifest.get("warning"):
+                pulse = app.relay.pulse(scope, grant, snapshot)
+                if pulse:
+                    headers["X-Orbit-Dialogue"] = pulse
             previous = self.headers.get("If-None-Match")
             if previous == snapshot.etag:
                 return self.reply(304, headers=headers)
@@ -741,7 +779,12 @@ class Handler(BaseHTTPRequestHandler):
                 grant = app.remote.identify(
                     *self.client_address,
                     self.server.server_address[0],
-                    fresh=post and path in ("/api/remote/connect", "/api/remote/poll"),
+                    fresh=post
+                    and (
+                        path in ("/api/remote/connect", "/api/remote/poll")
+                        or path.startswith("/api/relay/")
+                        and path != "/api/relay/status"
+                    ),
                 )
                 if not grant:
                     return self._untrusted(path)
@@ -781,7 +824,8 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     return self.error("请求无效", 403)
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 4096:
+                limit = 24576 if path in ("/api/relay/preview", "/api/relay/answer") else 4096
+                if not 0 < length <= limit:
                     return self.error("请求大小无效", 413)
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):

@@ -45,6 +45,13 @@ $env:ORBIT_STAGE = '1'
 - `ORBIT_TRAY_TEST=1` 额外测试 Windows 托盘。`ORBIT_NATIVE_LOGIN_TEST=1` 让便携版测试在空的独立目录请求官方登录网址，核对回调后取消，不会提交凭据。`ORBIT_PORTABLE_LAN_TEST=1` 可额外测试便携版的临时局域网配对。
 - 暂存构建写入 `build/orbit/candidate`。正式打包前退出同一输出路径中运行的程序，移除 `ORBIT_STAGE` 环境变量再运行打包命令。`release` 中包含完整与轻量便携包、源码包和 `SHA256SUMS.txt`。可用 `Get-FileHash -Algorithm SHA256 -LiteralPath <下载文件>` 核对文件。
 
+## 隔离文字对话
+
+- `server/relay.py` 管理单设备单项目限时授权、预览和本机对话库。手机操作需要外出访问、有效会话、额外授权和匹配的账号视图。普通局域网配对、全机历史和未归类项目不提供对话接口。对话预览和发送分开，客户端只确认一次性票据。
+- `server/dispatch.py` 使用独立的标准输入输出连接，核对账号后创建临时隔离线程。参见 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 和 [隔离动态工具说明](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md#isolated-dynamic-tools-experimental)。该功能依赖实验性协议，随包组件为 0.180.0。组件不支持时不降级到普通线程。固定工具 `orbit_question` 仅收发文字，不转交权限审批。
+- `tests/test_dispatch.py` 覆盖隔离条件、事件、澄清、停止与超时。`tests/test_relay.py` 验证授权、账号隔离、提交、分页、断线和撤销。`npm run test:relay` 在回环地址使用模拟设备与响应，包含于 `test:ui`。使用 `ORBIT_ISOLATION_TEST=1` 可额外用兼容的官方组件在临时目录核验隔离启动，不发送提问。没有凭据时也能运行这个检查。
+- 文字对话每次最多运行 15 分钟，澄清等待 5 分钟，最多 8 个问题。引用文字最多 4000 字，请求 2000 字，澄清回复 1000 字，结果保存约 8000 字。对话记录位于独立数据库。不要将其纳入示例、源码包或诊断附件。
+
 ## 完整版中的官方组件
 
 - 使用 --with-codex 时，构建脚本从 [OpenAI 官方发行页](https://github.com/openai/codex/releases/tag/rust-v0.180.0) 获取 Windows x64 Codex App Server 0.180.0。脚本验证上游压缩包、程序和许可文件的固定 SHA-256。程序按原样放在 runtime 目录，保留原数字签名，并附上 Codex 的 LICENSE、NOTICE 与 Ratatui 许可。星轨程序本身未签名。

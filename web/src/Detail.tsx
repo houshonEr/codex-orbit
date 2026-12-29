@@ -53,7 +53,7 @@ import { TaskArchive, type ArchiveControl } from './Storage'
 import Trace, { ActivityOverview } from './Trace'
 import './brief.css'
 
-function Rich({ text }: { text: string }) {
+export function Rich({ text }: { text: string }) {
   return (
     <div className="prose">
       <Markdown
@@ -754,6 +754,11 @@ export default function DetailPanel({
                 ))}
               </div>
             </section>
+          )}
+          {d && actions.relay && task.project !== 'unassigned' && tab === 'result' && (
+            <button className="secondary dialogue-cite" onClick={() => actions.relay?.(task)}>
+              <MessagesSquare size={16} /> 引用本轮追问 <ChevronRight size={14} />
+            </button>
           )}
           {d && (
             <div className="detail-end">

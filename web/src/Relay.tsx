@@ -1,0 +1,583 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ArrowUpRight,
+  ChevronDown,
+  CircleCheckBig,
+  Clock3,
+  FileText,
+  LockKeyhole,
+  MessageCirclePlus,
+  Monitor,
+  Reply,
+  RotateCw,
+  ScanText,
+  ShieldCheck,
+  Smartphone,
+  X,
+} from 'lucide-react'
+import { useFeed } from './feed'
+import { date, fullDate, HttpError, when, type Project, type Task, type TaskActions } from './model'
+import { Empty, Spinner } from './ui'
+import { ActiveTask, ConfirmDialog, HistoryPanel, Result, type Entry } from './RelayTask'
+import './relay.css'
+
+type Status = {
+  rev: string
+  page: number
+  more: boolean
+  local: boolean
+  enabled: boolean
+  devices: { id: string; name: string; os: string }[]
+  device: string
+  until: number
+  remaining: number
+  other: string
+  busy: boolean
+  active: Entry | null
+  history: Entry[]
+}
+type Preview = { ticket: string; prompt: string; context: string; until: number }
+interface Props {
+  project: Project
+  tasks: Task[]
+  actions: TaskActions
+  initialTask?: string
+}
+
+// A poll can precede an approval or revocation and return afterwards.
+// Ignore outdated reads, and never retry a write that may have reached the server.
+function useRelay(project: string) {
+  const { api } = useFeed()
+  const [status, setStatus] = useState<Status>()
+  const [busy, setBusy] = useState(false)
+  const [error, fail] = useState('')
+  const [offline, disconnect] = useState('')
+  const version = useRef(0)
+  const pending = useRef(false)
+  const reading = useRef(false)
+  const baseline = useRef<{ rev: string; page: number } | null>(null)
+  const accept = useCallback((data?: Status) => {
+    baseline.current = data ? { rev: data.rev, page: data.page } : null
+    setStatus(data)
+  }, [])
+  const refresh = useCallback(async () => {
+    if (document.hidden || pending.current || reading.current) return
+    const serial = version.current
+    reading.current = true
+    try {
+      const previous = baseline.current
+      const data = await api<Status | { same: true }>('relay/status', {
+        project,
+        ...(previous && { known: previous.rev, page: previous.page }),
+      })
+      if (serial === version.current && !('same' in data)) {
+        accept(data)
+        disconnect('')
+      }
+    } catch (e) {
+      if (serial === version.current) {
+        accept()
+        disconnect(e instanceof HttpError ? e.message : '暂时无法连接电脑，正在重新检查。')
+      }
+    } finally {
+      reading.current = false
+    }
+  }, [api, project, accept])
+  useEffect(() => {
+    void refresh()
+    window.addEventListener('online', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      version.current++
+      window.removeEventListener('online', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [refresh])
+  const live = !!status?.active
+  useEffect(() => {
+    const timer = window.setInterval(refresh, live ? 2000 : 5000)
+    return () => window.clearInterval(timer)
+  }, [live, refresh])
+  async function act<T extends Status | Preview = Status>(op: string, fields: object) {
+    if (pending.current) return
+    const serial = ++version.current
+    pending.current = true
+    setBusy(true)
+    fail('')
+    try {
+      const reply = await api<T>('relay/' + op, { project, page: baseline.current?.page ?? 0, ...fields })
+      if (serial !== version.current) return
+      if ('local' in reply) accept(reply)
+      return reply
+    } catch (e) {
+      if (serial !== version.current) return
+      if (e instanceof HttpError && ![401, 403, 409].includes(e.status)) fail(e.message)
+      else {
+        accept()
+        disconnect(e instanceof HttpError ? e.message : '未收到电脑确认，请先查看最近记录，避免重复发送。')
+      }
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+  return { status, busy, error, clear: () => fail(''), offline, refresh, act }
+}
+
+export type Controls = Pick<ReturnType<typeof useRelay>, 'busy' | 'error' | 'act' | 'clear'>
+const durations = [
+  [30, '30 分钟'],
+  [120, '2 小时'],
+  [480, '8 小时'],
+] as const
+function Access({
+  project,
+  status,
+  actions,
+  control,
+}: {
+  project: Project
+  status: Status
+  actions: TaskActions
+  control: Controls
+}) {
+  const [device, pick] = useState('')
+  const [minutes, choose] = useState(30)
+  const [confirm, setConfirm] = useState<'enable' | 'disable'>()
+  const selected = status.devices.find((x) => x.id === (status.enabled ? status.device : device))
+  const other = actions.projects.find((p) => p.id === status.other)?.name
+  const change = async () => {
+    if (!confirm) return
+    const ok = await control.act(confirm, confirm === 'enable' ? { device, minutes, confirm: true } : {})
+    if (ok) {
+      setConfirm(undefined)
+      pick('')
+    }
+  }
+  const expiry =
+    (date(status.until) === date(Date.now()) ? '' : date(status.until) + ' ') + when(status.until)
+  const message = (
+    <span className="relay-expiry" title={fullDate(status.until)}>
+      <Clock3 size={14} />
+      {expiry} 到期 · 还可发 {status.remaining} 次
+    </span>
+  )
+  if (!status.local)
+    return (
+      <div className="relay-lease">
+        <strong>
+          <ShieldCheck size={15} />
+          已授权
+        </strong>
+        {message}
+      </div>
+    )
+  return (
+    <section className="relay-access">
+      <header>
+        <h2>
+          <Smartphone size={18} />
+          手机对话
+        </h2>
+        <span className="relay-badge" data-active={status.enabled}>
+          {status.enabled ? '已开启' : '未开启'}
+        </span>
+      </header>
+      {status.enabled ? (
+        <>
+          <strong>{selected?.name || '已选设备'}</strong>
+          {message}
+          <p className="relay-note">授权仅限本项目。到期、重启星轨或撤销授权都会停止此手机正在进行的对话。</p>
+          <button
+            className="secondary relay-disable"
+            disabled={control.busy}
+            onClick={() => {
+              control.clear()
+              setConfirm('disable')
+            }}
+          >
+            关闭手机对话
+          </button>
+        </>
+      ) : status.other ? (
+        <p className="relay-note">
+          {other ? '请先在「' + other + '」中关闭手机对话。' : '已有其他项目授权，请先关闭。'}
+        </p>
+      ) : !status.devices.length ? (
+        <p className="relay-note">
+          先从电脑的「手机访问 → 外出访问」授权一台 Tailscale 设备，再到此处开启对话。
+        </p>
+      ) : (
+        <>
+          <p className="relay-note">选一台已有查看权限的设备，临时允许它在本项目内发起文字对话。</p>
+          <label className="relay-choice">
+            <Smartphone size={15} />
+            <span>{selected?.name || '选择已授权设备'}</span>
+            <ChevronDown size={15} />
+            <select aria-label="对话设备" value={selected?.id || ''} onChange={(e) => pick(e.target.value)}>
+              <option value="">选择已授权设备</option>
+              {status.devices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} · {d.os}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="relay-durations" role="group" aria-label="授权时长">
+            {durations.map(([n, label]) => (
+              <button key={n} aria-pressed={n === minutes} onClick={() => choose(n)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            className="secondary relay-enable"
+            disabled={!selected || control.busy}
+            onClick={() => {
+              control.clear()
+              setConfirm('enable')
+            }}
+          >
+            <LockKeyhole size={15} /> 开启手机对话
+          </button>
+        </>
+      )}
+      {confirm && status.enabled === (confirm === 'disable') && (
+        <ConfirmDialog
+          title={confirm === 'enable' ? '开启手机对话' : '关闭手机对话'}
+          label={confirm === 'enable' ? '确认开启' : '确认关闭'}
+          control={control}
+          disabled={confirm === 'enable' && !selected}
+          action={change}
+          close={() => setConfirm(undefined)}
+          danger={confirm === 'disable'}
+        >
+          <div className="relay-review">
+            <b>{project.name}</b>
+            <p>
+              {selected?.name || '已选设备'}
+              {confirm === 'enable' && ' · ' + durations.find(([n]) => n === minutes)?.[1]}
+            </p>
+          </div>
+          {confirm === 'enable' ? (
+            <>
+              <p>
+                此设备可以在当前项目向 Codex 发送最多 10
+                次文字请求，使用你当前账号的额度。每次追问也计入，回答澄清问题不另计次数。
+              </p>
+              <p>请确认设备由你保管。授权到期或关闭时，手机正在进行的对话会停止。重启星轨后需要重新开启。</p>
+            </>
+          ) : (
+            <p>将停止此设备正在进行的对话并收回发送权限。原来的看板查看权限保持不变。</p>
+          )}
+        </ConfirmDialog>
+      )}
+    </section>
+  )
+}
+
+function Composer({
+  tasks,
+  actions,
+  status,
+  control,
+  current,
+  source,
+  choose,
+  stopFollow,
+  prompt,
+  write,
+  onSent,
+}: {
+  tasks: Task[]
+  actions: TaskActions
+  status: Status
+  control: Controls
+  current: string
+  source?: Entry
+  choose: (task: string) => void
+  stopFollow: () => void
+  prompt: string
+  write: (value: string) => void
+  onSent: (data: Status) => void
+}) {
+  const [preview, show] = useState<Preview>()
+  const [expired, expire] = useState(false)
+  const task = tasks.find((t) => t.id === current)
+  const blocked = status.busy || (!status.local && status.remaining <= 0)
+  useEffect(() => {
+    if (!preview) return
+    const timer = window.setTimeout(() => expire(true), 120000)
+    return () => window.clearTimeout(timer)
+  }, [preview])
+  const prepare = async () => {
+    const draft = await control.act<Preview>('preview', {
+      task: current,
+      source: source?.id || '',
+      prompt: prompt.trim(),
+    })
+    if (draft) {
+      show(draft)
+      expire(false)
+    }
+  }
+  const send = async () => {
+    if (!preview || expired) return
+    const reply = await control.act('send', { ticket: preview.ticket, confirm: true })
+    if (reply) {
+      show(undefined)
+      onSent(reply)
+    } else expire(true)
+  }
+  return (
+    <section className="relay-start">
+      <header>
+        <h2>
+          <MessageCirclePlus size={19} />
+          {source ? '继续追问' : '新建对话'}
+        </h2>
+        <span className="relay-badge">仅文字</span>
+      </header>
+      <p className="relay-note">
+        单独向 Codex 提问。只发送你核对过的文字，不读写项目文件，不运行命令，也不会回复到原对话。
+      </p>
+      {source ? (
+        <div className="relay-follow">
+          <Reply size={16} />
+          <span>{source.prompt}</span>
+          <button className="icon-btn" onClick={stopFollow} aria-label="取消追问">
+            <X size={15} />
+          </button>
+        </div>
+      ) : (
+        <div className="relay-ref">
+          <label className="relay-choice">
+            <FileText size={15} />
+            <span>{task?.title || '引用任务（可选）'}</span>
+            <ChevronDown size={15} />
+            <select
+              aria-label="引用任务"
+              value={current}
+              disabled={control.busy}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="">不引用任务</option>
+              {tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {date(t.updated)} · {t.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          {task && (
+            <button
+              className="icon-btn"
+              aria-label="打开引用的任务"
+              title="打开引用的任务"
+              onClick={() => actions.open(task)}
+            >
+              <ArrowUpRight size={16} />
+            </button>
+          )}
+        </div>
+      )}
+      <div className="relay-input">
+        <textarea
+          aria-label="对话内容"
+          maxLength={2000}
+          placeholder={
+            source
+              ? '围绕这条回复继续提问…'
+              : task
+                ? '例如，请梳理这轮任务还需要确认的事项。'
+                : '例如，帮我整理一份移动端验收清单。'
+          }
+          value={prompt}
+          autoComplete="off"
+          disabled={control.busy}
+          onChange={(e) => write(e.target.value)}
+        />
+        <span>{prompt.length} / 2000</span>
+      </div>
+      {blocked && (
+        <p className="relay-warning">
+          {status.busy ? '已在处理另一条对话，请稍后再发。' : '本次授权次数已用完，请在电脑上重新开启。'}
+        </p>
+      )}
+      {control.error && !preview && (
+        <p className="project-error" role="alert">
+          {control.error}
+        </p>
+      )}
+      <footer>
+        <p className="relay-note">
+          {source
+            ? '引用上一轮提问与回复的节选。'
+            : task
+              ? '引用任务的请求与回复或进展节选。'
+              : '未选择引用，只发送本次输入。'}
+        </p>
+        <button
+          className="primary"
+          disabled={!prompt.trim() || control.busy || blocked || (!!current && !task)}
+          onClick={prepare}
+        >
+          <ScanText size={16} />
+          预览发送
+        </button>
+      </footer>
+      {preview && (
+        <ConfirmDialog
+          title="核对发送内容"
+          label="确认发送"
+          action={send}
+          control={control}
+          close={() => show(undefined)}
+          disabled={expired || blocked}
+          cancel="返回修改"
+        >
+          <p className="relay-warning">确认后，以下文字会发给 Codex，使用当前账号额度。请移除敏感信息。</p>
+          <div className="relay-review">
+            <b>你的提问</b>
+            <p>{preview.prompt}</p>
+          </div>
+          {preview.context && (
+            <div className="relay-review">
+              <b>一同发送的引用</b>
+              <p>{preview.context}</p>
+            </div>
+          )}
+          <p className="relay-note">
+            {expired
+              ? '请返回重新预览。'
+              : blocked
+                ? '暂时无法发送，请返回检查对话状态。'
+                : '预览在 ' + when(preview.until, true) + ' 失效。'}
+          </p>
+        </ConfirmDialog>
+      )}
+    </section>
+  )
+}
+
+function Desk({
+  project,
+  tasks,
+  actions,
+  initialTask,
+  status,
+  control,
+}: Props & { status: Status; control: Controls }) {
+  const [prompt, write] = useState('')
+  const [current, choose] = useState(initialTask || '')
+  const [follow, setFollow] = useState('')
+  const [focus, pick] = useState('')
+  const start = useRef<HTMLDivElement>(null)
+  const active = status.active
+  const source = status.history.find((entry) => entry.id === follow)
+  const selected = status.history.find((entry) => entry.id === focus)
+  const go = () => window.requestAnimationFrame(() => start.current?.scrollIntoView({ block: 'start' }))
+  const onSent = (data: Status) => {
+    write('')
+    setFollow('')
+    choose('')
+    pick(data.active?.id || data.history[0]?.id || '')
+    go()
+  }
+  const show = (id: string) => {
+    control.clear()
+    pick(id)
+    go()
+  }
+  const ask = (entry: Entry) => {
+    choose('')
+    setFollow(entry.id)
+    show('')
+  }
+  const loadPage = async (page: number) => {
+    if (await control.act('status', { page })) {
+      setFollow('')
+      pick('')
+    }
+  }
+  useEffect(() => {
+    if (active && !prompt) pick(active.id)
+  }, [active?.id])
+  return (
+    <div className="relay-layout">
+      <div ref={start} className="relay-main">
+        {!status.local && <Access {...{ project, status, control, actions }} />}
+        {active ? (
+          <ActiveTask key={active.id} entry={active} control={control} />
+        ) : selected ? (
+          <Result
+            key={selected.id}
+            entry={selected}
+            local={status.local}
+            control={control}
+            tasks={tasks}
+            actions={actions}
+            ask={ask}
+            close={() => show('')}
+          />
+        ) : follow && !source ? (
+          <Empty title="原对话已不可用">
+            <button className="secondary" onClick={() => setFollow('')}>
+              取消追问
+            </button>
+          </Empty>
+        ) : (
+          <Composer
+            {...{ tasks, actions, status, control, current, source, choose, prompt, write, onSent }}
+            stopFollow={() => setFollow('')}
+          />
+        )}
+      </div>
+      <aside className="relay-rail">
+        {status.local && <Access {...{ project, status, control, actions }} />}
+        <HistoryPanel
+          key={status.page}
+          page={status.page}
+          hasMore={status.more}
+          loadPage={loadPage}
+          history={status.history}
+          selected={focus}
+          open={show}
+          disabled={!!active || control.busy}
+        />
+      </aside>
+    </div>
+  )
+}
+
+export default function Relay(props: Props) {
+  const { status, offline, refresh, ...control } = useRelay(props.project.id)
+  return (
+    <section className="relay" aria-label="项目对话">
+      {offline ? (
+        <Empty icon={Monitor} title="暂时无法确认对话状态" text={offline}>
+          <button className="secondary" onClick={refresh}>
+            <RotateCw size={14} />
+            重新检查
+          </button>
+        </Empty>
+      ) : !status ? (
+        <Spinner label="正在核对对话权限" />
+      ) : !status.local && !status.enabled ? (
+        <section className="relay-closed">
+          <LockKeyhole size={23} />
+          <h2>这台设备当前只能查看</h2>
+          <p>
+            在电脑上打开「{props.project.name}」的「对话」，选择这台设备和授权时长，再点「开启手机对话」。
+          </p>
+          <button className="secondary" onClick={refresh}>
+            <CircleCheckBig size={15} />
+            检查授权
+          </button>
+        </section>
+      ) : (
+        <Desk key={status.local ? 'local' : status.until} {...props} status={status} control={control} />
+      )}
+    </section>
+  )
+}

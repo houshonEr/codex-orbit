@@ -239,6 +239,15 @@ class Remote:
             and self._versions.get(grant.device) == grant.version
         )
 
+    def approved_grant(self, device: str) -> Grant | None:
+        peer = self.net.status(force=True).by_id(device)
+        with self._mutex:
+            return self._grant(peer) if peer else None
+
+    def valid_grant(self, grant: Grant) -> bool:
+        with self._mutex:
+            return self._valid(grant)
+
     def authenticated(self, grant: Grant, raw_cookie: str | None) -> bool:
         token = remote_token(raw_cookie)
         with self._mutex:

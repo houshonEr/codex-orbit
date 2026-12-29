@@ -803,8 +803,7 @@
     height: 74px;
   }
   .image-tiles.single button {
-    height: auto;
-    max-height: 230px;
+    height: min(55vw, 230px);
   }
   .image-tiles.single img {
     max-height: 228px;

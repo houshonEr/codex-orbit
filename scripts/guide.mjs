@@ -40,6 +40,12 @@ const images = new Set(
     'issues',
     'mobile-issues',
     'stage-report',
+    'relay',
+    'relay-enable',
+    'mobile-relay',
+    'mobile-preview',
+    'mobile-answer',
+    'mobile-result',
   ].map((n) => n + '.webp'),
 )
 const targets = new Set()
