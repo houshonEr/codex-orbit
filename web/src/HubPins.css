@@ -1,0 +1,328 @@
+.hp-shelf {
+  display: grid;
+  gap: 10px;
+  padding: 10px 14px 12px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--teal) 9%, var(--card)), var(--card));
+  border: 1px solid var(--ct-forest);
+  border-radius: 15px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.hp-shelf[data-folded='true'] {
+  padding-block: 6px;
+}
+.hp-head,
+.hp-actions,
+.hp-head button,
+.hp-pin,
+.hp-project,
+.hp-bottom,
+.hp-bottom span,
+.hp-hold {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.hp-head,
+.hp-bottom {
+  justify-content: space-between;
+}
+.hp-head button,
+.hp-pin {
+  font-weight: 550;
+  min-height: 38px;
+  padding-inline: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+  justify-content: center;
+  color: var(--teal);
+}
+.hp-head button.hp-toggle {
+  padding-inline: 0 5px;
+  background: none;
+  border-color: transparent;
+  font-size: 16px;
+}
+.hp-toggle small {
+  font: 12px var(--mono);
+  color: var(--teal);
+  background: var(--soft-green);
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.hp-toggle[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+}
+.hp-only[aria-pressed='true'],
+.hp-head button.hp-confirm {
+  background: var(--teal);
+  color: var(--paper);
+  border-color: var(--teal);
+}
+.hp-shelf button:focus-visible,
+.hp-pin:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+.hp-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+  gap: 10px;
+  min-width: 0;
+  position: relative;
+}
+.hp-cell {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.hp-cell[data-current='true'] {
+  border-color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 5%, var(--card));
+}
+.hp-cell[data-approval='true'] {
+  border-color: var(--ct-copper);
+  background: var(--ct-wash);
+}
+.hp-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  text-align: left;
+  gap: 8px;
+  padding: 12px 14px;
+  min-width: 0;
+  color: var(--ink);
+  border-radius: inherit;
+}
+.hp-project {
+  font-size: 12px;
+  color: var(--teal);
+  padding-right: 26px;
+}
+.hp-project small {
+  flex-shrink: 0;
+  font: 11.5px var(--mono);
+  color: var(--muted);
+}
+.hp-project > span,
+.hp-open b {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hp-project svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+}
+.hp-open b {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.hp-bottom {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  gap: 3px;
+}
+.hp-bottom span {
+  gap: 3px;
+}
+.hp-bottom span:last-child,
+.hp-cell[data-current='true'] .hp-bottom span:first-child {
+  color: var(--teal);
+  font-weight: 550;
+}
+.hp-cell[data-approval='true'] .hp-bottom span:first-child {
+  color: var(--ct-signal);
+}
+.hp-remove {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: grid;
+  place-content: center;
+  border-radius: 10px;
+  width: 38px;
+  height: 38px;
+  color: var(--muted);
+}
+.hp-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.hp-hold {
+  margin: 0;
+  padding: 10px;
+  background: var(--ct-wash);
+  border-radius: 9px;
+}
+.hp-pin {
+  margin-left: auto;
+  gap: 5px;
+  padding-inline: 8px;
+  min-height: 40px;
+  background: transparent;
+  border-color: transparent;
+}
+.hp-pin[aria-pressed='true'] {
+  background: var(--soft-green);
+  border-color: var(--ct-forest);
+}
+.hb-card[data-pinned='true'] {
+  box-shadow: inset 3px 0 var(--teal);
+}
+.hb-foot:has(.hp-pin) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  container: pin-foot/inline-size;
+}
+.hb-foot:has(.hp-pin) .ct-meta {
+  margin-right: auto;
+}
+@media (hover: hover) {
+  .hp-remove:hover,
+  .hp-open:hover,
+  .hp-pin:not(:disabled):hover {
+    background: color-mix(in srgb, var(--teal) 9%, transparent);
+    color: var(--teal);
+  }
+}
+@container pin-foot (max-width:299px) {
+  .hp-pin,
+  .hb-foot button.hb-entry {
+    padding-inline: 6px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .hb-foot .ct-meta {
+    font-size: 11px;
+  }
+  .hb-foot .ct-meta svg {
+    display: none;
+  }
+}
+@container pin-foot (max-width:253px) {
+  .hb-foot .ct-meta {
+    width: 100%;
+  }
+  .hp-pin {
+    margin-left: 0;
+    margin-right: auto;
+  }
+}
+@container command (max-width:925px) {
+  .hp-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hp-cell:only-child {
+    grid-column: 1/-1;
+  }
+}
+@container command (max-width:590px) {
+  .hp-shelf {
+    padding: 8px;
+    gap: 7px;
+  }
+  .hp-list {
+    gap: 7px;
+  }
+  .hp-head,
+  .hp-actions {
+    gap: 4px;
+  }
+  .hp-head button {
+    gap: 4px;
+    padding-inline: 7px;
+    font-size: 12px;
+    min-height: 39px;
+  }
+  .hp-head button.hp-toggle {
+    font-size: 14px;
+    gap: 4px;
+    padding-right: 0;
+  }
+  .hp-open {
+    padding: 11px 9px 9px;
+    gap: 7px;
+    height: 100%;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .hp-open b {
+    font-size: 14px;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+  .hp-project {
+    padding-right: 24px;
+    gap: 4px;
+  }
+  .hp-project svg,
+  .hp-bottom svg {
+    display: none;
+  }
+  .hp-project small,
+  .hp-bottom {
+    font-size: 11px;
+  }
+  .hp-remove {
+    width: 34px;
+    height: 34px;
+  }
+  .hp-note {
+    font-size: 11.5px;
+    padding: 0 3px 1px;
+  }
+}
+@container command (max-width:390px) {
+  .hp-actions svg {
+    display: none;
+  }
+  .hp-project {
+    font-size: 11px;
+  }
+  .hp-cell[data-current='true'] .hp-bottom span:first-child {
+    font-size: 10.5px;
+    letter-spacing: -0.02em;
+  }
+}
+@container command (max-width:326px) {
+  .hp-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hp-open {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px 8px;
+    align-items: center;
+    padding: 9px 10px;
+  }
+  .hp-project {
+    grid-column: 1/-1;
+    padding-right: 40px;
+  }
+  .hp-head button.hp-toggle {
+    font-size: 13px;
+  }
+  .hp-toggle > svg:first-child {
+    display: none;
+  }
+  .hp-toggle small {
+    font-size: 11px;
+  }
+  .hp-head button {
+    padding-inline: 6px;
+  }
+}

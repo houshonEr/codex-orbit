@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
+  Eye,
   ArrowRight,
   Check,
   CircleAlert,
@@ -31,7 +32,9 @@ import {
   type TrustChange,
 } from './ControlTrust'
 import './ControlHub.css'
+import { Preview, usePreview } from './HubPreview'
 import { Readiness, type ReadinessReport } from './Readiness'
+import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubPins'
 
 type Turn = {
   task: string
@@ -65,7 +68,7 @@ export type Hub = {
   setup: string
   free: number
 }
-type Row = { project: Project; member: Member; turn: Turn; task: Task; source: string }
+export type Row = { project: Project; member: Member; turn: Turn; task: Task; source: string; epoch: number }
 const sourceOf = (hub: Hub) => JSON.stringify([hub.activeProject, hub.activeTask])
 const visible = () => !document.hidden && document.visibilityState === 'visible'
 type Batch = {
@@ -85,14 +88,14 @@ const modes = {
   blocked: '受限',
 }
 export type HubFilter = { project: string; query: string; state: keyof typeof tabs }
-type Props = {
+type Props = PinProps & {
   inbox?: InboxFilter
   showInbox: (filter?: InboxFilter) => void
   board: Board
   local: boolean
   filter: HubFilter
   change: (f: HubFilter) => void
-  open: (project: string, status?: Status) => void
+  open: (project: string, status?: Status, fromPin?: boolean) => void
   onChange: () => void
 }
 
@@ -105,6 +108,7 @@ function useHub({ local, open, onChange }: Props) {
   const [notice, tell] = useState('')
   const [fresh, mark] = useState(false)
   const serial = useRef(0)
+  const epoch = useRef(0)
   const reading = useRef(false)
   const writing = useRef(false)
   const current = useRef<Hub | undefined>(undefined)
@@ -122,6 +126,7 @@ function useHub({ local, open, onChange }: Props) {
       unavailable(false)
     } catch {
       if (id === serial.current) {
+        epoch.current++
         current.current = undefined
         mark(false)
         unavailable(true)
@@ -134,18 +139,28 @@ function useHub({ local, open, onChange }: Props) {
     void read()
     const timer = window.setInterval(read, 3500)
     const refresh = () => {
+      epoch.current++
       current.current = undefined
       mark(false)
       if (!writing.current) serial.current++
       void read()
     }
+    const offline = () => {
+      epoch.current++
+      current.current = undefined
+      mark(false)
+      unavailable(true)
+      if (!writing.current) serial.current++
+    }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('online', refresh)
+    window.addEventListener('offline', offline)
     return () => {
       serial.current++
       clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('online', refresh)
+      window.removeEventListener('offline', offline)
     }
   }, [read])
   const clear = () => {
@@ -171,6 +186,7 @@ function useHub({ local, open, onChange }: Props) {
             ) &&
             live.devices.some((d) => d.id === action.device)
           : !local &&
+            action.epoch === epoch.current &&
             action.source === sourceOf(live) &&
             member &&
             member.ticket &&
@@ -227,6 +243,7 @@ function useHub({ local, open, onChange }: Props) {
           e instanceof HttpError && e.status < 500 ? e.message : '未收到回执，请核对最新状态。不会自动重发。',
         )
         current.current = undefined
+        epoch.current++
         mark(false)
       }
       return false
@@ -240,6 +257,8 @@ function useHub({ local, open, onChange }: Props) {
   }
   return {
     data,
+    epoch: epoch.current,
+    current: () => !!data && current.current === data && visible() && !writing.current,
     busy,
     fresh,
     offline,
@@ -267,6 +286,8 @@ export function ControlHub(props: Props) {
   const search = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const dialogue = useDialogue(data?.dialogue)
+  const saved = usePinned(props, gate)
+  const preview = usePreview()
   const inbox = dialogue ? [dialogue, ...(data?.inbox ?? [])] : data?.inbox
   if (props.inbox)
     return (
@@ -313,7 +334,10 @@ export function ControlHub(props: Props) {
         offline={gate.offline}
         read={read}
         back={(project) => {
-          if (project) change({ project, query: '', state: 'all' })
+          if (project) {
+            saved.showAll()
+            change({ project, query: '', state: 'all' })
+          }
           inspect(false)
           window.scrollTo(0, 0)
         }}
@@ -325,11 +349,12 @@ export function ControlHub(props: Props) {
     for (const turn of member.tasks) {
       const task = tasks.get(turn.task)
       if (data && task && task.project === project.id && !task.archived)
-        all.push({ project, member, task, turn, source: sourceOf(data) })
+        all.push({ project, member, task, turn, source: sourceOf(data), epoch: gate.epoch })
     }
   }
   const words = normalize(filter.query)
-  const found = all.filter(
+  const pinned = saved.rows(all)
+  const found = (saved.only ? pinned : all).filter(
     ({ project, task }) =>
       (!filter.project || filter.project === project.id) &&
       normalize(
@@ -345,6 +370,14 @@ export function ControlHub(props: Props) {
         b.task.updated - a.task.updated,
     )
   const active = all.find((r) => r.turn.current)
+  const currentShortcut =
+    active && !saved.collapsed && pinned.includes(active) && !rowAction(active, local).action
+  function chooseRow(row: Row, fromPin = false) {
+    if (!gate.current() || row.epoch !== gate.epoch) return
+    clear()
+    if (rowAction(row, local).action) select(row)
+    else open(row.project.id, undefined, fromPin && !local)
+  }
   const update = (changes: Partial<HubFilter>) => change({ ...filter, ...changes })
   function move(e: KeyboardEvent) {
     if (e.nativeEvent.isComposing) return
@@ -443,11 +476,16 @@ export function ControlHub(props: Props) {
         </p>
       )}
       {!data && !error && <Spinner label="正在核对项目信任和任务状态" />}
+      <PinShelf saved={saved} rows={pinned} choose={chooseRow} local={local} />
       {!local && data && <PhoneTrust data={data} projects={byId} />}
       <div className="hb-grid">
         <section className="hb-main ct-stack" aria-label="跨项目任务">
-          {active && (
-            <button className="hb-current" disabled={busy} onClick={() => open(active.project.id)}>
+          {active && !currentShortcut && (
+            <button
+              className="hb-current"
+              disabled={busy || !fresh}
+              onClick={() => gate.current() && open(active.project.id)}
+            >
               <Radio size={18} />
               <span>
                 <small>当前接管 · {active.project.name}</small>
@@ -506,25 +544,15 @@ export function ControlHub(props: Props) {
           </div>
           <div className="hb-tasks" ref={grid} onKeyDown={move}>
             {rows.map((row) => {
-              const { task, turn, member, project } = row
+              const { task, turn, project } = row
               const interrupted = turn.state === 'interrupted'
-              const action = !local && turn.selectable && !!member.ticket
-              const label = action
-                ? interrupted
-                  ? '定位原对话'
-                  : turn.current
-                    ? '重新定位'
-                    : '接管任务'
-                : local
-                  ? '项目控制'
-                  : turn.current
-                    ? '查看控制'
-                    : '查看项目'
+              const { action, label } = rowAction(row, local)
               const progress = task.brief
               return (
                 <article
                   key={task.id}
                   className="ct-panel hb-card"
+                  data-pinned={saved.has(row)}
                   data-tone={turn.approval ? 'ask' : interrupted ? 'wait' : 'run'}
                 >
                   <div className="ct-between">
@@ -536,7 +564,30 @@ export function ControlHub(props: Props) {
                       {turn.approval ? '待审批' : interrupted ? '已中断' : '进行中'}
                     </span>
                   </div>
-                  <h2>{task.title}</h2>
+                  <h2>
+                    <button
+                      className="pv-trigger"
+                      type="button"
+                      aria-label={
+                        '任务速览 · ' + project.name + ' · 第 ' + task.number + ' 轮 · ' + task.title
+                      }
+                      disabled={
+                        busy ||
+                        !fresh ||
+                        row.task.state !== turn.state ||
+                        (!local && !['trusted', 'temporary', 'active'].includes(row.member.mode))
+                      }
+                      onClick={() => {
+                        if (gate.current()) preview.show(rows, row)
+                      }}
+                    >
+                      <span>{task.title}</span>
+                      <small>
+                        <Eye size={15} />
+                        速览
+                      </small>
+                    </button>
+                  </h2>
                   <p className="ct-note">{task.step || progress?.focus || task.summary}</p>
                   {progress && progress.total > 0 && (
                     <progress value={progress.completed} max={progress.total} aria-label="本轮进度" />
@@ -545,15 +596,12 @@ export function ControlHub(props: Props) {
                     <span className="ct-meta">
                       <Clock3 size={13} />第 {task.number} 轮 · {when(task.updated)}
                     </span>
+                    <PinButton row={row} saved={saved} />
                     <button
                       className={'hb-entry ' + (action ? 'primary' : 'secondary')}
                       disabled={busy || !fresh}
                       aria-label={label + ' · ' + task.title}
-                      onClick={() => {
-                        clear()
-                        if (action) select(row)
-                        else open(project.id)
-                      }}
+                      onClick={() => chooseRow(row)}
                     >
                       {label}
                       <ArrowRight size={14} />
@@ -575,7 +623,10 @@ export function ControlHub(props: Props) {
               {!!all.length && (
                 <button
                   className="secondary"
-                  onClick={() => change({ state: 'all', project: '', query: '' })}
+                  onClick={() => {
+                    saved.showAll()
+                    change({ state: 'all', project: '', query: '' })
+                  }}
                 >
                   重置筛选
                 </button>
@@ -626,6 +677,26 @@ export function ControlHub(props: Props) {
           </p>
         </aside>
       </div>
+      {preview.deck && (
+        <Preview
+          archive={board.archive}
+          preview={preview}
+          rows={rows}
+          epoch={gate.epoch}
+          valid={fresh && !busy}
+          local={local}
+          locate={(row) => {
+            if (!gate.current()) return
+            const target = grid.current?.querySelectorAll<HTMLButtonElement>('.pv-trigger')[rows.indexOf(row)]
+            preview.close()
+            requestAnimationFrame(() => {
+              if (!target?.isConnected || target.disabled) return
+              target.focus({ preventScroll: true })
+              target.scrollIntoView({ block: 'center' })
+            })
+          }}
+        />
+      )}
       {batch && data && local && (
         <BatchGrant gate={gate} data={data} projects={byId} close={() => setup(false)} />
       )}
@@ -665,6 +736,7 @@ function Switch({
   const latest = data.projects.find((m) => m.project === project.id)
   const valid =
     gate.fresh &&
+    row.epoch === gate.epoch &&
     row.source === sourceOf(data) &&
     latestTask?.project === project.id &&
     latestTask.title === task.title &&
@@ -696,7 +768,11 @@ function Switch({
       }
     >
       {!valid ? (
-        <p role="alert">任务或授权已变化，请返回重新核对。</p>
+        <p role="alert">
+          {gate.offline
+            ? '原确认已失效。请返回任务台，连接恢复后重新选择。'
+            : '任务或授权已变化，请返回重新核对。'}
+        </p>
       ) : (
         <>
           <div className="ct-route">

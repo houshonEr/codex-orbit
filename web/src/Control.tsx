@@ -75,6 +75,7 @@ import {
 import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
+import { emptyPins } from './HubPins'
 import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 import { DialogueReply } from './DialogueReply'
@@ -104,6 +105,8 @@ export default function Control(props: Props) {
       ),
   )
   const [received, receive] = useState<Status>()
+  const [pins, setPins] = useState(emptyPins)
+  const [manual, setManual] = useState(false)
   const [inbox, changeInbox] = useState<InboxFilter>()
   function showInbox(next?: InboxFilter) {
     receive(undefined)
@@ -144,6 +147,8 @@ export default function Control(props: Props) {
   if (inbox || (hub && route?.hub))
     return (
       <ControlHub
+        pins={pins}
+        setPins={setPins}
         inbox={inbox}
         showInbox={showInbox}
         board={props.board}
@@ -151,7 +156,8 @@ export default function Control(props: Props) {
         filter={filters}
         change={change}
         onChange={props.onChange}
-        open={(id, result) => {
+        open={(id, result, fromPin = false) => {
+          setManual(fromPin)
           open({ project: id })
           receive(result)
           showHub(false)
@@ -199,6 +205,7 @@ export default function Control(props: Props) {
       <ControlProject
         key={project.id}
         {...props}
+        manual={manual}
         project={project}
         seed={seed}
         received={received}
@@ -213,6 +220,7 @@ export default function Control(props: Props) {
             : undefined
         }
         choose={(id, compose = false) => {
+          setManual(false)
           receive(undefined)
           open({ project: id, compose })
         }}
@@ -497,6 +505,7 @@ function InboxAction({
 }
 
 type Current = Props & {
+  manual: boolean
   project: Project
   choose: (id: string, compose?: boolean) => void
   received?: Status
@@ -508,7 +517,9 @@ function ControlProject(props: Current) {
   const route = useContext(CommandContext)
   const selected =
     !props.seed.suggested || !!route?.projects.some((p) => p.trusted && p.project === project.id)
-  const control = useControl(project.id, local, onChange, refresh, selected, props.received)
+  // A view-only shortcut must not let an automatic return ticket choose a
+  // different desktop turn. Ordinary project navigation keeps its own policy.
+  const control = useControl(project.id, local, onChange, refresh, selected && !props.manual, props.received)
   const { status, offline, read } = control
   if (control.ledger !== undefined)
     return <ReceiptDesk gate={control} project={project} board={props.board} />
@@ -547,7 +558,11 @@ function ControlProject(props: Current) {
     ) : (
       <Spinner label="正在核对电脑与项目权限" />
     )
-  return <Console key={status.channel} {...props} gate={{ ...control, status }} />
+  const display: Status =
+    props.manual && status.auto?.ticket
+      ? { ...status, auto: { ...status.auto, state: 'manual', ticket: '' } }
+      : status
+  return <Console key={status.channel} {...props} gate={{ ...control, status: display }} />
 }
 
 function Console({

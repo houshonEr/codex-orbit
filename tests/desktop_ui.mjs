@@ -11,7 +11,10 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.rd-page,.rd-grid,.rd-summary,.rd-project,.rd-lead,.rd-tasks,.rd-access,.rd-line,.dl-panel,.dl-question,.dl-countdown',
+        '.hp-shelf,.hp-head,.hp-toggle,.hp-list,.hp-cell,.hp-project,.hp-bottom,.hp-open,.hp-pin,.hp-actions',
+      ),
+      ...document.querySelectorAll(
+        '.pv-line,.pv-topic,.pv-nav,.pv-stats,.pv-sheet,.pv-trigger,.rd-page,.rd-grid,.rd-summary,.rd-project,.rd-lead,.rd-tasks,.rd-access,.rd-line,.dl-panel,.dl-question,.dl-countdown',
       ),
       ...document.querySelectorAll(
         '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current,.ib-tabs,.ib-list,.ib-detail,.ib-item,.ib-paper,.ib-columns,.rc-page,.rc-view,.rc-list,.rc-recheck,.rc-tabs,.rc-grid,.ct-toolbar,.tm-page,.tm-rule,.tm-editor,.tm-warning,.tm-diffs,.tm-grid,.tm-actions,.tm-result',
@@ -21,7 +24,7 @@ async function check(page, label, scope = page) {
       .map((el) => [el.className, el.clientWidth, el.scrollWidth]),
   )
   assert.deepEqual(overflow, [])
-  if (label?.endsWith('240') || label?.endsWith('250')) {
+  if (label?.endsWith('240') || label?.endsWith('250') || label?.endsWith('260')) {
     const version = label.slice(-3)
     if (['1', label].includes(process.env['ORBIT_' + version + '_SHOTS'])) {
       const dir = '.local/v' + version
@@ -2956,5 +2959,427 @@ await fixture(async ({ pc, phone, call }) => {
   await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
   console.log(
     '✓ read-only desktop checks, mobile grant scope, draft, locked, interrupted, offline, legacy, return, 320–1440 px',
+  )
+}, 'control')
+
+// Synthetic pins. These identities belong to one page and one exact turn.
+// Opening a shortcut must re-check the live offer, never reuse a stored ticket.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const projects = ['星图工作室', '潮汐观测站', '微型博物馆'].map(
+    (name) => board.projects.find((p) => p.name === name).id,
+  )
+  const [sky, sea, museum] = projects
+  const baseline = await call('control/status', { project: sky })
+  const source = board.tasks.find((t) => t.project === sky && t.state === 'running')
+  const sample = (project, n, title, step, state = 'running') => ({
+    ...source,
+    id: 'pin-sample-' + n,
+    thread: 'sample-pin-thread-' + n,
+    project,
+    number: n,
+    title,
+    step,
+    state,
+    updated: Date.now() - n * 10000,
+    brief: { completed: 2, total: 4, focus: step, stage: '执行中' },
+  })
+  const tide = sample(sea, 3, '调整潮汐图夜间标尺', '标尺间距已对齐，待核对月相注释。', 'interrupted')
+  const art = sample(museum, 4, '整理展厅藏品索引', '核对展签编号和缩略图顺序。')
+  const palette = sample(sky, 7, '统一星座图例配色', '调整暗色图例的对比度。')
+  const weekly = sample(sea, 2, '生成沿岸观测周报', '对齐潮高趋势和观测时段。')
+  const picture = board.tasks.find((t) => t.cover?.snapshot)?.cover ?? board.tasks.find((t) => t.cover)?.cover
+  assert(picture)
+  Object.assign(tide, {
+    cover: picture,
+    imageCount: 2,
+    files: 3,
+    added: 28,
+    removed: 6,
+    messages: 4,
+    summary: '已统一日夜刻度样式，剩余两步待继续。',
+  })
+  Object.assign(art, { cover: null, imageCount: 0, summary: '按展区检查重复编号，整理需要重新拍摄的展品。' })
+  const list = [source, tide, art, palette, weekly]
+  const rights = ['execute', 'interrupt', 'approve']
+  const until = Date.now() + 30 * 86400000
+  const unavailable = new Set()
+  const writes = []
+  let active = source,
+    rev = 1,
+    offline = false,
+    denied = false
+  const ticket = () => rev.toString(16).padStart(32, '0')
+  function hub(local) {
+    return {
+      local,
+      devices: [],
+      setup: '',
+      free: 0,
+      serverTime: Date.now(),
+      activeProject: active.project,
+      activeTask: active.id,
+      management: local ? { ticket: '', rules: [] } : undefined,
+      inbox:
+        active === source
+          ? [
+              {
+                id: 'demo-card',
+                source: 'desktop',
+                task: source.id,
+                project: sky,
+                action: 'approve',
+                kind: 'approval',
+                created: Date.now(),
+              },
+            ]
+          : [],
+      readiness: { installed: true, listener: true, selectable: true, lockAccess: true, desktop: null },
+      projects: projects
+        .filter((p) => !denied || p !== museum)
+        .map((project) => ({
+          project,
+          rights,
+          mode: project === active.project ? 'active' : 'trusted',
+          until,
+          reason: '',
+          ticket: local ? '' : ticket(),
+          tasks: list
+            .filter((t) => t.project === project && !unavailable.has(t.id))
+            .map((t) => ({
+              task: t.id,
+              state: t.state,
+              current: t === active,
+              approval: t === source && t === active,
+              selectable: !local && t !== active && t !== art,
+            })),
+        })),
+    }
+  }
+  function status(project, local) {
+    const enabled = project === active.project
+    return {
+      ...baseline,
+      local,
+      project,
+      rights,
+      enabled,
+      resumed: enabled,
+      channel: 'quick-session',
+      rev: 'quick-' + rev,
+      devices: [],
+      device: '',
+      serverTime: Date.now(),
+      until,
+      trust: { id: 'trusted-demo', project, rights, until, device: '' },
+      auto:
+        !local && project === museum
+          ? { enabled: true, paused: false, state: 'resume', ticket: 'unexpected-return', task: art.id }
+          : null,
+      pick: enabled
+        ? { phase: 'ready', target: active.id, tasks: [], ticket: '', fromProject: '', fromTask: '' }
+        : null,
+      desktop: enabled
+        ? {
+            state: active === tide ? 'paused' : 'ready',
+            task: active.id,
+            token: 'selection',
+            mobile: true,
+            selectable: true,
+            supported: true,
+            condition: 'locked',
+            lockReady: true,
+            lockAccess: true,
+            capabilities: active === tide ? ['recover'] : ['steer'],
+          }
+        : null,
+    }
+  }
+  async function enter(page, local) {
+    await page.reload()
+    if (local) {
+      await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+      await button(page, '全项目任务台').click()
+    } else await page.locator('.mobile-nav .command-nav').click()
+    await page.locator('.hp-pin').first().waitFor()
+  }
+  async function setup(page, local) {
+    await page.route('**/api/board*', async (route) => {
+      const headers = route.request().headers()
+      delete headers['if-none-match']
+      delete headers['x-orbit-delta']
+      const response = await route.fetch({ headers })
+      if (response.status() !== 200) return route.fallback()
+      const value = await response.json()
+      return route.fulfill({
+        response,
+        json: {
+          ...value,
+          archive: {
+            ...value.archive,
+            items: [
+              ...value.archive.items,
+              {
+                ...value.archive.items.find((p) => p.id !== picture.id && p.role !== 'input'),
+                task: tide.id,
+                project: tide.project,
+              },
+            ],
+          },
+          tasks: [...list.slice(1), ...value.tasks],
+        },
+      })
+    })
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request()
+      const op = req.url().split('/api/control/')[1]
+      const fields = req.postDataJSON()
+      const send = (json) => route.fulfill({ json })
+      if (op === 'summary')
+        return send({
+          hub: true,
+          projects: [],
+          inbox: { approve: active === source ? 1 : 0, answer: 0, join: 0 },
+        })
+      if (op === 'hub') {
+        assert.deepEqual(fields, {})
+        return offline && !local ? route.abort() : send(hub(local))
+      }
+      if (op === 'status') return send(status(fields.project, local))
+      writes.push({ op, fields })
+      if (local || op !== 'trust/switch') return route.abort()
+      active = list.find((t) => t.id === fields.task)
+      rev++
+      return send(status(fields.project, local))
+    })
+    await enter(page, local)
+  }
+  const card = (page, t) => page.locator('.hb-card').filter({ hasText: t.title })
+  const pin = (page, t) => card(page, t).locator('.hp-pin')
+  const open = (page, t) => page.locator('.hp-open').filter({ hasText: t.title })
+  const top = async (page) => {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.locator('.hp-head').waitFor()
+  }
+  const visibility = (hidden) =>
+    mobile.evaluate((hidden) => {
+      if (hidden) {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      } else {
+        delete document.hidden
+        delete document.visibilityState
+      }
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+  await pc.setViewportSize({ width: 1440, height: 1030 })
+  await mobile.setViewportSize({ width: 390, height: 850 })
+  await setup(pc, true)
+  await setup(mobile, false)
+  // Preview is a read-only tour. It must not submit, open a control session
+  // or rewrite the list while someone else is working on a task.
+  const preview = (page, item) => card(page, item).locator('.pv-trigger')
+  const tour = (page) => sheet(page, '任务速览')
+  await preview(pc, source).click()
+  await tour(pc).getByRole('heading', { name: source.title }).waitFor()
+  await pc.keyboard.press('ArrowRight')
+  await tour(pc).getByText(weekly.title, { exact: true }).waitFor()
+  await pc.keyboard.press('ArrowLeft')
+  await tour(pc).getByText(source.title, { exact: true }).waitFor()
+  await pc.keyboard.press('Escape')
+  await preview(pc, tide).click()
+  await tour(pc).locator('.photo-img').waitFor()
+  await tour(pc)
+    .locator('.photo-img')
+    .evaluate((img) => img.decode())
+  await check(pc, 'peekwide260')
+  await button(tour(pc), '定位卡片').click()
+  await pc.waitForFunction(() => document.activeElement?.classList.contains('pv-trigger'))
+  assert(await preview(pc, tide).evaluate((el) => el === document.activeElement))
+  await pc.setViewportSize({ width: 820, height: 894 })
+  await preview(pc, weekly).click()
+  await check(pc)
+  await pc.keyboard.press('Escape')
+  await pc.setViewportSize({ width: 1440, height: 1070 })
+  await mobile.setViewportSize({ width: 390, height: 844 })
+  await preview(mobile, tide).click()
+  const pane = tour(mobile)
+  await pane.locator('.photo-img').evaluate((img) => img.decode())
+  await check(mobile, 'peekphone260')
+  const cover = await pane.locator('.photo-img').getAttribute('src')
+  await button(pane, '下一张图片').click()
+  await pane.getByText('本轮预览 2 / 2').waitFor()
+  await pane.locator('.photo-img').evaluate((img) => img.decode())
+  assert.notEqual(await pane.locator('.photo-img').getAttribute('src'), cover)
+  await button(pane, '上一张图片').click()
+  assert.equal(await pane.locator('.photo-img').getAttribute('src'), cover)
+  await button(pane, '下一项任务').click()
+  await pane.getByText(art.title, { exact: true }).waitFor()
+  await pane.getByText('示意图').waitFor()
+  await pane.getByRole('progressbar', { name: '已完成计划' }).waitFor()
+  await check(mobile, 'peekstep260')
+  for (const width of [430, 375, 360, 320]) {
+    await mobile.setViewportSize({ width, height: 640 })
+    await check(mobile)
+    assert(await pane.evaluate((d) => d.getBoundingClientRect().bottom <= innerHeight + 1))
+  }
+  await mobile.setViewportSize({ width: 390, height: 844 })
+  denied = true
+  await pane.getByRole('alert').waitFor()
+  assert.equal(await pane.locator('.pv-sheet,img').count(), 0)
+  await check(mobile, 'peekexpired260')
+  await button(pane, '返回任务台').click()
+  denied = false
+  await button(mobile, '同步任务台').click()
+  await preview(mobile, art).waitFor()
+  await mobile.locator('.theme-btn').click()
+  await button(mobile, '已中断').click()
+  await preview(mobile, tide).click()
+  assert(await button(pane, '上一项任务').isDisabled())
+  assert(await button(pane, '下一项任务').isDisabled())
+  await check(mobile, 'peeknight260')
+  offline = true
+  await pane.getByRole('alert').waitFor()
+  offline = false
+  await button(pane, '返回任务台').click()
+  await button(mobile, '同步任务台').click()
+  await mobile.locator('.theme-btn').click()
+  await button(mobile, '全部').click()
+  await mobile.setViewportSize({ width: 390, height: 930 })
+  await preview(mobile, art).waitFor()
+  assert.deepEqual(writes, [])
+  console.log(
+    '✓ read-only project preview, snapshots, filtered order, keyboard, position, revocation, offline and narrow displays',
+  )
+  for (const t of list.slice(0, 4)) await pin(pc, t).click()
+  assert(await pin(pc, weekly).isDisabled())
+  await top(pc)
+  await check(pc, 'pinwide260')
+  assert.equal(await mobile.locator('.hp-shelf').count(), 0)
+  await open(pc, palette).click()
+  await button(pc, '全项目任务台').click()
+  await open(pc, palette).waitFor()
+  assert.equal(await pc.locator('.hp-open').count(), 4)
+  await pc.locator('.hp-clear').click()
+  await button(pc, '确认清空').click()
+  assert.equal(await pc.locator('.hp-open').count(), 0)
+  // Recap already knows the synthetic turn ids. Pinning must not add a
+  // persistent record or modify any existing one.
+  const pinRecords = () =>
+    mobile.evaluate(() =>
+      [localStorage, sessionStorage].flatMap((storage) =>
+        Object.entries(storage).filter(([key, value]) => (key + value).includes('pin-sample-')),
+      ),
+    )
+  const prior = await pinRecords()
+  const first = pin(mobile, source)
+  await first.focus()
+  await mobile.keyboard.press('Enter')
+  assert.equal(await first.getAttribute('aria-pressed'), 'true')
+  await pin(mobile, tide).click()
+  await top(mobile)
+  await check(mobile, 'pinphone260')
+  await mobile.setViewportSize({ width: 390, height: 950 })
+  await pin(mobile, art).click()
+  await pin(mobile, palette).click()
+  await top(mobile)
+  assert(await pin(mobile, weekly).isDisabled())
+  await mobile.locator('.theme-btn').click()
+  await check(mobile, 'pinlimit260')
+  assert.deepEqual(await pinRecords(), prior)
+  await open(mobile, source).focus()
+  await mobile.keyboard.press('ArrowDown')
+  assert(await open(mobile, art).evaluate((el) => el === document.activeElement))
+  await mobile.keyboard.press('End')
+  assert(await open(mobile, palette).evaluate((el) => el === document.activeElement))
+  await mobile.keyboard.press('Home')
+  await mobile.keyboard.press('ArrowRight')
+  assert(await open(mobile, tide).evaluate((el) => el === document.activeElement))
+  for (const width of [320, 360, 430, 768, 1024, 390]) {
+    await mobile.setViewportSize({ width, height: 930 })
+    await check(mobile)
+  }
+  await mobile.locator('.hp-toggle').click()
+  assert.equal(await mobile.locator('.hp-open').count(), 0)
+  await mobile.locator('.hp-toggle').click()
+  await mobile.locator('.hp-clear').click()
+  await button(mobile, '取消').click()
+  await mobile.locator('.hp-only').click()
+  assert.equal(await mobile.locator('.hb-card').count(), 4)
+  await button(mobile, '已中断').click()
+  assert.equal(await mobile.locator('.hb-card').count(), 1)
+  await mobile.setViewportSize({ width: 390, height: 785 })
+  await check(mobile, 'pinfilter260')
+  await mobile.setViewportSize({ width: 390, height: 886 })
+  await button(mobile, '全部').click()
+  await mobile.locator('.hp-only').click()
+  await mobile.locator('.theme-btn').click()
+  await button(mobile, '接管检查').click()
+  await button(mobile, '返回任务台').click()
+  await button(mobile, '审批与待办').click()
+  await button(mobile, '返回控制').click()
+  await open(mobile, art).click()
+  await button(mobile, '恢复桌面接管').waitFor()
+  await button(mobile, '全项目任务台').click()
+  await open(mobile, tide).waitFor()
+  assert.equal(await mobile.locator('.hp-open').count(), 4)
+  assert.deepEqual(writes, [])
+  await visibility(true)
+  await mobile.locator('.hp-hold').waitFor({ state: 'attached' })
+  assert.equal(await mobile.locator('.hp-open').count(), 0)
+  rev++
+  await visibility(false)
+  await open(mobile, tide).click()
+  const review = sheet(mobile, '定位已中断的任务')
+  await review.getByText(/不会恢复执行/).waitFor()
+  await check(mobile, 'pinconfirm260')
+  // Lose just the hub, while the mobile account is still authenticated.
+  // A full browser disconnect would unmount all private pages.
+  offline = true
+  await review.getByText(/暂时无法同步任务台/).waitFor()
+  await review.getByText(/原确认已失效/).waitFor()
+  assert.equal(await button(review, '确认定位').count(), 0)
+  await check(mobile, 'pinstale260')
+  offline = false
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await open(mobile, tide).waitFor()
+  assert.equal(await button(review, '确认定位').count(), 0)
+  await mobile.keyboard.press('Escape')
+  assert.deepEqual(writes, [])
+  await open(mobile, tide).click()
+  const expected = {
+    op: 'trust/switch',
+    fields: { project: sea, task: tide.id, ticket: ticket(), confirm: true },
+  }
+  await button(review, '确认定位').click()
+  await button(mobile, '恢复任务').waitFor()
+  await button(mobile, '全项目任务台').click()
+  await open(mobile, tide).filter({ hasText: '当前' }).waitFor()
+  assert.deepEqual(writes, [expected])
+  await open(mobile, palette).click()
+  const running = sheet(mobile, '确认接管任务')
+  await running.getByText(/原任务会保持中断/).waitFor()
+  await button(running, '返回').click()
+  denied = true
+  unavailable.add(source.id)
+  rev++
+  await button(mobile, '同步任务台').click()
+  await open(mobile, art).waitFor({ state: 'hidden' })
+  assert.equal(await open(mobile, source).count(), 0)
+  assert.equal(await mobile.locator('.hp-open').count(), 2)
+  denied = false
+  unavailable.clear()
+  await button(mobile, '同步任务台').click()
+  await pin(mobile, art).waitFor()
+  assert.equal(await mobile.locator('.hp-open').count(), 2)
+  await mobile.locator('.hp-remove').first().click()
+  assert.equal(await mobile.locator('.hp-open').count(), 1)
+  await enter(mobile, false)
+  assert.equal(await mobile.locator('.hp-shelf').count(), 0)
+  assert.deepEqual(writes, [expected])
+  await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ quick switch, in-memory four-turn cap, both themes, keyboard, revoked and ended turns, exact confirmation, hidden and offline freshness',
   )
 }, 'control')
