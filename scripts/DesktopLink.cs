@@ -142,6 +142,7 @@ internal static class DesktopLink
 
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength=32768 };
     static readonly TreeWalker Tree = TreeWalker.ControlViewWalker;
+    static readonly System.Security.Cryptography.HMACSHA256 PageKey = new System.Security.Cryptography.HMACSHA256();
     static readonly string[] Stop = {"停止", "停止生成", "停止任务", "Stop", "Stop generating", "Stop turn"};
     static readonly string[] Send = {"发送", "发送消息", "Send", "Send message"};
     static readonly string[] Steer = {"引导", "立即引导", "追加指令", "立即发送", "Steer", "Steer now", "Send now"};
@@ -168,6 +169,7 @@ internal static class DesktopLink
     {
         public string code="controls", anchor="", approval="", request="";
         public bool steer, suspend, recover, locked;
+        internal string locateKey;
         internal IntPtr hwnd;
         internal int pid;
         internal Element doc, header, editor, stop, submit, yes, no;
@@ -196,6 +198,65 @@ internal static class DesktopLink
     static string Value(Element e)
     {
         return ((ValuePattern)e.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.TrimEnd('\r','\n');
+    }
+    static Element Header(Element doc, string title)
+    {
+        var exact = new AndCondition(new PropertyCondition(Element.NameProperty,title),
+                                     new PropertyCondition(Element.ControlTypeProperty,ControlType.Button));
+        return doc.FindAll(TreeScope.Descendants,exact).Cast<Element>()
+              .Where(b=>Shown(b) && HasParent(b,ControlType.ToolBar)).SingleOrDefault();
+    }
+    static Element Composer(Element doc)
+    {
+        var editor=Children(doc,ControlType.Edit).Where(Shown).SingleOrDefault();
+        if (!Active(editor) || editor.Current.IsPassword ||
+            !editor.Current.ClassName.Split(' ').Contains("ProseMirror") ||
+            ((ValuePattern)editor.GetCurrentPattern(ValuePattern.Pattern)).Current.IsReadOnly) return null;
+        return editor;
+    }
+    static bool Blank(Element editor)
+    {
+        // Chromium can expose the empty ProseMirror placeholder as a single line break.
+        string raw=((ValuePattern)editor.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+        return raw=="" || raw=="\n" || raw=="\r\n";
+    }
+
+    // A different document title alone is not evidence of another conversation.
+    // Keep this extra read-only probe separate from manual navigation. No text
+    // belonging to the other page is sent to the parent, including its title.
+    static string LocateSource(View v, string title)
+    {
+        if (String.IsNullOrWhiteSpace(title) || title.Length>256 || title.Any(Char.IsControl)) return null;
+        var header=Header(v.doc,title);
+        if (!Active(header)) return null;
+        var editor=Composer(v.doc);
+        if (editor==null || !Blank(editor)) return null;
+        var box=Tree.GetParent(editor);
+        var tools=Children(box,ControlType.Button,TreeScope.Children).Where(Shown).ToArray();
+        var stop=Only(tools,Stop);
+        var send=Only(tools,Send);
+        if ((stop==null ? send==null || Active(send) : !Active(stop) || send!=null) ||
+            tools.Any(b=>Steer.Contains(b.Current.Name) || Queue.Contains(b.Current.Name))) return null;
+        if (Children(box,ControlType.Image).Any(i=>Shown(i) && !HasParent(i,ControlType.Button))) return null;
+        foreach (var b in Children(v.doc,ControlType.Button).Where(Shown)) {
+            string label=b.Current.Name.Trim();
+            if (Allow.Contains(label) || Deny.Contains(label) || Approve.Contains(label) ||
+                Remove.Any(p=>label.StartsWith(p,StringComparison.OrdinalIgnoreCase))) return null;
+        }
+        // Cache names to avoid a cross-process round trip per history line.
+        var cache=new CacheRequest();
+        cache.Add(Element.NameProperty);
+        cache.Add(Element.IsOffscreenProperty);
+        using (cache.Activate())
+            if (Children(v.doc,ControlType.Text).Any(t=>!t.Cached.IsOffscreen && ApprovalTitle.IsMatch(t.Cached.Name)))
+                return null;
+        if (!ActivePage.Matches(v.hwnd,title,true) || v.doc.Current.Name!=title || header.Current.Name!=title ||
+            !Active(header) || !Active(editor) || !Blank(editor) || IsIconic(v.hwnd)) return null;
+        // Fresh per helper process. The adapter compares this opaque marker on
+        // its second scan, including changes between two otherwise clean pages.
+        string identity=v.anchor+Id(v.doc)+":"+Id(header)+":"+Id(editor)+":"+title;
+        return BitConverter.ToString(PageKey.ComputeHash(Encoding.UTF8.GetBytes(identity)),0,16)
+            .Replace("-","").ToLowerInvariant();
     }
 
     // Only an unambiguous, fully visible, two-button, one-time prompt is eligible.
@@ -255,11 +316,17 @@ internal static class DesktopLink
         var docs=Children(root,ControlType.Document).Where(Shown).ToArray();
         if (docs.Length!=1 || !Value(docs[0]).StartsWith("app://",StringComparison.Ordinal)) return v;
         v.doc=docs[0];
-        if (v.doc.Current.Name!=q.title) { v.code="target"; return v; }
-        var exact = new AndCondition(new PropertyCondition(Element.NameProperty,q.title),
-                                     new PropertyCondition(Element.ControlTypeProperty,ControlType.Button));
-        v.header = v.doc.FindAll(TreeScope.Descendants,exact).Cast<Element>()
-              .Where(b=>Shown(b) && HasParent(b,ControlType.ToolBar)).SingleOrDefault();
+        string current=v.doc.Current.Name;
+        if (current!=q.title) {
+            v.code="target";
+            if (v.locked && !q.paused && q.op=="check" &&
+                !String.Equals(current.Trim(),q.title,StringComparison.OrdinalIgnoreCase)) {
+                try { v.locateKey=LocateSource(v,current); }
+                catch { /* An ambiguous or unreadable page stays manual. */ }
+            }
+            return v;
+        }
+        v.header = Header(v.doc,q.title);
         if (v.header==null || !ActivePage.Matches(v.hwnd,q.title)) { v.code="target"; return v; }
         v.anchor+=Id(v.doc);
         var buttons=Children(v.doc,ControlType.Button).Where(Shown).ToArray();
@@ -269,10 +336,8 @@ internal static class DesktopLink
             Approval(v,yes,no);
             return v;
         }
-        v.editor=Children(v.doc,ControlType.Edit).Where(Shown).SingleOrDefault();
-        if (!Active(v.editor) || v.editor.Current.IsPassword ||
-            !v.editor.Current.ClassName.Split(' ').Contains("ProseMirror") ||
-            ((ValuePattern)v.editor.GetCurrentPattern(ValuePattern.Pattern)).Current.IsReadOnly) return v;
+        v.editor=Composer(v.doc);
+        if (v.editor==null) return v;
         Element box=Tree.GetParent(v.editor);
         var tools=Children(box,ControlType.Button,TreeScope.Children).Where(Shown).ToArray();
         if (Value(v.editor)!=(filled ? q.text : "") ||
@@ -340,7 +405,11 @@ internal static class DesktopLink
     {
         if (q.op=="restore" || q.op=="reveal") return Restore(q);
         var v=Scan(q,false);
-        if (q.op=="check") return SameDesktop(q,v) ? v : new View {code="locked"};
+        if (q.op=="check") {
+            if (!SameDesktop(q,v)) return new View {code="locked"};
+            if (v.locateKey!=null) return new {v.code,v.anchor,v.locked,canLocate=true,v.locateKey};
+            return v;
+        }
         var denied=new { code="blocked" };
         var uncertain=new { code="uncertain" };
         if (!Bound(q,v) || v.request!=q.request) return denied;
@@ -435,11 +504,17 @@ public static class ActivePage
         int GetLength();
         Element GetElement(int index);
     }
-    public static bool Matches(IntPtr hwnd, string expected)
+    public static bool Matches(IntPtr hwnd, string expected, bool quiet=false)
     {
         if (String.IsNullOrWhiteSpace(expected)) return false;
         Client client = (Client)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E")));
         Element window = client.ElementFromHandle(hwnd);
+        if (quiet) {
+            // IsDialog and ARIA roles cover native and web dialogs respectively.
+            if (window.FindAll(4,client.CreatePropertyCondition(30174,true)).GetLength()!=0) return false;
+            foreach (string role in new[]{"dialog","alertdialog","menu","listbox","tooltip","alert"})
+                if (window.FindAll(4,client.CreatePropertyCondition(30101,role)).GetLength()!=0) return false;
+        }
         Elements buttons = window.FindAll(4, client.CreatePropertyCondition(30003, 50000));
         int count = 0;
         for (int i = 0, n = buttons.GetLength(); i < n; i++)
@@ -447,6 +522,8 @@ public static class ActivePage
             Element element = buttons.GetElement(i);
             string aria = element.GetCurrentPropertyValue(30102) as string;
             if (aria == null || Array.IndexOf(aria.Split(';'), "current=page") < 0) continue;
+            if (quiet && (!Object.Equals(element.GetCurrentPropertyValue(30022),false) ||
+                          !Object.Equals(element.GetCurrentPropertyValue(30010),true))) return false;
             if (expected != element.GetCurrentPropertyValue(30005) as string) return false;
             ++count;
         }

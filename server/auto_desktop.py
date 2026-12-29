@@ -141,7 +141,9 @@ class Automatic:
             task = row.task
             if row.lease is not lease or self._pin(project, task) != rule.pin or desktop["state"] == "ended":
                 return "stale", ""
-            if row.joining or row.action or desktop["state"] in ("sending", "checking"):
+            if row.route and row.route.phase == "manual":
+                return "manual", task
+            if row.picking() or row.joining or row.action or desktop["state"] in ("sending", "checking"):
                 return "checking", task
             if desktop["state"] in ("ready", "paused"):
                 return "ready", task

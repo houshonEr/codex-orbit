@@ -145,7 +145,19 @@ export type AutoAccess = {
   ticket: string
   task: string
 }
+export type TaskPick = {
+  ticket: string
+  tasks: string[]
+  fromProject: string
+  fromTask: string
+  phase: '' | 'checking' | 'reveal' | 'locate' | 'ready' | 'manual'
+  target: string
+}
+export function picking(pick?: TaskPick | null) {
+  return !!pick && ['checking', 'reveal', 'locate'].includes(pick.phase)
+}
 export type Status = {
+  pick?: TaskPick | null
   auto?: AutoAccess | null
   trust: { id: string; project: string; device: string; rights: Right[]; until: number } | null
   resumed: boolean
@@ -332,6 +344,7 @@ export function useControl(
     }
   }, [read])
   const running =
+    picking(status?.pick) ||
     status?.jobs.some(active) ||
     (status?.desktop && !['off', 'ended'].includes(status.desktop.state)) ||
     status?.live?.host === 'online' ||
@@ -355,6 +368,8 @@ export function useControl(
       !selected ||
       !status ||
       status !== previous.current ||
+      status.pick?.phase ||
+      (status.pick?.fromProject && status.pick.fromProject !== project) ||
       status.other ||
       !rule ||
       rule.project !== project ||
@@ -372,7 +387,7 @@ export function useControl(
       error ||
       document.hidden ||
       document.visibilityState !== 'visible' ||
-      document.querySelector('dialog[open]') ||
+      document.querySelector('dialog[open],.pk-switch:focus-within') ||
       sent.current.has(auto.ticket)
     )
       return
@@ -422,7 +437,32 @@ export function useControl(
   async function request(op: string, fields: object, hint: string, receipt?: string) {
     if (writes.current || !status) return
     const resume = op === 'trust/resume'
-    if (resume) {
+    const pickingTask = op === 'trust/pick'
+    if (pickingTask) {
+      const { task, ticket, confirm } = fields as { task?: string; ticket?: string; confirm?: boolean }
+      // A poll can replace the status object between painting the button and
+      // its click. Check the offer and its source rather than object identity.
+      const latest = previous.current?.pick
+      if (
+        local ||
+        document.hidden ||
+        document.visibilityState !== 'visible' ||
+        !fresh.current ||
+        !task ||
+        !ticket ||
+        confirm !== true ||
+        status.pick?.ticket !== ticket ||
+        latest?.ticket !== ticket ||
+        latest.fromProject !== status.pick.fromProject ||
+        latest.fromTask !== status.pick.fromTask ||
+        !latest.tasks.includes(task) ||
+        picking(latest)
+      ) {
+        fail('接管目标或授权已变化，请重新选择任务。')
+        return
+      }
+      fields = { task, ticket, confirm: true }
+    } else if (resume) {
       if (
         local ||
         status.enabled ||
@@ -437,6 +477,7 @@ export function useControl(
       status.resumed &&
       ![
         'trust/end',
+        'trust/pick',
         'desktop/connect',
         'desktop/disconnect',
         'desktop/reveal',
@@ -461,8 +502,8 @@ export function useControl(
         'control/' + op,
         {
           project,
-          ...(!admin && !resume && { channel: status.channel }),
-          ...(!admin && op !== 'preview' && op !== 'send' && { nonce: nonce() }),
+          ...(!admin && !resume && !pickingTask && { channel: status.channel }),
+          ...(!admin && !pickingTask && op !== 'preview' && op !== 'send' && { nonce: nonce() }),
           ...fields,
         },
         AbortSignal.timeout(25000),
@@ -472,7 +513,14 @@ export function useControl(
       if (receipt) awaiting = undefined
       acceptStatus(data)
       if (
-        ['trust/resume', 'desktop/connect', 'desktop/reveal', 'trust/end', 'desktop/disconnect'].includes(op)
+        [
+          'trust/pick',
+          'trust/resume',
+          'desktop/connect',
+          'desktop/reveal',
+          'trust/end',
+          'desktop/disconnect',
+        ].includes(op)
       )
         hold('')
       tell(hint)
@@ -486,7 +534,13 @@ export function useControl(
         previous.current = undefined
         accept(undefined)
         disconnect(e instanceof HttpError ? e.message : '连接中断，正在检查电脑上的最新记录。')
-        fail('未收到回执，请核对最新记录。系统不会自动重发。')
+        fail(
+          pickingTask
+            ? e instanceof HttpError && e.status === 409
+              ? '接管目标或授权已变化，请重新选择任务。'
+              : '未收到接管回执，请核对当前任务。系统不会自动重发。'
+            : '未收到回执，请核对最新记录。系统不会自动重发。',
+        )
         window.setTimeout(() => {
           if (seq === version.current) void read()
         }, 150)

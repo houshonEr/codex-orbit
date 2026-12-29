@@ -38,6 +38,7 @@ import { fullDate, pad, relative, when, type Board, type Project, type Task, typ
 import { Empty, ProjectMark, Spinner } from './ui'
 import {
   active,
+  picking,
   desktopRights,
   latestThreads,
   modes,
@@ -59,6 +60,7 @@ import { LiveTasks } from './LiveTasks'
 import { TerminalCard, MessagePermission, ResumePoint } from './LiveTools'
 import { DesktopCard, DesktopPermission, MobileCodex, OfficialGuide } from './Desktop'
 import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
+import { DesktopPicker, canPick } from './DesktopPicker'
 
 export type { ControlSeed } from './controlState'
 
@@ -159,6 +161,8 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
   const { enabled, status, busy, notice, error, clear, can, time, desktop } = gate
   const limited = !local && status.resumed
   const trusted = trustedPhone(gate)
+  const picker = <DesktopPicker gate={gate} project={project} board={board} />
+  const routing = picking(status.pick)
   const [form, compose] = useState<ControlSeed | undefined>(() =>
     !limited && seed.compose && !desktop && can('execute') && !notice && !error ? seed : undefined,
   )
@@ -314,7 +318,19 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
           </div>
         )}
       </div>
-      {!permitted && trusted ? (
+      {!permitted && (canPick(gate) || status.pick?.phase) ? (
+        <div className="ct-grid pk-grid">
+          <div className="ct-stack">
+            {error && (
+              <div role="alert" className="ct-alert">
+                {error}
+              </div>
+            )}
+            {picker}
+          </div>
+          {trusted && <DesktopTrust gate={gate} project={project} other={granted} choose={choose} />}
+        </div>
+      ) : !permitted && trusted ? (
         <DesktopTrust gate={gate} project={project} other={granted} choose={choose} />
       ) : !permitted ? (
         <div className="ct-panel ct-locked">
@@ -372,22 +388,27 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
           )}
           <div className="ct-grid">
             <div className="ct-stack ct-main">
-              {trusted && status.auto?.enabled && (
+              {trusted && status.auto?.enabled && !status.pick?.phase && !canPick(gate) && (
                 <AutoProgress
                   gate={gate}
                   task={board.tasks.find((t) => t.project === project.id && t.id === status.auto?.task)}
                 />
               )}
-              <DesktopCard
-                gate={gate}
-                project={project}
-                task={desktopTask}
-                candidates={others.filter((t) => !status.live?.tasks[t.id])}
-                actions={actions}
-                grant={manage}
-              />
+              {picker}
+              {!routing && (desktop || !canPick(gate)) && (
+                <DesktopCard
+                  gate={gate}
+                  project={project}
+                  task={desktopTask}
+                  candidates={others.filter((t) => !status.live?.tasks[t.id])}
+                  actions={actions}
+                  grant={manage}
+                />
+              )}
               {limited ? (
                 !desktop &&
+                !canPick(gate) &&
+                !routing &&
                 !status.auto?.enabled &&
                 !others.some((t) => !status.live?.tasks[t.id]) && (
                   <section className="ct-panel ct-ready">
@@ -528,9 +549,11 @@ function Console({ gate, project, board, actions, seed, local, choose }: Current
               <p className="ct-note ct-about">
                 <LockKeyhole size={15} />
                 {limited
-                  ? status.auto?.enabled
-                    ? '手机仅在本项目控制页位于前台时尝试接管。指令和审批都需要你确认。'
-                    : '断线后只同步状态，不会自动重发操作。授权到期或服务重启后，需在信任期内手动恢复接管。'
+                  ? status.pick?.phase
+                    ? '确认接管后，电脑将继续核对所选任务。手机切到后台不会中止核对，返回后可查看结果。'
+                    : status.auto?.enabled
+                      ? '自动接管仅在手机前台打开本项目控制页时发起。指令和审批都需要你确认。'
+                      : '断线后只同步状态，不会自动重发操作。授权到期或服务重启后，需在信任期内手动恢复接管。'
                   : '桌面接管仅对已连接的对话生效。无法核对的审批请回原窗口处理。重启会清空星轨队列、暂停点和操作记录。'}
               </p>
             </aside>

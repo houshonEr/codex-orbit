@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -22,31 +22,42 @@ async function check(page, label, scope = page) {
   const lockShot = label?.endsWith('160')
   const trustShot = label?.endsWith('170')
   const automaticShot = label?.endsWith('180')
+  const pickerShot = label?.endsWith('190')
   if (
     label &&
-    (automaticShot
-      ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
-      : trustShot
-        ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
-        : lockShot
-          ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
-          : process.env.ORBIT_PROJECT_SHOTS === '1' ||
-            (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+    (pickerShot
+      ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
+      : automaticShot
+        ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
+        : trustShot
+          ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
+          : lockShot
+            ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
+            : process.env.ORBIT_PROJECT_SHOTS === '1' ||
+              (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
   ) {
-    const dir = automaticShot
-      ? '.local/v180'
-      : trustShot
-        ? '.local/v170'
-        : lockShot
-          ? '.local/v160'
-          : current
-            ? '.local/v150'
-            : '.local/v140'
+    const dir = pickerShot
+      ? '.local/v190'
+      : automaticShot
+        ? '.local/v180'
+        : trustShot
+          ? '.local/v170'
+          : lockShot
+            ? '.local/v160'
+            : current
+              ? '.local/v150'
+              : '.local/v140'
     await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
       .webp({ quality: 93 })
-      .toFile(dir + '/' + label + (current || lockShot || trustShot || automaticShot ? '' : '140') + '.webp')
+      .toFile(
+        dir +
+          '/' +
+          label +
+          (current || lockShot || trustShot || automaticShot || pickerShot ? '' : '140') +
+          '.webp',
+      )
   }
 }
 
@@ -1028,5 +1039,296 @@ await fixture(async ({ pc, phone, call }) => {
   )
   console.log(
     '✓ desktop grants, lock opt-in, revocation and same-turn actions, mobile app link, receipt, locate, restore, queued message, probe, join, handoff, pause, resume, single decisions, stale requests, disconnect and 320–1920 px layouts',
+  )
+}, 'control')
+
+// One explicit phone selection drives the server-managed route. This fixture
+// has a separate account, two synthetic projects and no desktop automation.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const project = board.projects.find((p) => p.name === '星图工作室').id
+  const other = board.projects.find((p) => p.name === '潮汐观测站').id
+  const source = board.tasks.find((t) => t.project === project && t.state === 'running')
+  const baseline = await call('control/status', { project })
+  const now = Date.now()
+  function sample(index, pid, title, step, completed, total) {
+    return {
+      ...source,
+      id: 'example-pick-' + index,
+      thread: 'thread-' + index,
+      project: pid,
+      number: index,
+      title,
+      step,
+      brief: { focus: step, completed, total, stage: '进行中' },
+      updated: now - index * 30000,
+      started: now - index * 90000,
+    }
+  }
+  const target = sample(3, project, '校准深色星图的图例与对比度', '核对暗色背景下的星等标记', 3, 5)
+  const third = sample(7, project, '整理观测日志与导出模板', '生成多设备导出预览', 2, 6)
+  const fourth = sample(8, project, '对齐观测站的月相时间线', '校验跨时区的观测日期', 4, 5)
+  const tidal = sample(4, other, '优化潮汐图上的水位刻度', '检查低潮区间的数值精度', 2, 4)
+  const extras = [target, third, fourth, tidal]
+  const writes = []
+  const unexpected = []
+  const rights = ['execute', 'interrupt', 'approve']
+  let current = source
+  let phase = ''
+  let cycle = 10
+  let next = ''
+  const ticket = () => cycle.toString(16).padStart(32, '0')
+  const move = (state) => {
+    phase = state
+    cycle++
+  }
+  function status(id, local) {
+    const enabled = current.project === id
+    const choices = [source, ...extras].filter(
+      (t) => t.project === id && (t.id !== current.id || phase === 'manual'),
+    )
+    const routing = ['checking', 'reveal', 'locate'].includes(phase)
+    const selectable = !local && !routing && choices.length
+    const desktop = {
+      supported: true,
+      state: 'off',
+      task: '',
+      token: '',
+      capabilities: [],
+      selectable: enabled,
+      lockAccess: enabled,
+      mobile: true,
+    }
+    if (enabled)
+      Object.assign(desktop, {
+        state: routing ? 'checking' : phase === 'manual' ? 'blocked' : 'ready',
+        task: current.id,
+        token: 'demo-' + cycle,
+        capabilities:
+          phase === 'reveal'
+            ? ['reveal']
+            : routing
+              ? []
+              : phase === 'manual'
+                ? ['locate']
+                : ['steer', 'suspend'],
+        condition: 'locked',
+        lockReady: !routing && phase !== 'manual',
+        note: phase === 'manual' ? '请重新定位所选对话。' : '',
+      })
+    const pick = {
+      phase: enabled ? phase : '',
+      target: enabled && phase ? current.id : '',
+      ticket: selectable ? ticket() : '',
+      tasks: selectable ? choices.map((t) => t.id) : [],
+      fromProject: selectable ? current.project : '',
+      fromTask: selectable ? current.id : '',
+    }
+    return {
+      ...baseline,
+      project: id,
+      local,
+      enabled,
+      resumed: enabled,
+      serverTime: Date.now(),
+      device: local && enabled ? baseline.devices[0].id : '',
+      devices: local ? baseline.devices : [],
+      channel: enabled ? 'example-channel' : '',
+      rights: enabled ? rights : [],
+      until: enabled ? now + 240 * 60000 : 0,
+      desktop,
+      pick,
+      other: local && !enabled ? current.project : '',
+      rev: 'switch-' + id + '-' + cycle,
+      trust: {
+        id: 'example-trust-' + id,
+        project: id,
+        device: local ? baseline.devices[0].id : '',
+        rights,
+        until: now + 30 * 86400000,
+      },
+      // A stale v1.8 reveal or cross-project grant must never race the explicit choice.
+      auto: {
+        enabled: true,
+        paused: false,
+        state: !enabled ? 'resume' : phase === 'reveal' ? 'reveal' : 'ready',
+        task: current.id,
+        ticket: !enabled || phase === 'reveal' ? 'a'.repeat(32) : '',
+      },
+    }
+  }
+  async function setup(page, local) {
+    await page.route('**/api/board*', async (route) => {
+      const headers = route.request().headers()
+      delete headers['if-none-match']
+      delete headers['x-orbit-delta']
+      const response = await route.fetch({ headers })
+      if (response.status() !== 200 || response.headers()['x-orbit-delta']) return route.fallback()
+      const data = await response.json()
+      return route.fulfill({ response, json: { ...data, tasks: [...extras, ...data.tasks] } })
+    })
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request()
+      const name = req.url().split('/api/control/')[1]
+      const fields = req.postDataJSON()
+      if (name === 'summary')
+        return route.fulfill({
+          json: {
+            projects: [project, other].map((pid) => ({
+              project: pid,
+              enabled: pid === current.project,
+              trusted: true,
+              automatic: true,
+              waiting: 0,
+              queued: 0,
+              running: 0,
+              activeThread: '',
+              rev: 'v' + cycle,
+            })),
+          },
+        })
+      if (name === 'status') return route.fulfill({ json: status(fields.project, local) })
+      if (name !== 'trust/pick' || local) {
+        unexpected.push(name)
+        return route.abort()
+      }
+      writes.push({ fields, ticket: ticket() })
+      if (next) {
+        const outcome = next
+        next = ''
+        cycle++
+        return outcome === 'conflict'
+          ? route.fulfill({ status: 409, json: { error: '接管目标已变化' } })
+          : route.abort()
+      }
+      current = [source, ...extras].find((t) => t.id === fields.task)
+      move('checking')
+      return route.fulfill({ json: status(fields.project, local) })
+    })
+    await page.reload()
+    await page
+      .locator(local ? '.main-nav' : '.mobile-nav')
+      .getByText(local ? '远程控制' : '控制', { exact: true })
+      .click()
+    if (!local) await page.locator('.dt-project').filter({ hasText: '星图工作室' }).click()
+    const select = page.getByLabel('切换控制项目')
+    if ((await select.inputValue()) !== project) await select.selectOption(project)
+    await page.locator('.dt-card').waitFor()
+  }
+  await setup(mobile, false)
+  await setup(pc, true)
+  const list = mobile.locator('.pk-switch')
+  const confirm = sheet(mobile, '确认接管任务')
+  const search = mobile.getByLabel('搜索可接管任务')
+  const option = list.locator('.pk-option').filter({ hasText: target.title })
+  const refresh = async (page = mobile) => button(page, '同步控制状态').click()
+  const openList = async () => {
+    if (!(await search.isVisible())) await button(mobile, '切换任务').click()
+    await search.waitFor()
+  }
+  await openList()
+  assert.equal(await list.locator('.pk-option').count(), 3)
+  await mobile.setViewportSize({ width: 390, height: 1000 })
+  await mobile.evaluate(() => window.scrollTo(0, 0))
+  await check(mobile, 'picklist190')
+  await mobile.setViewportSize({ width: 390, height: 844 })
+  await search.fill('不存在的项目')
+  await list.getByText(/未找到匹配/).waitFor()
+  await search.press('Escape')
+  await search.fill('图例')
+  assert.equal(await list.locator('.pk-option').count(), 1)
+  await search.press('ArrowDown')
+  assert.equal(await option.evaluate((el) => el === document.activeElement), true)
+  await mobile.keyboard.press('Enter')
+  await confirm.getByText(/不会被暂停/).waitFor()
+  cycle++
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await confirm.getByText(/任务、来源或授权已变化/).waitFor()
+  assert.equal(await button(confirm, '确认接管').count(), 0)
+  await mobile.keyboard.press('Escape')
+  assert.equal(writes.length, 0)
+  for (const reason of ['conflict', 'offline']) {
+    next = reason
+    await openList()
+    await option.click()
+    await button(confirm, '确认接管').click()
+    await mobile.getByText(reason === 'conflict' ? /接管目标或授权已变化/ : /未收到接管回执/).waitFor()
+    await refresh()
+  }
+  assert.equal(writes.length, 2)
+  await openList()
+  await option.click()
+  await check(mobile, 'pickconfirm190')
+  await button(confirm, '确认接管').click()
+  await list.getByText('正在核对原轮次').waitFor()
+  for (const [state, text] of [
+    ['reveal', '正在唤起窗口'],
+    ['locate', '正在定位原对话'],
+  ]) {
+    move(state)
+    await refresh()
+    await list.getByText(text).waitFor()
+    assert.equal(await button(mobile, '追加指令').count(), 0)
+  }
+  await mobile.evaluate(() => window.scrollTo(0, 0))
+  await check(mobile, 'pickroute190')
+  move('ready')
+  await refresh()
+  await button(mobile, '追加指令').waitFor()
+  await list.getByText('接管就绪').waitFor()
+  await mobile.setViewportSize({ width: 390, height: 932 })
+  await mobile.locator('.theme-btn').click()
+  await check(mobile, 'pickready190')
+  await refresh(pc)
+  await pc.locator('.pk-switch').getByText('接管就绪').waitFor()
+  assert.equal(await button(pc, '切换任务').count(), 0)
+  await pc.setViewportSize({ width: 1440, height: 1024 })
+  await pc.evaluate(() => window.scrollTo(0, 0))
+  await check(pc, 'pickwide190')
+  await pc.locator('.theme-btn').click()
+  await check(pc)
+  move('manual')
+  await refresh()
+  await list.getByText('需要手动核对').waitFor()
+  await openList()
+  await list.getByRole('button', { name: /重新定位/ }).click()
+  await confirm.getByText(/重新定位当前对话/).waitFor()
+  for (const width of [320, 360, 430, 768, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await button(confirm, '确认接管').click()
+  await list.getByText('正在核对原轮次').waitFor()
+  move('ready')
+  await refresh()
+  await list.getByText('接管就绪').waitFor()
+  await mobile.locator('.theme-btn').click()
+  await mobile.getByLabel('切换控制项目').selectOption(other)
+  await list.locator('.pk-source').getByText(target.title).waitFor()
+  assert.equal(await mobile.locator('.dt-auto').count(), 0)
+  await list.locator('.pk-option').filter({ hasText: tidal.title }).click()
+  await confirm.getByText(/原项目的本次手机控制将结束/).waitFor()
+  await check(mobile, 'pickother190')
+  await button(confirm, '确认接管').click()
+  await list.getByText('正在核对原轮次').waitFor()
+  move('ready')
+  await refresh()
+  await mobile.locator('.dt-card').getByText(tidal.title).waitFor()
+  assert.deepEqual(
+    writes.map((w) => w.fields.task),
+    [target.id, target.id, target.id, target.id, tidal.id],
+  )
+  for (const entry of writes)
+    assert.deepEqual(entry.fields, {
+      project: entry.fields.task === tidal.id ? other : project,
+      task: entry.fields.task,
+      ticket: entry.ticket,
+      confirm: true,
+    })
+  assert.deepEqual(unexpected, [])
+  await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ trusted task picker, keyboard, stale and lost delivery, same-turn locate, cross-project selection, PC progress and dark layouts',
   )
 }, 'control')

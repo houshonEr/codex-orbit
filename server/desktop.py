@@ -10,6 +10,7 @@ from contextlib import suppress
 from .codex import CodexError
 from .control_target import live_target
 from .desktop_adapter import Adapter, available
+from .desktop_pick import Route
 from .live_host import _bound
 from .relay import ms
 from .text import clean
@@ -124,6 +125,7 @@ class Desktop:
         self.disconnect()
 
     def disconnect(self):
+        self.control.picker.offers.clear()
         if self.session:
             self.session.wake.set()
         self.session = None
@@ -153,7 +155,39 @@ class Desktop:
             )
         return row.status() | dict(mobile=row.mobile, selectable=selectable, lockAccess=access)
 
-    def mutate(self, op, fields, actor, scope, view, *, automatic=False):
+    def _bind(self, spec, lease, *, mobile, picking=False):
+        row = Binding(self, spec, lease)
+        row.mobile = mobile
+        if picking:
+            row.route = Route(row)
+        worker = threading.Thread(target=row.run, name="orbit-desktop", daemon=True)
+        # Start under Control.lock. The new worker checks binding and takes the
+        # shared desktop mutex before reading or operating on the window.
+        try:
+            worker.start()
+        except RuntimeError:
+            raise CodexError("failed") from None
+        self.disconnect()
+        self.session, self.worker = row, worker
+
+    def select(self, spec, lease):
+        c = self.control
+        pid, task = spec["project"], spec["task"]
+        if not c._valid(spec, lease) or self.selectable is not lease or self.lock_lease is not lease:
+            raise CodexError("changed")
+        row = self.session
+        c.auto.remember(pid, task)
+        c.auto.clear(pid)
+        if row and row.task == task:
+            # Preserve a PC-owned binding, original window anchor and approval history.
+            row.permission_changed()
+            row.route = Route(row)
+            row.receipt = None
+        else:
+            self._bind(spec, lease, mobile=True, picking=True)
+        c._log(pid, "手机选择正在执行的桌面任务", True)
+
+    def mutate(self, op, fields, actor, scope, view, *, automatic=False, route=None):
         c = self.control
         pid, task = fields["project"], fields.get("task")
         row = self.bound(pid)
@@ -201,14 +235,7 @@ class Desktop:
             if not c._valid(spec, target):
                 raise CodexError("changed")
             c.auto.remember(pid, task, manual=not automatic)
-            self.session = row = Binding(self, spec, target)
-            row.mobile = bool(actor)
-            self.worker = threading.Thread(target=row.run, name="orbit-desktop", daemon=True)
-            try:
-                self.worker.start()
-            except RuntimeError:
-                self.reset()
-                raise CodexError("failed") from None
+            self._bind(spec, target, mobile=bool(actor))
             c._log(pid, "自动连接原桌面任务" if automatic else "连接指定桌面对话", bool(actor))
             return
         if not row or row.task != task or target is not row.lease:
@@ -233,6 +260,19 @@ class Desktop:
             or row.action
         ):
             raise CodexError("stale")
+        if route is not None:
+            if (
+                kind not in ("locate", "reveal")
+                or not route.valid(row)
+                or not row.screen.get("locked")
+                or kind == "locate"
+                and row.screen.get("canLocate") is not True
+            ):
+                raise CodexError("stale")
+        elif row.picking():
+            raise CodexError("busy")
+        else:
+            row.route = None
         if kind == "message":
             if c.links.allowed is not row.lease:
                 raise CodexError("stale")
@@ -272,12 +312,15 @@ class Desktop:
             row.screen,
             row.permission,
             permit if automatic else None,
+            route,
         )
         row.publish("sending", "正在重新核对桌面控件和最新轮次。")
         row.receipt = dict(state="pending", text="等待电脑确认。", created=ms())
         row.wake.set()
         c._log(
-            pid, ("自动 · " if automatic else "") + ("锁屏 · " if locked else "") + LABEL[kind], bool(actor)
+            pid,
+            ("自动 · " if automatic or route else "") + ("锁屏 · " if locked else "") + LABEL[kind],
+            bool(actor),
         )
 
 
@@ -287,6 +330,7 @@ class Binding:
         self.c = service.control
         self.task = spec["task"]
         self.mobile = False
+        self.route: Route | None = None
         self.permission = object()
         self.wake = threading.Event()
         self.action = self.head = self.screen = self.receipt = None
@@ -300,7 +344,12 @@ class Binding:
         self.background = "checking" if not lease.trust and "execute" in lease.rights else "idle"
         self.publish("checking", "正在确认电脑上选中的对话。")
 
+    def picking(self):
+        return bool(self.route and self.route.phase in ("checking", "reveal", "locate"))
+
     def permission_changed(self):
+        self.route = None
+        self.c.picker.offers.clear()
         # Permission epochs keep a revoked confirmation invalid even after a new opt-in.
         self.permission = object()
         self.mark = None
@@ -388,6 +437,8 @@ class Binding:
             lock_ready,
             background,
             (screen or {}).get("anchor"),
+            (screen or {}).get("canLocate"),
+            (screen or {}).get("locateKey"),
             (screen or {}).get("request"),
             (screen or {}).get("approval"),
             (head or {}).get("messages"),
@@ -487,7 +538,7 @@ class Binding:
         else:
             self.publish("ready", "当前桌面对话已核对，操作沿用桌面权限。", head, screen, caps)
 
-    def _verify(self, adapter, kind, text, before, screen, valid):
+    def _verify(self, adapter, kind, text, before, screen, valid, route=None):
         """Only acknowledge an observed effect, never infer delivery from a successful UI invocation."""
         deadline = time.monotonic() + 9
         while valid() and time.monotonic() < deadline:
@@ -515,6 +566,8 @@ class Binding:
                 if after["code"] in ("ok", "target", "draft", "approval", "controls") and after.get(
                     "anchor", ""
                 ).startswith(screen["anchor"]):
+                    if route and after["code"] == "target" and after.get("canLocate") is True:
+                        route.revealed_source = after.copy()
                     return head
             if kind in ("locate", "accept", "decline"):
                 after = adapter.scan(head)
@@ -529,12 +582,13 @@ class Binding:
         return None
 
     def _send(self, adapter, action):
-        kind, text, before, screen, permission, automatic = action
+        kind, text, before, screen, permission, automatic, route = action
 
         def valid():
             with self.c.lock:
                 return (
                     permission is self.permission
+                    and (not route or route.valid(self))
                     and (
                         not automatic
                         or self.c.app.remote.settings.trusted(self.c.owner).get(self.spec["project"])
@@ -550,7 +604,7 @@ class Binding:
             if valid() and adapter.perform(before, screen, kind, text, valid):
                 if kind in ("accept", "decline"):
                     self.handled = screen["request"]
-                updated = self._verify(adapter, kind, text, before, screen, valid)
+                updated = self._verify(adapter, kind, text, before, screen, valid, route)
                 if updated:
                     outcome = "confirmed"
                     message = VERIFY.get(kind, "已点击所选选项，原审批卡已消失。请核对执行结果。")
@@ -565,6 +619,8 @@ class Binding:
                 if updated and permission is self.permission and kind in ("recover", "reveal"):
                     with suppress(OSError, ValueError, RuntimeError):
                         self.c.auto.confirmed(self, kind)
+                if route and route is self.route:
+                    route.phase = "checking" if updated else "manual"
                 self.receipt = dict(state=outcome, text=message, created=ms())
                 self.action = None
                 self.publish("checking", "正在读取桌面最新状态。")
@@ -630,11 +686,21 @@ class Binding:
                         with self.c.lock:
                             if not self.action and not self.joining and permission is self.permission:
                                 self.update(head, screen)
+                                if self.picking():
+                                    self.route.advance(self)
+                                elif (
+                                    self.route
+                                    and self.route.phase == "ready"
+                                    and self.data["state"] != "ready"
+                                ):
+                                    self.route = None
                                 if self.data["state"] == "ended":
                                     break
                     except Exception:
                         with self.c.lock:
                             if not self.action and not self.joining and permission is self.permission:
+                                if self.route:
+                                    self.route.phase = "manual"
                                 self.publish("blocked", NOTES["unavailable"])
                     self.wake.wait(2)
             finally:

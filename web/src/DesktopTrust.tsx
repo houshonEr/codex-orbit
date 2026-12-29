@@ -15,6 +15,7 @@ import { fullDate, type Project, type Task } from './model'
 import { desktopRights, type Gate, type AutoAccess } from './controlState'
 import { Sheet } from './ControlParts'
 import { LiveRoute } from './LiveTools'
+import { canPick } from './DesktopPicker'
 
 const choices = {
   save: ['信任此手机', '确认信任', '已保存手机信任，本次授权时长不变。'],
@@ -187,7 +188,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
         </div>
       )}
       {waiting && <LiveRoute project={project} />}
-      {waiting && <AutoProgress gate={gate} />}
+      {waiting && !canPick(gate) && !status.pick?.phase && <AutoProgress gate={gate} />}
       {trust && rights}
       {local && trust && status.auto && (
         <button
@@ -206,16 +207,20 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
       )}
       <p className="ct-note">
         {primary === 'end'
-          ? '仅限本项目桌面对话。结束本次接管后可切换到其他已信任的项目。'
-          : blocked
-            ? '一次仅可接管一个项目。请先结束已有控制，再检查授权。'
-            : save
-              ? '本次授权到期或服务重启后，这台手机可手动恢复本项目的桌面接管。'
-              : automatic
-                ? '每次接管最多 8 小时，限本项目桌面对话。手动结束或断开后，自动接管暂停。'
-                : '每次手动恢复最多 8 小时，仅限本项目桌面对话。可在锁屏时选取任务，不会自动执行操作。'}
+          ? status.pick !== undefined
+            ? '切换控制项目后，可直接换选已信任项目的运行任务。'
+            : '仅限本项目桌面对话。结束本次接管后可切换到其他已信任的项目。'
+          : waiting && canPick(gate)
+            ? '可直接选择任务并确认接管。每次最多 8 小时，只保留一个项目的手机控制。'
+            : blocked
+              ? '一次仅可接管一个项目。请先结束已有控制，再检查授权。'
+              : save
+                ? '本次授权到期或服务重启后，这台手机可手动恢复本项目的桌面接管。'
+                : automatic
+                  ? '每次接管最多 8 小时，限本项目桌面对话。手动结束或断开后，自动接管暂停。'
+                  : '每次手动恢复最多 8 小时，仅限本项目桌面对话。可在锁屏时选取任务，不会自动执行操作。'}
       </p>
-      {waiting && !review && error && (
+      {waiting && !review && error && !canPick(gate) && (
         <div className="ct-alert" role="alert">
           {error}
         </div>

@@ -17,6 +17,7 @@ from .codex import CodexError
 from .control_engine import ControlEngine
 from .control_target import _target, live_target, prepare, project_identity, validate
 from .desktop import OPS, PC_ONLY, Binding, Desktop
+from .desktop_pick import Picker
 from .live import HOST_ERRORS, LOCAL, OPERATIONS, Links
 from .media import key
 from .relay import MESSAGES as RELAY_MESSAGES
@@ -59,6 +60,7 @@ TRUST_PC = {"trust/save", "trust/forget", "trust/auto"}
 SIMPLE = {
     "summary": set(),
     "trust/return": {"project", "id", "ticket"},
+    "trust/pick": {"project", "task", "ticket", "confirm"},
     "trust/resume": {"project", "id", "nonce", "confirm"},
     "status": {"project"},
     "disable": {"project"},
@@ -127,7 +129,7 @@ def _check_fields(op, fields):
     for name in ("paused", "queue", "write", "allowed"):
         if name in fields and type(fields[name]) is not bool:
             raise ValueError("请检查任务选项。")
-    if op == "trust/return" and not re.fullmatch("[a-f0-9]{32}", fields["ticket"]):
+    if op in ("trust/return", "trust/pick") and not re.fullmatch("[a-f0-9]{32}", fields["ticket"]):
         raise ValueError("自动接管凭据已失效，请刷新。")
     if "nonce" in fields and not re.fullmatch("[a-fA-F0-9]{32}", fields["nonce"]):
         raise ValueError("操作编号无效，请刷新后再试。")
@@ -201,6 +203,7 @@ class Control:
         self.links = Links(self)
         self.desktop = Desktop(self)
         self.auto = Automatic(self)
+        self.picker = Picker(self)
         self.checkpoints = {}
         self.drafts: dict[str, Draft] = {}
         self.receipts: dict[tuple[str, str], str] = {}
@@ -312,6 +315,7 @@ class Control:
         if rule:
             self.app.remote.settings.change_trust(self.owner, project, rule)
             self.auto.clear(project)
+            self.picker.offers.clear()
             self._log(project, "撤销本项目设备信任")
 
     def _save_trust(self, fields):
@@ -347,14 +351,16 @@ class Control:
         self.app.remote.bind_trust(lease.grant, project, None, rule)
         self._log(project, f"记住本项目桌面接管权限 · {days} 天")
 
-    def _resume_trust(self, fields, scope, view, grant):
+    def _resume_trust(self, fields, scope, view, grant, *, replacing=None):
         project = fields["project"]
         if not grant or not self.desktop.supported:
             raise RemoteDenied()
         rule = self._trust(project, grant, view)
         if not rule or rule.id != fields["id"]:
             raise RemoteDenied()
-        if self.lease:
+        if replacing and (not replacing.trust or replacing.grant != grant or replacing.project == project):
+            raise RemoteDenied()
+        if self.lease is not replacing:
             raise ValueError("已有手机控制正在使用，请先结束本次接管或等待授权到期。")
         identity = project_identity(self.app, scope, view, project)
         if self._root_key(identity) != rule.root:
@@ -366,6 +372,8 @@ class Control:
         now, start = ms(), time.monotonic()
         until = min(now + 480 * 60_000, rule.until)
         self.app.remote.bind_trust(grant, project, rule, rule_next)
+        if replacing:
+            self._disable()
         self.lease = Lease(
             grant,
             project,
@@ -678,7 +686,7 @@ class Control:
             rows.append(row)
         return {"projects": rows}
 
-    def _status(self, project, grant, devices, known, view):
+    def _status(self, project, grant, devices, known, view, scope):
         lease = self._access(project, grant)
         rule = self._trust(project, grant, view)
         permitted = not grant or bool(lease and not lease.trust)
@@ -725,6 +733,7 @@ class Control:
             jobs=jobs,
             log=log,
         )
+        result["pick"] = self.picker.status(project, grant, rule, scope, view)
         result["auto"] = self.auto.status(project, grant, rule, lease, view, result["desktop"])
         result["rev"] = key(json.dumps(result, ensure_ascii=False))
         if known == result["rev"]:
@@ -803,7 +812,7 @@ class Control:
         if project not in projects or scope.projects is not None and project not in scope.projects:
             raise ValueError("请选择当前账号下可用的项目。")
         lease = self._access(project, grant) if grant else None
-        if op in ("trust/resume", "trust/return") and not grant:
+        if op in ("trust/resume", "trust/return", "trust/pick") and not grant:
             raise RemoteDenied()
         if op in SIMPLE:
             return lease
@@ -1177,7 +1186,17 @@ class Control:
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
         if (
-            op in ("enable", "send", "pause", "trust/resume", "trust/save", "trust/auto", "trust/return")
+            op
+            in (
+                "enable",
+                "send",
+                "pause",
+                "trust/resume",
+                "trust/save",
+                "trust/auto",
+                "trust/return",
+                "trust/pick",
+            )
             or op in OPERATIONS
             or op in OPS
         ) and current():
@@ -1203,6 +1222,8 @@ class Control:
                     raise ValueError("请前往当前获授权项目关闭手机控制。")
                 self._forget(project)
                 self._disable()
+            elif op == "trust/pick":
+                self.picker.choose(fields, scope, view, grant)
             elif op == "trust/return":
                 self.auto.advance(fields, scope, view, grant)
             elif op == "trust/resume":
@@ -1211,4 +1232,4 @@ class Control:
                 return self._preview(spec, lease, fields["queue"])
             elif op != "status":
                 self._mutate(op, fields, scope, view, lease)
-            return self._status(project, grant, [] if grant else self.devices, known, view)
+            return self._status(project, grant, [] if grant else self.devices, known, view, scope)

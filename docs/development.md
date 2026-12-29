@@ -81,6 +81,13 @@ $env:ORBIT_STAGE = '1'
 - `trust/end` 结束本次接管并保留规则。电脑端 `trust/forget` 撤销信任和该项目的活动控制。关闭控制、锁屏或选取也会清除规则。普通查看权限不变。
 - 用 `python -m unittest tests.test_trust_http` 检查重启、到期、跨设备、跨项目、权限缩减、撤权和重复提交。手工检查时，先结束临时授权，再用同一测试设备两次续接。确认切换项目需结束上次接管，不能提交新任务或接入后台。
 
+### 手机选定运行任务
+
+- `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。
+- 确认时重新读取账号视图，在控制锁下检查来源、授权、目录与目标轮次。已连接手机可以换选，不会中断原任务。跨项目转换必须由同一台手机发起，且从已恢复的桌面权限转入另一个可信项目。完整临时授权不参与跨项目转换。
+- 每次选择只创建一个限时的 `Route`。窗口助手检查锁态、进程及原窗口身份、活动对话、输入区和可见阻碍，确认可切换时才给出仅供本机比对的页面标记。唤起和定位各最多一次。切换后再次核验活动对话和运行轮次。遇到撤权、窗口变化或未知结果时停止。不得从任务选择提交指令、审批或 URL。
+- 使用 `python -m unittest tests.test_pick_http tests.test_desktop_adapter` 以及 `npm run test:desktop` 检查过期、跨项目、重复点击、撤权、手动核对和窄屏操作。自动化测试不操作真实桌面任务。实际 Windows 锁屏、最小化、手机外网访问和桌面应用版本兼容性需要实机验证。
+
 ### 手机自动接管
 
 - `trust/auto` 由电脑对已有手机信任显式开关，轮换规则标识。旧配置默认关闭。仅开启时额外保存开关、暂停、轮次摘要和未确认的唤起标志。关闭后回到原来的手动记录格式。
@@ -91,7 +98,7 @@ $env:ORBIT_STAGE = '1'
 ### 锁屏接管验证
 
 - 仅电脑可通过 `desktop/locked` 为当前控制授权临时开启锁屏接管。它独立于 `desktop/allow`。手机只提交任务标识与操作确认，不能传入锁屏状态、窗口句柄、授权开关或 UI 选择器。锁屏切换、撤销再授权和审批更换会使旧确认失效。
-- 助手依据 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w) 判断锁屏，校验物理控制台、同用户、同会话、普通用户桌面和官方应用窗口。操作请求携带独立的允许标志与预期锁态。可使用的 [UI Automation 控件模式](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation) 取决于应用版本。禁止全局输入、切换系统桌面或自动解除锁定。锁屏且最小化时使用单独确认的 `desktop/reveal`，或由电脑预先允许的自动接管流程调用同一窗口核验。复核会话和唯一原窗口后请求 [SW_SHOWNOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindow)，再扫描窗口和原轮次。若选中其他对话，另行确认 `desktop/locate`。任何窗口操作均不隐含发送或审批。
+- 助手依据 [WTS 会话标志](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w) 判断锁屏，校验物理控制台、同用户、同会话、普通用户桌面和官方应用窗口。操作请求携带独立的允许标志与预期锁态。可使用的 [UI Automation 控件模式](https://learn.microsoft.com/en-us/windows/apps/dev-tools/winapp-cli/ui-automation) 取决于应用版本。禁止全局输入、切换系统桌面或自动解除锁定。锁屏且最小化时使用单独确认的 `desktop/reveal`，或由电脑预先允许的自动接管流程调用同一窗口核验。复核会话和唯一原窗口后请求 [SW_SHOWNOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindow)，再扫描窗口和原轮次。分步操作时另行确认 `desktop/locate`。手机已确认 `trust/pick` 时，在窗口与来源均可核验的情况下按需执行定位。任何窗口操作均不隐含发送或审批。
 - `python -m unittest tests.test_locked_http tests.test_desktop_adapter` 模拟手机和锁屏窗口，覆盖锁后选择、同轮操作、原对话恢复、换卡、授权范围、重复提交、预期状态变化与撤销。测试不锁定电脑。实机验收只用无敏感内容的测试项目，先确认原轮次，再锁屏。在获准的手机上选择目标并检查追加进入同一轮，批准或拒绝单次测试请求，暂停后核对中断记录与相邻恢复轮次。撤销权限后验证旧确认不可用。
 
 ## 后台接管

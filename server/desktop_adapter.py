@@ -137,7 +137,25 @@ class Adapter:
     def scan(self, head):
         if head["state"] not in ("inProgress", "interrupted"):
             return {"code": "stale"}
-        return self._call(head, "check")
+        screen = self._call(head, "check")
+        # Older helpers can still offer manual navigation. A partial or stale
+        # source-page proof must never upgrade that offer to automatic selection.
+        if "canLocate" in screen or "locateKey" in screen:
+            if not (
+                self.allow_locked
+                and head["state"] == "inProgress"
+                and screen.get("code") == "target"
+                and screen.get("locked") is True
+                and screen.get("canLocate") is True
+                and isinstance(screen.get("anchor"), str)
+                and re.fullmatch(r"[0-9]+:[0-9]+:[0-9]+:", screen["anchor"])
+                and isinstance(screen.get("locateKey"), str)
+                and re.fullmatch(r"[a-f0-9]{32}", screen["locateKey"])
+                and not screen.get("approval")
+                and not screen.get("request")
+            ):
+                return {k: value for k, value in screen.items() if k not in ("canLocate", "locateKey")}
+        return screen
 
     def perform(self, head, screen, action, text, valid):
         def current():
@@ -149,12 +167,11 @@ class Adapter:
         if not current() or self.scan(head) != screen or not current():
             return False
         if action == "locate":
-            if locked:
-                if screen["code"] != "target" or not screen.get("anchor", "").endswith(":"):
-                    return False
-            elif screen["code"] != "target":
+            if screen["code"] != "target" or text or screen.get("request") or screen.get("approval"):
                 return False
-            if text or not valid():
+            if locked and (not self.allow_locked or not screen.get("anchor", "").endswith(":")):
+                return False
+            if not valid():
                 return False
             os.startfile("codex://threads/" + self.target[0])
             return True

@@ -238,3 +238,63 @@ class AdapterTests(unittest.TestCase):
             scan.return_value = initial
             self.assertTrue(self.adapter.perform(head, initial, "locate", "", lambda: True))
             launch.assert_called_once_with("codex://threads/" + self.tid)
+
+    def test_automatic_location_requires_complete_locked_source_proof(self):
+        head = self.adapter.read()
+        source = dict(code="target", locked=True, anchor="11:22:33:", canLocate=True, locateKey="a" * 32)
+        with patch.object(self.adapter, "_call") as helper:
+            helper.return_value = source.copy()
+            self.assertNotIn("canLocate", self.adapter.scan(head))
+            self.adapter.allow_locked = True
+            helper.return_value = source.copy()
+            self.assertNotIn("canLocate", self.adapter.scan(dict(head, state="interrupted")))
+            for change in (
+                dict(code="minimized"),
+                dict(code="ok"),
+                dict(locked=False),
+                dict(locked=1),
+                dict(canLocate=1),
+                dict(anchor="11:22:33:doc"),
+                dict(anchor=":"),
+                dict(anchor=None),
+                dict(locateKey=""),
+                dict(locateKey="invalid"),
+                dict(locateKey=None),
+                dict(approval="sample"),
+                dict(request="sample"),
+            ):
+                with self.subTest(change=change):
+                    helper.return_value = source | change
+                    screen = self.adapter.scan(head)
+                    self.assertNotIn("canLocate", screen)
+                    self.assertNotIn("locateKey", screen)
+            helper.return_value = source.copy()
+            self.assertEqual(self.adapter.scan(head), source)
+
+    def test_locked_location_rechecks_page_draft_and_grant_before_link(self):
+        head = self.adapter.read()
+        self.adapter.allow_locked = True
+        manual = dict(code="target", locked=True, anchor="11:22:33:")
+        source = dict(manual, canLocate=True, locateKey="a" * 32)
+        with (
+            patch("os.startfile", create=True) as launch,
+            patch.object(self.adapter, "_call") as helper,
+        ):
+            for next_screen in (
+                manual,
+                dict(source, locateKey="b" * 32),
+                dict(source, anchor="11:22:44:"),
+                dict(source, request="new approval"),
+                dict(source, locked=False),
+                dict(source, code="draft"),
+            ):
+                helper.return_value = next_screen.copy()
+                self.assertFalse(self.adapter.perform(head, source, "locate", "", lambda: True))
+            helper.return_value = source.copy()
+            expired = Mock(side_effect=[True, True, False])
+            self.assertFalse(self.adapter.perform(head, source, "locate", "", expired))
+            self.assertFalse(self.adapter.perform(head, source, "locate", "extra", lambda: True))
+            launch.assert_not_called()
+            self.assertTrue(self.adapter.perform(head, source, "locate", "", lambda: True))
+            launch.assert_called_once_with("codex://threads/" + self.tid)
+            self.assertTrue(all(call.args == (head, "check") for call in helper.call_args_list))

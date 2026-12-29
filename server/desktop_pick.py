@@ -1,0 +1,207 @@
+"""Explicit phone selection of a live desktop turn. No prompts or decisions are accepted."""
+
+from __future__ import annotations
+
+import secrets
+import time
+
+from .auto_desktop import Offer
+from .codex import CodexError
+from .control_target import live_target
+from .remote import RemoteDenied
+
+
+class Picker:
+    """Offer a snapshot of switchable tasks only to the verified device. Called with Control.lock."""
+
+    def __init__(self, control):
+        self.c = control
+        self.offers: dict[str, Offer] = {}
+
+    def _allowed(self, project, grant, rule, scope, view):
+        c = self.c
+        desk, lease = c.desktop, c.lease
+        source = desk.session
+        if (
+            not grant
+            or not desk.supported
+            or view.manifest.get("warning")
+            or project in c.active
+            or any(j.project == project for j in c.queue)
+        ):
+            return False
+        if lease:
+            if (
+                lease.grant != grant
+                or not lease.fresh()
+                or "execute" not in lease.rights
+                or desk.selectable is not lease
+                or desk.lock_lease is not lease
+            ):
+                return False
+            if lease.project != project:
+                # Never displace a full grant or terminate work in another project.
+                if (
+                    not lease.trust
+                    or lease.project in c.active
+                    or any(j.project == lease.project for j in c.queue)
+                    or scope.projects is not None
+                    and lease.project not in scope.projects
+                ):
+                    return False
+        if (not lease or lease.project != project) and (not rule or "execute" not in rule.rights):
+            return False
+        if source and (
+            source.lease is not lease
+            or source.action
+            or source.joining
+            or source.picking()
+            or source.status()["state"] in ("sending", "checking")
+            or not source.mobile
+            and source.spec["project"] != project
+        ):
+            return False
+        return True
+
+    def status(self, project, grant, rule, scope, view):
+        c = self.c
+        row = c.desktop.bound(project)
+        route = row.route if row and (not grant or c._access(project, grant) is row.lease) else None
+        result = dict(
+            phase=route.phase if route else "",
+            target=route.task if route else "",
+            ticket="",
+            tasks=[],
+            fromProject="",
+            fromTask="",
+        )
+        if not self._allowed(project, grant, rule, scope, view):
+            if grant and (rule or c._access(project, grant)):
+                self.offers.pop(project, None)
+            return result if route else None
+        lease, source = c.lease, c.desktop.session
+        # Match live_target's newest-turn rule without scanning the full board per candidate.
+        latest = {}
+        for item in view.manifest["tasks"]:
+            if item["project"] == project and item["thread"] in scope.threads:
+                other = latest.get(item["thread"])
+                if not other or (item["number"], item["updated"]) > (other["number"], other["updated"]):
+                    latest[item["thread"]] = item
+        choices = []
+        for item in latest.values():
+            task = item["id"]
+            if item["state"] != "running" or item.get("archived") or task in c.links.tasks:
+                continue
+            if source:
+                if source.task == task:
+                    if source.status()["state"] != "blocked":
+                        continue
+                elif not source.mobile:
+                    continue
+            choices.append((task, item["thread"], item["number"], item["title"]))
+        if not choices:
+            self.offers.pop(project, None)
+            return result if route else None
+        identity = (
+            grant,
+            rule,
+            lease,
+            source,
+            source.permission if source else None,
+            source.task if source else "",
+            source.token if source else "",
+            tuple(sorted(choices)),
+        )
+        prior = self.offers.get(project)
+        now = time.monotonic()
+        if not prior or prior.deadline <= now or prior.identity != identity:
+            prior = self.offers[project] = Offer(identity, secrets.token_hex(16), now + 90)
+        result.update(
+            ticket=prior.ticket,
+            tasks=[item[0] for item in choices],
+            fromProject=lease.project if lease else "",
+            fromTask=source.task if source else "",
+        )
+        return result
+
+    def choose(self, fields, scope, view, grant):
+        project, task = fields["project"], fields["task"]
+        c = self.c
+        rule = c._trust(project, grant, view)
+        if not grant or (not rule and not c._access(project, grant)):
+            raise RemoteDenied()
+        offer = self.status(project, grant, rule, scope, view)
+        if (
+            not offer
+            or task not in offer["tasks"]
+            or not secrets.compare_digest(offer["ticket"], fields["ticket"])
+        ):
+            raise CodexError("stale")
+        spec = live_target(c.app, scope, view, project, task)
+        lease = c._access(project, grant)
+        if not c._valid(spec, lease):
+            raise CodexError("changed")
+        self.offers.clear()
+        if not lease:
+            c._resume_trust(dict(project=project, id=rule.id), scope, view, grant, replacing=c.lease)
+            lease = c.lease
+        c.desktop.select(spec, lease)
+
+
+class Route:
+    """One deliberate selection. Follow only its original window and turn, never retry an effect."""
+
+    def __init__(self, row):
+        self.task = row.task
+        self.permission = row.permission
+        self.deadline = time.monotonic() + 40
+        self.phase = "checking"
+        self.revealed = self.located = False
+        self.revealed_source = None
+
+    def valid(self, row):
+        return (
+            row.permission is self.permission
+            and row.route is self
+            and row.task == self.task
+            and row.service.lock_lease is row.lease
+            and row.service.selectable is row.lease
+            and row.c.lease is row.lease
+            and time.monotonic() < self.deadline
+            and row.valid()
+        )
+
+    def advance(self, row):
+        if self.phase != "checking":
+            return
+        # Default to stopping on unrecognized controls, stale reads, or a lock transition.
+        self.phase = "manual"
+        if not self.valid(row) or not row.head or row.head["state"] != "inProgress":
+            return
+        data, screen = row.status(), row.screen
+        if data["state"] == "ready":
+            if not (self.revealed or self.located) or data["lockReady"]:
+                self.phase = "ready"
+            return
+        if not screen or screen.get("locked") is not True or data["state"] != "blocked":
+            return
+        if not self.revealed and not self.located and "reveal" in data["capabilities"]:
+            self.revealed = True
+            kind = "reveal"
+        elif not self.located and "locate" in data["capabilities"] and screen.get("canLocate") is True:
+            # Refuse to move away from a different page than the one we just revealed.
+            if self.revealed and self.revealed_source != screen:
+                return
+            self.located = True
+            kind = "locate"
+        else:
+            return
+        row.service.mutate(
+            "desktop/" + kind,
+            dict(project=row.spec["project"], task=self.task, token=data["token"]),
+            row.lease,
+            None,
+            None,
+            route=self,
+        )
+        self.phase = kind
