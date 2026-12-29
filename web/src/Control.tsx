@@ -1,0 +1,1174 @@
+import { useContext, useMemo, useRef, useState, type PointerEvent } from 'react'
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  BadgeCheck,
+  Ban,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  CircleHelp,
+  Clock3,
+  FileImage,
+  GitFork,
+  GripVertical,
+  History,
+  Inbox,
+  ListOrdered,
+  LockKeyhole,
+  MessageSquarePlus,
+  Monitor,
+  OctagonPause,
+  Pause,
+  Play,
+  Plus,
+  Radio,
+  RotateCw,
+  ShieldCheck,
+  Smartphone,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react'
+import { fullDate, pad, relative, when, type Board, type Project, type Task, type TaskActions } from './model'
+import { Empty, ProjectMark, Spinner } from './ui'
+import {
+  active,
+  latestThreads,
+  modes,
+  questionTypes,
+  rights,
+  states,
+  useControl,
+  type Gate,
+  type Job,
+  type Right,
+  type ControlSeed,
+  type Question,
+} from './controlState'
+import { Choice, OrbitPlate, Sheet } from './ControlParts'
+import { ControlForm } from './ControlForm'
+import { CommandContext } from './CommandLinks'
+import './control.css'
+
+export type { ControlSeed } from './controlState'
+
+type Props = {
+  board: Board
+  actions: TaskActions
+  seed: ControlSeed
+  local: boolean
+  refresh: () => Promise<void>
+  onChange: () => void
+}
+
+export default function Control(props: Props) {
+  const projects = props.board.projects.filter((p) => p.id !== 'unassigned')
+  const [seed, open] = useState<ControlSeed>(() => ({
+    ...props.seed,
+    project:
+      props.seed.project ||
+      props.board.tasks.find((t) => t.id === props.seed.task)?.project ||
+      props.board.archive?.items.find((i) => i.id === props.seed.image)?.project ||
+      projects.find((p) => !p.profile?.archived)?.id ||
+      projects[0]?.id,
+  }))
+  const project = projects.find((p) => p.id === seed.project)
+  if (!project)
+    return (
+      <Empty title="暂无可控制的项目" text="请先在电脑 Codex 中打开项目，并在当前账号下完成首次同步。">
+        {projects.length > 0 && (
+          <button className="secondary" onClick={() => open({ project: projects[0].id })}>
+            查看其他项目
+          </button>
+        )}
+      </Empty>
+    )
+  return (
+    <div className="content subpage ct-page">
+      <ControlProject
+        key={project.id}
+        {...props}
+        project={project}
+        seed={seed}
+        choose={(id, compose = false) => open({ project: id, compose })}
+      />
+    </div>
+  )
+}
+
+type Current = Props & { project: Project; choose: (id: string, compose?: boolean) => void }
+function ControlProject(props: Current) {
+  const { project, local, onChange, refresh } = props
+  const control = useControl(project.id, local, onChange, refresh)
+  const { status, offline, read } = control
+  if (!status)
+    return offline ? (
+      <Empty icon={Radio} title="暂时无法连接任务控制" text={offline}>
+        <button className="secondary" onClick={read}>
+          <RotateCw size={15} />
+          重新检查
+        </button>
+      </Empty>
+    ) : (
+      <Spinner label="正在核对电脑与项目权限" />
+    )
+  return <Console key={status.channel} {...props} gate={{ ...control, status }} />
+}
+
+function Console({ gate, project, board, actions, seed, local, choose }: Current & { gate: Gate }) {
+  const { enabled, status, busy, notice, error, clear, can, time } = gate
+  const [form, compose] = useState<ControlSeed | undefined>(() =>
+    seed.compose && can('execute') && !notice && !error ? seed : undefined,
+  )
+  const route = useContext(CommandContext)
+  const linked = route?.projects.find((p) => p.enabled && p.project !== project.id)?.project
+  const granted = board.projects.find((p) => p.id === linked)
+  const [access, grant] = useState(false)
+  const [decision, ask] = useState<{ job?: string; request?: string; kind: Decision; value?: string }>()
+  const [showLog, toggleLog] = useState(false)
+  const [limit, more] = useState(5)
+  const threads = useMemo(() => latestThreads(board.tasks, project.id), [board.tasks, project.id])
+  const live = status.jobs.find(active)
+  const queue = status.jobs.filter((j) => j.state === 'queued')
+  const history = status.jobs.filter((j) => !active(j) && j.state !== 'queued')
+  const target = decision?.job ? status.jobs.find((j) => j.id === decision.job) : undefined
+  const submit = (kind: Decision, job?: Job, value?: string) => {
+    clear()
+    ask({ kind, job: job?.id, request: job?.question?.id, value })
+  }
+  const open = (next: ControlSeed = {}) => {
+    clear()
+    compose(next)
+  }
+  const manage = () => {
+    clear()
+    grant(true)
+  }
+  const permitted = local || enabled
+  const side = <AccessCard gate={gate} grant={manage} choose={choose} />
+  const source = (job: Job) => (job.thread ? threads.find((t) => t.thread === job.thread) : undefined)
+  const decisions = decision && (
+    <DecisionSheet
+      gate={gate}
+      project={project}
+      job={target}
+      request={decision.request}
+      kind={decision.kind}
+      value={decision.value}
+      close={() => ask(undefined)}
+    />
+  )
+  return (
+    <>
+      <header className="ct-hero">
+        <div className="ct-title">
+          <div>
+            <span className="eyebrow">
+              <span className="strokes" />
+              MISSION CONTROL
+            </span>
+            <h1>远程控制</h1>
+          </div>
+          <div className="ct-live">
+            <i />
+            电脑在线
+          </div>
+        </div>
+        <OrbitPlate />
+        <div className="ct-line">
+          {local && (
+            <button className="secondary ct-setup" onClick={manage} disabled={busy}>
+              <ShieldCheck size={16} />
+              手机授权
+            </button>
+          )}
+          {can('execute') && (
+            <button className="primary" onClick={() => open()} disabled={busy}>
+              <Plus size={17} />
+              新建任务
+            </button>
+          )}
+        </div>
+      </header>
+      <div className="ct-toolbar">
+        <Choice
+          title="切换控制项目"
+          selected={project.id}
+          select={choose}
+          locked={busy}
+          before={<ProjectMark project={project} />}
+        >
+          {board.projects
+            .filter((p) => p.id !== 'unassigned')
+            .map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+        </Choice>
+        {permitted && (
+          <div className="ct-line">
+            {enabled && !local && (
+              <span className="ct-meta">
+                <Clock3 size={14} />
+                {Math.ceil((status.until - time) / 60000)} 分钟后到期
+              </span>
+            )}
+            <span className="ct-meta">
+              <ListOrdered size={15} />
+              {queue.length} 排队
+            </span>
+            <span className="ct-meta">
+              <History size={14} />
+              {history.length} 已结束
+            </span>
+            <button
+              className="icon-btn"
+              aria-label="同步控制状态"
+              title="同步控制状态"
+              disabled={busy}
+              onClick={gate.read}
+            >
+              <RotateCw size={16} />
+            </button>
+          </div>
+        )}
+      </div>
+      {!permitted ? (
+        <div className="ct-panel ct-locked">
+          <Empty
+            icon={LockKeyhole}
+            title="此项目仅可查看"
+            text="请在电脑的「远程控制」中选择本项目，点「手机授权」，核对设备、权限和时长。原有查看、对话和协作授权互相独立。"
+          >
+            {granted && (
+              <button className="primary" onClick={() => choose(granted.id)}>
+                前往已授权项目 <ArrowUpRight size={15} />
+              </button>
+            )}
+            <button className="secondary" onClick={gate.read}>
+              <RotateCw size={15} />
+              检查授权
+            </button>
+          </Empty>
+        </div>
+      ) : (
+        <>
+          {error && !form && !access && !decision && (
+            <div role="alert" className="ct-alert">
+              <CircleAlert size={16} />
+              {error}
+              <button className="icon-btn" onClick={clear} aria-label="收起提示">
+                <X size={16} />
+              </button>
+            </div>
+          )}
+          {notice && (
+            <div className="ct-receipt" role="status">
+              <BadgeCheck size={16} />
+              {notice}
+              <button className="icon-btn" onClick={clear} aria-label="收起回执">
+                <X size={15} />
+              </button>
+            </div>
+          )}
+          <div className="ct-grid">
+            <div className="ct-stack ct-main">
+              {live ? (
+                <Active
+                  key={live.id}
+                  job={live}
+                  gate={gate}
+                  submit={submit}
+                  actions={actions}
+                  task={source(live)}
+                />
+              ) : (
+                <section className="ct-panel ct-ready">
+                  <div className="ct-radar">
+                    <Radio size={26} />
+                  </div>
+                  <div>
+                    <h2>{status.paused ? '队列已暂停' : queue.length ? '等待电脑调度' : '当前项目空闲'}</h2>
+                    <p className="ct-note">
+                      {status.paused
+                        ? '恢复后，电脑将按顺序执行等待中的任务。'
+                        : queue.length
+                          ? '任务将在当前项目逐一启动。'
+                          : '在这台电脑的 Codex 中执行任务，或从已有对话继续。'}
+                    </p>
+                  </div>
+                  {can('execute') && !status.paused && !queue.length && (
+                    <button className="secondary" onClick={() => open({ mode: 'resume' })}>
+                      <MessageSquarePlus size={15} />
+                      继续对话
+                    </button>
+                  )}
+                </section>
+              )}
+              <Queue jobs={queue} gate={gate} submit={submit} />
+              <section className="ct-panel ct-history">
+                <div className="ct-between">
+                  <h2>
+                    <History size={18} />
+                    最近任务
+                  </h2>
+                  <span className="ct-muted">本次运行</span>
+                </div>
+                {!history.length && (
+                  <p className="ct-note">
+                    任务结束后在这里核对结果。已同步的 Codex 对话可在项目时间轴中回看。
+                  </p>
+                )}
+                {history.slice(0, limit).map((job) => (
+                  <Result
+                    key={job.id}
+                    job={job}
+                    task={source(job)}
+                    gate={gate}
+                    open={open}
+                    actions={actions}
+                  />
+                ))}
+                {history.length > limit && (
+                  <button className="text-link" onClick={() => more(limit + 5)}>
+                    查看更多
+                    <ChevronDown size={15} />
+                  </button>
+                )}
+              </section>
+            </div>
+            <aside className="ct-stack ct-rail">
+              {side}
+              <section className="ct-panel">
+                <div className="ct-between">
+                  <h2>
+                    <Activity size={17} />
+                    操作记录
+                  </h2>
+                  {status.log.length > 5 && (
+                    <button className="text-link" onClick={() => toggleLog(!showLog)}>
+                      {showLog ? '收起' : '全部记录'}
+                    </button>
+                  )}
+                </div>
+                {!status.log.length ? (
+                  <p className="ct-note">本次运行还没有控制操作。</p>
+                ) : (
+                  <ol className="ct-log">
+                    {status.log.slice(0, showLog ? status.log.length : 5).map((entry, i) => (
+                      <li key={i}>
+                        {entry.mobile ? (
+                          <Smartphone size={15} aria-label="手机" />
+                        ) : (
+                          <Monitor size={15} aria-label="电脑" />
+                        )}
+                        <span>{entry.label}</span>
+                        <time title={fullDate(entry.created)}>{when(entry.created, true)}</time>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+              <p className="ct-note ct-about">
+                <LockKeyhole size={15} />
+                仅可控制星轨发起的执行任务。其他客户端正在执行的任务与审批，请在原客户端处理。退出星轨后队列和操作记录会清空。
+              </p>
+            </aside>
+          </div>
+          {form && can('execute') && (
+            <ControlForm
+              gate={gate}
+              project={project}
+              seed={form}
+              board={board}
+              choose={(id) => choose(id, true)}
+              close={() => compose(undefined)}
+            />
+          )}
+          {access && local && (
+            <AccessSheet
+              gate={gate}
+              project={project}
+              close={() => grant(false)}
+              choose={(id) => {
+                grant(false)
+                choose(id)
+              }}
+            />
+          )}
+          {decisions}
+        </>
+      )}
+    </>
+  )
+}
+
+function AccessCard({
+  gate,
+  grant,
+  choose,
+}: {
+  gate: Gate
+  grant: () => void
+  choose: (id: string) => void
+}) {
+  const { status, enabled, busy, time } = gate
+  const device = status.devices.find((d) => d.id === status.device)
+  return (
+    <section className="ct-panel ct-pass">
+      <div className="ct-between">
+        <h2>
+          <ShieldCheck size={18} />
+          手机控制
+        </h2>
+        <span className="ct-state" data-lit={enabled}>
+          {enabled ? '已授权' : '未开启'}
+        </span>
+      </div>
+      {enabled ? (
+        <>
+          <div className="ct-line">
+            <Smartphone size={16} />
+            <b>{device?.name || (status.local ? '已授权设备' : '本设备')}</b>
+            <span className="ct-muted">
+              {when(status.until)} 到期 · 剩余 {Math.ceil((status.until - time) / 60000)} 分钟
+            </span>
+          </div>
+          <div className="ct-pills">
+            {status.rights.map((r) => (
+              <span key={r}>
+                <Check size={13} />
+                {rights[r]}
+              </span>
+            ))}
+          </div>
+          {status.local && (
+            <button className="secondary" disabled={busy} onClick={grant}>
+              管理授权
+            </button>
+          )}
+        </>
+      ) : status.other ? (
+        <>
+          <p className="ct-note">另一项目已开放手机控制。请先关闭，再授权当前项目。</p>
+          <button className="secondary" disabled={busy} onClick={() => choose(status.other)}>
+            前往已授权项目
+            <ArrowUpRight size={15} />
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="ct-note">单独指定一台已批准的 Tailscale 设备，选择可以操作的内容和时长。</p>
+          <button className="secondary" disabled={busy} onClick={grant}>
+            <Smartphone size={15} />
+            开启手机控制
+          </button>
+        </>
+      )}
+    </section>
+  )
+}
+
+const rightText: Record<Right, string> = {
+  execute: '新建、续聊与分支，追加指令和回答问题',
+  interrupt: '中断本轮，调整或暂停队列，取消排队',
+  approve: '处理命令、文件等操作请求，可单次允许或拒绝',
+}
+
+function AccessSheet({
+  project,
+  gate,
+  close,
+  choose,
+}: {
+  project: Project
+  gate: Gate
+  close: () => void
+  choose: (id: string) => void
+}) {
+  const { busy, status, enabled, act } = gate
+  const [id, pick] = useState(() => (status.devices.length === 1 ? status.devices[0].id : ''))
+  const [minutes, setDuration] = useState('30')
+  const [selected, setRights] = useState<Right[]>(['execute'])
+  const [verify, review] = useState(false)
+  const available = status.devices.find((d) => d.id === id)
+  const activeDevice = status.devices.find((d) => d.id === status.device)
+  const other = status.other
+  const allowed = !!available && selected.length > 0 && !busy
+  return (
+    <Sheet
+      title="手机控制授权"
+      icon={ShieldCheck}
+      busy={busy}
+      close={close}
+      error={gate.error}
+      footer={
+        <>
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => {
+              gate.clear()
+              if (verify) review(false)
+              else close()
+            }}
+          >
+            {verify ? '返回修改' : '取消'}
+          </button>
+          {enabled ? (
+            <button
+              className="primary danger"
+              disabled={busy}
+              onClick={async () => {
+                if (await act('disable', {}, '已关闭控制，原有查看授权保留')) close()
+              }}
+            >
+              关闭手机控制
+            </button>
+          ) : other ? (
+            <button className="primary" onClick={() => choose(other)}>
+              前往已授权项目
+            </button>
+          ) : (
+            <button
+              className="primary"
+              disabled={!allowed}
+              onClick={async () => {
+                if (!verify) return review(true)
+                if (
+                  await act(
+                    'enable',
+                    { device: id, minutes: Number(minutes), rights: selected, confirm: true },
+                    '已开启手机控制',
+                  )
+                )
+                  close()
+              }}
+            >
+              {verify ? '确认授权' : '核对权限'}
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="ct-route">
+        <ProjectMark project={project} />
+        <strong>{project.name}</strong>
+      </div>
+      {enabled ? (
+        <>
+          <h3>
+            <Smartphone size={16} />
+            {activeDevice?.name || '已授权设备'} · {when(status.until)} 到期
+          </h3>
+          <div className="ct-pills">
+            {status.rights.map((r) => (
+              <span key={r}>{rights[r]}</span>
+            ))}
+          </div>
+          <div className="ct-alert">
+            <CircleAlert size={16} />
+            关闭后将请求中断手机发起的任务，并取消它的所有排队项。电脑发起的任务保留。
+          </div>
+        </>
+      ) : other ? (
+        <p>另一项目已启用手机控制，请先在对应项目中关闭授权。</p>
+      ) : !status.devices.length ? (
+        <p>请先在电脑「手机访问 → 外出访问」批准自己的 Tailscale 设备。局域网临时配对只能查看。</p>
+      ) : (
+        <>
+          {verify ? (
+            <div className="ct-stack">
+              {available ? (
+                <h3>
+                  <Smartphone size={16} />
+                  {available.name} · {available.os} · {minutes} 分钟
+                </h3>
+              ) : (
+                <p role="alert">选定设备已不可用，请返回重新选择。</p>
+              )}
+              {selected.map((r) => (
+                <p key={r}>
+                  <b>{rights[r]}　</b>
+                  {rightText[r]}
+                </p>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div className="ct-split">
+                <Choice title="控制设备" label="控制设备" selected={available ? id : ''} select={pick}>
+                  <option value="">选择外出设备</option>
+                  {status.devices.map((d) => (
+                    <option value={d.id} key={d.id}>
+                      {d.name} · {d.os}
+                    </option>
+                  ))}
+                </Choice>
+                <Choice title="控制时长" label="有效期" selected={minutes} select={setDuration}>
+                  <option value="30">30 分钟</option>
+                  <option value="120">2 小时</option>
+                  <option value="480">8 小时</option>
+                </Choice>
+              </div>
+              <div className="ct-stack">
+                {(Object.keys(rights) as Right[]).map((r) => (
+                  <label className="ct-check" key={r}>
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(r)}
+                      aria-label={rights[r]}
+                      onChange={() =>
+                        setRights(selected.includes(r) ? selected.filter((p) => p !== r) : [...selected, r])
+                      }
+                    />
+                    <span>
+                      <b>{rights[r]}</b>
+                      <small>{rightText[r]}</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
+          <div className="ct-alert">
+            <CircleAlert size={16} />
+            设备将能查看本项目全部控制任务，并按授权操作星轨在手机和电脑上发起的任务。电脑可能读取项目外文件，本机插件、钩子与
+            MCP 也可能生效。
+          </div>
+          <p className="ct-note">
+            到期或撤销后，手机发起的排队任务将被取消，正在执行的任务会请求中断。重启后需重新授权。
+          </p>
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+const decisions = {
+  pause: ['暂停项目队列', '确认暂停', '已暂停后续排队，当前轮次继续执行'],
+  resume: ['恢复项目队列', '确认恢复', '已恢复本项目队列'],
+  cancel: ['取消排队任务', '确认取消排队', '已取消本次排队'],
+  interrupt: ['中断当前轮次', '确认中断', '中断请求已送达，请等待电脑确认'],
+  steer: ['追加指令', '确认追加', '追加指令已送达'],
+  accept: ['核对操作', '仅允许这一次', '已提交本次允许决定，请等待电脑处理'],
+  decline: ['拒绝操作', '确认拒绝', '已提交拒绝决定，请等待电脑处理'],
+  answer: ['核对答复', '确认答复', '答复已送达'],
+}
+type Decision = keyof typeof decisions
+type Submit = (kind: Decision, job?: Job, value?: string) => void
+
+function DecisionSheet({
+  gate,
+  project,
+  job,
+  kind,
+  request,
+  value,
+  close,
+}: {
+  gate: Gate
+  project: Project
+  job?: Job
+  kind: Decision
+  request?: string
+  value?: string
+  close: () => void
+}) {
+  const { status, act, busy } = gate
+  const [title, label, hint] = decisions[kind]
+  const question = job?.question
+  const review = ['accept', 'decline', 'answer'].includes(kind)
+  const [text, edit] = useState(value || '')
+  const [check, verify] = useState(false)
+  const paused = kind === 'resume' || kind === 'pause'
+  const valid = paused
+    ? status.paused === (kind === 'resume')
+    : job &&
+      (review
+        ? question && question.id === request
+        : kind === 'cancel'
+          ? job.state === 'queued'
+          : kind === 'steer'
+            ? job.state === 'running'
+            : active(job) && job.state !== 'stopping')
+  async function confirm() {
+    if (!valid || busy) return
+    if (kind === 'steer' && !check) {
+      verify(true)
+      return
+    }
+    let ok = false
+    if (paused) ok = await act('pause', { paused: kind === 'pause' }, hint)
+    else if (job && review)
+      ok = await act(
+        'respond',
+        { id: job.id, request, decision: kind, answer: kind === 'answer' ? text.trim() : '' },
+        hint,
+      )
+    else if (job) ok = await act(kind, { id: job.id, ...(kind === 'steer' && { text: text.trim() }) }, hint)
+    if (ok) close()
+  }
+  return (
+    <Sheet
+      title={title}
+      icon={review ? ShieldCheck : kind === 'steer' ? MessageSquarePlus : OctagonPause}
+      close={close}
+      busy={busy}
+      error={gate.error}
+      footer={
+        <>
+          <button className="secondary" disabled={busy} onClick={() => (check ? verify(false) : close())}>
+            {check ? '返回修改' : '返回'}
+          </button>
+          {valid && (
+            <button
+              className={
+                'primary' + (['interrupt', 'cancel', 'accept', 'decline'].includes(kind) ? ' danger' : '')
+              }
+              disabled={busy || (kind === 'steer' && !text.trim())}
+              onClick={confirm}
+            >
+              {kind === 'steer' && !check ? '预览指令' : label}
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="ct-route">
+        <ProjectMark project={project} />
+        <b>{project.name}</b>
+        {job && <span> · {job.mobile ? '手机' : '电脑'}发起</span>}
+      </div>
+      {job && <h3>{job.title}</h3>}
+      {!valid ? (
+        <p role="alert">请求已处理或任务状态已变化。请返回查看最新进度。</p>
+      ) : review && question ? (
+        <>
+          <QuestionBody question={question} />
+          {kind === 'answer' ? (
+            <div className="ct-preview">{text}</div>
+          ) : kind === 'accept' ? (
+            <div className="ct-alert">
+              <CircleAlert size={16} />
+              仅允许上方这次请求。沙箱外操作可能影响项目外的文件或服务。如无法核实全部操作，请返回并拒绝。
+            </div>
+          ) : (
+            <p>本次请求将被拒绝。Codex 可能通过其他方式继续工作。</p>
+          )}
+        </>
+      ) : kind === 'interrupt' ? (
+        <p>将请求中断当前轮次。已发生的更改不会自动撤销。中断完成后可核对进度，在原会话发起下一轮接着做。</p>
+      ) : kind === 'cancel' ? (
+        <p>这项任务将从队列移除，不影响已执行的工作。</p>
+      ) : kind === 'pause' ? (
+        <p>只暂停本项目后续的排队任务，当前轮次仍会继续执行。</p>
+      ) : kind === 'resume' ? (
+        <p>
+          当项目空闲时，队列中的 {status.jobs.filter((j) => j.state === 'queued').length}{' '}
+          项任务将按顺序自动启动，使用当前账号额度。
+        </p>
+      ) : check ? (
+        <>
+          <div className="ct-preview">{text}</div>
+          <p className="ct-note">这条指令将直接加入当前执行的轮次。</p>
+        </>
+      ) : (
+        <textarea
+          aria-label="追加内容"
+          value={text}
+          onChange={(e) => edit(e.target.value)}
+          rows={5}
+          maxLength={2000}
+          placeholder="补充本轮要求，例如保留现有配色…"
+        />
+      )}
+    </Sheet>
+  )
+}
+
+function QuestionBody({ question: q }: { question: Question }) {
+  const Icon = q.kind === 'input' ? CircleHelp : q.kind === 'command' ? Terminal : ShieldCheck
+  return (
+    <div className="ct-stack">
+      <div className="ct-line">
+        <Icon size={16} />
+        <b>{q.title || questionTypes[q.kind]}</b>
+      </div>
+      {!!q.detail && (
+        <pre className="ct-command" dir="ltr">
+          {q.detail}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+function Pending({
+  gate,
+  question: q,
+  job,
+  submit,
+}: {
+  gate: Gate
+  question: Question
+  job: Job
+  submit: Submit
+}) {
+  const [answer, edit] = useState('')
+  const input = q.kind === 'input'
+  const allowed = gate.can(input ? 'execute' : 'approve')
+  return (
+    <div className="ct-pending">
+      <QuestionBody question={q} />
+      {!allowed ? (
+        <p>请在电脑处理，此设备没有{input ? '答复' : '审批'}权限。</p>
+      ) : input ? (
+        <div className="ct-stack">
+          {!!q.options.length && (
+            <div className="ct-line">
+              {q.options.map((o, index) => (
+                <button className="secondary" key={index} onClick={() => edit(o)} aria-pressed={answer === o}>
+                  {o}
+                </button>
+              ))}
+            </div>
+          )}
+          <textarea
+            aria-label="补充答复"
+            value={answer}
+            onChange={(e) => edit(e.target.value)}
+            maxLength={2000}
+            rows={2}
+            placeholder="补充说明，请勿发送口令或敏感信息"
+          />
+          <button
+            className="primary"
+            disabled={!answer.trim() || gate.busy || answer.length > 2000}
+            onClick={() => submit('answer', job, answer)}
+          >
+            预览答复
+          </button>
+        </div>
+      ) : (
+        <div className="ct-actions">
+          <button className="secondary" disabled={gate.busy} onClick={() => submit('decline', job)}>
+            拒绝
+          </button>
+          <button className="primary" disabled={gate.busy} onClick={() => submit('accept', job)}>
+            <ShieldCheck size={15} />
+            核对并批准
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+function Metadata({ job }: { job: Job }) {
+  return (
+    <div className="ct-meta">
+      <span>
+        {job.mobile ? <Smartphone size={14} /> : <Monitor size={14} />}
+        {job.mobile ? '手机' : '电脑'}发起
+      </span>
+      <span>{modes[job.mode]}</span>
+      <span>{job.write ? '项目可写' : '只读分析'}</span>
+      {job.caption && (
+        <span>
+          <FileImage size={14} />
+          {job.caption}
+        </span>
+      )}
+      <time title={fullDate(job.created)}>{when(job.created)}</time>
+    </div>
+  )
+}
+
+function Active({
+  gate,
+  job,
+  submit,
+  task,
+  actions,
+}: {
+  gate: Gate
+  job: Job
+  submit: Submit
+  task?: Task
+  actions: TaskActions
+}) {
+  return (
+    <section className="ct-panel ct-active" data-waiting={!!job.question}>
+      <div className="ct-between">
+        <h2>
+          <span className="ct-stage">
+            <i />
+            {job.question ? (job.question.kind === 'input' ? '等待你答复' : '等待你确认') : states[job.state]}
+          </span>
+          {job.question && <small>{questionTypes[job.question.kind]}</small>}
+        </h2>
+        <time title={fullDate(job.updated)} className="ct-muted">
+          {relative(job.updated, gate.time)}更新
+        </time>
+      </div>
+      <div className="ct-stack">
+        <h3>{job.title}</h3>
+        <Metadata job={job} />
+        {job.title !== job.prompt && (
+          <details>
+            <summary>查看完整要求</summary>
+            <p className="ct-preview">{job.prompt}</p>
+          </details>
+        )}
+      </div>
+      {job.question ? (
+        <Pending gate={gate} key={job.question.id} question={job.question} job={job} submit={submit} />
+      ) : (
+        <div className="ct-progress">
+          <Activity size={17} />
+          <p>{job.text || '等待读取本轮进展…'}</p>
+        </div>
+      )}
+      <div className="ct-line">
+        {gate.can('execute') && job.state === 'running' && (
+          <button className="secondary" disabled={gate.busy} onClick={() => submit('steer', job)}>
+            <MessageSquarePlus size={15} />
+            追加指令
+          </button>
+        )}
+        {gate.can('interrupt') && job.state !== 'stopping' && (
+          <button className="secondary" disabled={gate.busy} onClick={() => submit('interrupt', job)}>
+            <Square size={13} />
+            中断本轮
+          </button>
+        )}
+        {task && (
+          <button className="text-link" onClick={() => actions.open(task, 'progress')}>
+            查看原对话
+            <ArrowUpRight size={14} />
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Result({
+  job,
+  task,
+  gate,
+  open,
+  actions,
+}: {
+  job: Job
+  task?: Task
+  gate: Gate
+  open: (seed: ControlSeed) => void
+  actions: TaskActions
+}) {
+  const stopped = job.state === 'interrupted'
+  const [expanded, expand] = useState(stopped || job.state === 'failed')
+  const Icon =
+    job.state === 'done'
+      ? CircleCheck
+      : stopped
+        ? OctagonPause
+        : job.state === 'cancelled'
+          ? Ban
+          : CircleAlert
+  return (
+    <article className="ct-result" data-state={job.state}>
+      <button className="ct-entry" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+        <Icon size={16} />
+        <span>{states[job.state]}</span>
+        <b>{job.title}</b>
+        <time>{relative(job.updated, gate.time)}</time>
+        <ChevronDown size={15} />
+      </button>
+      {expanded && (
+        <div className="ct-stack">
+          <Metadata job={job} />
+          <p className="ct-preview">{job.prompt}</p>
+          {job.text && <p className="ct-output">{job.text}</p>}
+          {stopped && <p className="ct-note">中断保留已产生的更改。请核对进展，在原对话中另起一轮继续。</p>}
+          <div className="ct-line">
+            {task && (
+              <button className="text-link" onClick={() => actions.open(task)}>
+                查看原对话
+                <ArrowUpRight size={14} />
+              </button>
+            )}
+            {gate.can('execute') &&
+              (task ? (
+                <>
+                  <button
+                    className="secondary"
+                    disabled={gate.busy}
+                    onClick={() =>
+                      open({
+                        mode: 'resume',
+                        task: task.id,
+                        prompt: stopped
+                          ? '请先检查上轮已完成的步骤和尚未确认的改动，避免重复执行，再继续完成原任务。'
+                          : '',
+                      })
+                    }
+                  >
+                    <Play size={14} />
+                    {stopped ? '继续工作' : '继续对话'}
+                  </button>
+                  <button
+                    disabled={gate.busy}
+                    className="secondary"
+                    onClick={() => open({ mode: 'fork', task: task.id })}
+                  >
+                    <GitFork size={14} />
+                    创建分支
+                  </button>
+                </>
+              ) : job.thread ? (
+                <span className="ct-muted">原对话同步至项目后可继续。</span>
+              ) : (
+                <button
+                  className="text-link"
+                  disabled={gate.busy}
+                  onClick={() => open({ prompt: job.prompt, task: job.task, mode: job.mode })}
+                >
+                  复用文字
+                </button>
+              ))}
+            <span className="ct-serial">回执 {job.id.slice(-8).toUpperCase()}</span>
+          </div>
+        </div>
+      )}
+    </article>
+  )
+}
+
+function Queue({ gate, jobs, submit }: { gate: Gate; jobs: Job[]; submit: Submit }) {
+  const { status, busy, can } = gate
+  const change = can('interrupt')
+  const [over, hover] = useState('')
+  const drag = useRef<{ id: string; pointer: number } | null>(null)
+  const move = (id: string, direction: string) => gate.act('move', { id, direction }, '已调整队列顺序')
+  const hit = (e: PointerEvent) =>
+    document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-queued]')?.dataset.queued
+  function drop(e: PointerEvent) {
+    if (!drag.current || e.pointerId !== drag.current.pointer) return
+    const destination = hit(e)
+    const source = drag.current.id
+    drag.current = null
+    hover('')
+    if (destination && destination !== source && jobs.some((j) => j.id === destination))
+      void move(source, destination)
+  }
+  return (
+    <section className="ct-panel ct-queue">
+      <div className="ct-between">
+        <h2>
+          <ListOrdered size={18} />
+          执行队列 <small>{pad(jobs.length)}</small>
+        </h2>
+        {change && (
+          <button
+            className="text-link"
+            disabled={busy}
+            onClick={() => submit(status.paused ? 'resume' : 'pause')}
+          >
+            {status.paused ? <Play size={14} /> : <Pause size={14} />}
+            {status.paused ? '恢复队列' : '暂停队列'}
+          </button>
+        )}
+      </div>
+      {status.paused && (
+        <div className="ct-alert">
+          <OctagonPause size={16} />
+          已暂停后续任务。核对顺序后再恢复。
+        </div>
+      )}
+      {!jobs.length ? (
+        <p className="ct-note">
+          <Inbox size={15} />
+          暂时没有排队任务。同一项目按顺序执行。
+        </p>
+      ) : (
+        <ol>
+          {jobs.map((j, i) => (
+            <li key={j.id} data-queued={j.id} data-target={over === j.id}>
+              <div className="ct-position">
+                {change && jobs.length > 1 ? (
+                  <span
+                    className="ct-grip"
+                    title="拖动排序"
+                    aria-hidden="true"
+                    onPointerDown={(e) => {
+                      if (e.button !== 0 || busy || drag.current) return
+                      drag.current = { id: j.id, pointer: e.pointerId }
+                      e.currentTarget.setPointerCapture(e.pointerId)
+                    }}
+                    onPointerMove={(e) => {
+                      if (e.pointerId === drag.current?.pointer) hover(hit(e) || '')
+                    }}
+                    onPointerUp={drop}
+                    onLostPointerCapture={() => {
+                      hover('')
+                      drag.current = null
+                    }}
+                  >
+                    <GripVertical size={16} />
+                    {pad(i + 1)}
+                  </span>
+                ) : (
+                  pad(i + 1)
+                )}
+              </div>
+              <div>
+                <details>
+                  <summary>{j.title}</summary>
+                  <p className="ct-preview">{j.prompt}</p>
+                </details>
+                <Metadata job={j} />
+              </div>
+              {change && (
+                <div className="ct-move">
+                  <button
+                    aria-label="上移任务"
+                    title="上移"
+                    className="icon-btn"
+                    disabled={busy || i === 0}
+                    onClick={() => move(j.id, 'up')}
+                  >
+                    <ArrowUp size={16} />
+                  </button>
+                  <button
+                    aria-label="下移任务"
+                    title="下移"
+                    className="icon-btn"
+                    disabled={busy || i === jobs.length - 1}
+                    onClick={() => move(j.id, 'down')}
+                  >
+                    <ArrowDown size={16} />
+                  </button>
+                  <button
+                    aria-label="取消排队"
+                    title="取消排队"
+                    className="icon-btn"
+                    disabled={busy}
+                    onClick={() => submit('cancel', j)}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}

@@ -314,6 +314,19 @@ class Relay:
 
     def act(self, op, body, scope, view, grant, current):
         body = dict(body)
+        # A local administrator may reissue a shorter, lower-budget text grant
+        # during an upgrade. A cap cannot substitute for approval or extend a lease.
+        caps = None
+        if op == "enable" and "caps" in body:
+            caps = body.pop("caps")
+            if (
+                not isinstance(caps, dict)
+                or set(caps) != {"until", "remaining"}
+                or type(caps["until"]) is not int
+                or type(caps["remaining"]) is not int
+                or not 0 <= caps["remaining"] <= 10
+            ):
+                raise ValueError("请核对手机对话的有效期和剩余次数。")
         page = body.pop("page", 0)
         known = body.pop("known", "") if op == "status" else ""
         if type(page) is not int or not 0 <= page <= 100000 or not isinstance(known, str) or len(known) > 64:
@@ -357,7 +370,13 @@ class Relay:
                 target = self.app.remote.approved_grant(body["device"])
                 if not target or target.principal != scope.principal or not current():
                     raise RemoteDenied()
-                self.lease = Lease(target, project, time.monotonic() + period * 60, ms() + period * 60000)
+                start, now = time.monotonic(), ms()
+                until, remaining = now + period * 60000, 10
+                if caps is not None:
+                    if not now < caps["until"] <= until:
+                        raise ValueError("手机对话授权期限无效。")
+                    until, remaining = caps["until"], caps["remaining"]
+                self.lease = Lease(target, project, start + (until - now) / 1000, until, remaining)
             elif op == "disable":
                 if self.lease and self.lease.project != project:
                     raise ValueError("请前往获授权项目关闭手机对话。")

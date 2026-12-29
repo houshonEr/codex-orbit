@@ -8,11 +8,11 @@ import sharp from 'sharp'
 import { launchBrowser } from './engine.mjs'
 
 export const button = (scope, name) => scope.getByRole('button', { name, exact: true })
-export async function fixture(run) {
+export async function fixture(run, scenario = 'archive') {
   const python = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
   const app = spawn(
     process.env.PYTHON || (existsSync(python) ? python : 'python'),
-    ['-u', '-m', 'tests.archive_fixture'],
+    ['-u', '-m', scenario === 'control' ? 'tests.control_fixture' : 'tests.archive_fixture'],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] },
   )
   const lines = createInterface({ input: app.stdout })[Symbol.asyncIterator]()
@@ -82,7 +82,7 @@ export async function inspect(p, label = '', node = null) {
     [
       document.documentElement,
       ...document.querySelectorAll(
-        '.dash-block,.home-content,.attention,.orbit-hero,.co-main,.co-workspace,.co-note,.co-access,.co-line,.co-buttons,.co-dialog,.co-body,.signal-options,.dash-option,.popup-body',
+        '.command-strip,.command-state,.dash-block,.home-content,.attention,.orbit-hero,.co-main,.co-workspace,.co-note,.co-access,.co-line,.co-buttons,.co-dialog,.co-body,.signal-options,.dash-option,.popup-body',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -90,11 +90,12 @@ export async function inspect(p, label = '', node = null) {
   )
   assert.deepEqual(over, [], label + ' ' + JSON.stringify(over))
   if (label && process.env.ORBIT_PROJECT_SHOTS === '1') {
-    await mkdir('.local/v110', { recursive: true })
+    const directory = label.endsWith('120') ? '.local/v120' : '.local/v110'
+    await mkdir(directory, { recursive: true })
     const image = await (node || p).screenshot({ animations: 'disabled' })
     await sharp(image)
       .flatten({ background: '#f5f1e6' })
       .webp({ quality: 93 })
-      .toFile('.local/v110/' + label + '.webp')
+      .toFile(directory + '/' + label + '.webp')
   }
 }

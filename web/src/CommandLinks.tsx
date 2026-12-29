@@ -1,0 +1,200 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import {
+  ArrowUpRight,
+  ChevronRight,
+  CirclePause,
+  CirclePlus,
+  Radio,
+  ShieldCheck,
+  SlidersHorizontal,
+} from 'lucide-react'
+import { useFeed } from './feed'
+import { projectFor, type Board, type Task, type ArchiveItem } from './model'
+import type { ControlSeed } from './Control'
+import { backgroundAlerts } from './Signals'
+import './command-links.css'
+
+type Summary = {
+  project: string
+  enabled: boolean
+  canExecute: boolean
+  activeThread: string
+  waiting: number
+  running: number
+  queued: number
+  paused: boolean
+  rev: string
+}
+type Route = { open?: (s: ControlSeed) => void; projects: Summary[]; local: boolean; board: Board }
+export const CommandContext = createContext<Route | null>(null)
+export function useCommands(project = '') {
+  const route = useContext(CommandContext)
+  const status = route?.projects.find((p) => p.project === project)
+  return {
+    open: route?.open,
+    board: route?.board,
+    status,
+    canSend: !!route?.open && !!project && project !== 'unassigned' && !!(route.local || status?.canExecute),
+  }
+}
+export function useCommandSummary(allowed: boolean, auto: boolean) {
+  const { api, view } = useFeed()
+  const [projects, set] = useState<Summary[]>([])
+  const [ready, setReady] = useState(false)
+  const version = useRef(0)
+  const pending = useRef(false)
+  const refresh = useCallback(() => {
+    if (!allowed) return
+    const serial = ++version.current
+    pending.current = true
+    void api<{ projects: Summary[] }>('control/summary', {}, AbortSignal.timeout(10000))
+      .then((r) => {
+        if (version.current === serial)
+          set((prev) => (JSON.stringify(prev) === JSON.stringify(r.projects) ? prev : r.projects))
+      })
+      .catch(() => {
+        if (version.current === serial) set([])
+      })
+      .finally(() => {
+        if (version.current === serial) {
+          pending.current = false
+          setReady(true)
+        }
+      })
+  }, [allowed, api])
+  useEffect(() => {
+    if (!allowed) {
+      set([])
+      setReady(false)
+      return
+    }
+    let timer: number
+    const poll = () => {
+      clearTimeout(timer)
+      if (auto && !pending.current && (!document.hidden || backgroundAlerts(view))) refresh()
+      timer = window.setTimeout(poll, document.hidden ? 45000 : 5500)
+    }
+    if (!auto) refresh()
+    poll()
+    window.addEventListener('online', poll)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      ++version.current
+      pending.current = false
+      clearTimeout(timer)
+      window.removeEventListener('online', poll)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [refresh, allowed, auto, view])
+  const first =
+    projects.find((p) => p.waiting) ||
+    projects.find((p) => p.enabled) ||
+    projects.find((p) => p.running || p.queued || p.paused)
+  return { ready, projects, refresh, first, waiting: projects.reduce((n, p) => n + p.waiting, 0) }
+}
+
+export function CommandStrip() {
+  const route = useContext(CommandContext)
+  if (!route?.open || !route.board.projects.some((p) => p.id !== 'unassigned')) return null
+  const { open, projects, board, local } = route
+  const active =
+    projects.find((p) => p.waiting) ||
+    projects.find((p) => p.enabled) ||
+    projects.find((p) => p.running || p.queued || p.paused)
+  const count = projects.reduce((n, p) => n + p.waiting, 0)
+  const summary =
+    active &&
+    [
+      active.waiting > 0 && active.waiting + ' 项待确认',
+      active.running > 0 && active.running + ' 项执行中',
+      active.queued > 0 && active.queued + ' 项排队',
+      active.paused && '队列已暂停',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  const Icon = count ? ShieldCheck : active?.paused ? CirclePause : Radio
+  const create = local || active?.canExecute
+  return (
+    <section className={'command-strip' + (count ? ' awaiting' : '')} aria-label="电脑控制">
+      <button className="command-state" onClick={() => open({ project: active?.project })}>
+        <i>
+          <Icon size={17} />
+        </i>
+        <span>
+          <strong>
+            {active ? projectFor(board.projects, active.project).name : local ? '本机 Codex' : '电脑已连接'}
+          </strong>
+          <small>
+            {summary ||
+              (active?.enabled ? '手机控制已开启' : local ? '任务队列与手机授权' : '仅查看 · 设置远程控制')}
+          </small>
+        </span>
+        <ChevronRight size={15} />
+      </button>
+      <button
+        className={'command-launch ' + (count || create ? 'primary' : 'secondary')}
+        onClick={() => open({ project: active?.project, compose: !!create && !count, mode: 'new' })}
+      >
+        {count ? (
+          <ShieldCheck size={16} />
+        ) : create ? (
+          <CirclePlus size={16} />
+        ) : (
+          <SlidersHorizontal size={16} />
+        )}
+        {count ? '待确认 ' + count : create ? '新建任务' : '控制设置'}
+      </button>
+    </section>
+  )
+}
+export function ContinueTask({ task }: { task: Task }) {
+  const { canSend, status, open, board } = useCommands(task.project)
+  if (!open || !board || task.project === 'unassigned' || task.archived) return null
+  const linked = status?.activeThread === task.thread
+  if (!linked && board.tasks.some((t) => t.thread === task.thread && t.state === 'running'))
+    return <span className="task-no-control">由其他客户端执行 · 仅查看</span>
+  if (!linked && !canSend) return null
+  return (
+    <button
+      className="secondary command-continue"
+      onClick={() =>
+        open(
+          linked
+            ? { project: task.project }
+            : { project: task.project, task: task.id, mode: 'resume', compose: true },
+        )
+      }
+    >
+      <ArrowUpRight size={15} />
+      {linked ? '控制当前任务' : '继续原对话'}
+    </button>
+  )
+}
+export function useImageCommand(project: string) {
+  const { canSend, board, open } = useCommands(project)
+  if (!canSend || !board || !open) return
+  return (image?: ArchiveItem, prompt = '', taskId = image?.task, box?: ControlSeed['box']) => {
+    const task = board.tasks.find((t) => t.project === project && t.id === taskId)
+    const resume =
+      task && !task.archived && !board.tasks.some((t) => t.thread === task.thread && t.state === 'running')
+    open({
+      project,
+      task: resume ? task.id : undefined,
+      mode: resume ? 'resume' : 'new',
+      image: image?.id,
+      box: image ? box : undefined,
+      prompt,
+      compose: true,
+    })
+  }
+}
+export function ImageCommand({ image }: { image: ArchiveItem }) {
+  const launch = useImageCommand(image.project)
+  if (!launch) return null
+  return (
+    <button className="secondary command-image" onClick={() => launch(image)}>
+      <ArrowUpRight size={16} />
+      基于此版发起任务
+    </button>
+  )
+}

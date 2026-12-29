@@ -1,3 +1,4 @@
+import { ContinueTask } from './CommandLinks'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -640,6 +641,7 @@ export function TurnDesk({ items, tasks, actions, now, mark, compare }: Props) {
                 对比此轮
               </button>
             )}
+            <ContinueTask task={task} />
             {actions.relay && project.id !== 'unassigned' && (
               <button className="secondary" onClick={() => actions.relay?.(task)}>
                 <MessagesSquare size={14} />

@@ -11,6 +11,7 @@ const types = {
   image: '新增快照',
   idle: '20 分钟无进展',
   note: '新协作待办',
+  control: '待审批或答复',
 }
 type Kind = keyof typeof types
 type Setting = {
@@ -184,17 +185,20 @@ export function Signals({
   now,
   ready,
   pulse,
+  controls,
   open,
 }: {
   board: Board
   now: number
   ready: boolean
   pulse: string
-  open: () => void
+  controls: { project: string; waiting: number; rev: string }[]
+  open: (project?: string) => void
 }) {
   const { view } = useFeed()
   const { projects } = useCollaboration()
   const [message, show] = useState('')
+  const pending = useRef('')
   const seen = useRef<Set<string> | null>(null)
   const summary = useRef<Map<string, number> | null>(null)
   useEffect(() => {
@@ -210,6 +214,8 @@ export function Signals({
         })
       if (stalled(t, now)) list.push({ id: 'stall' + t.id + t.updated, kind: 'idle', project: t.project })
     }
+    for (const p of controls)
+      if (p.waiting) list.push({ id: 'approval' + p.project + p.rev, kind: 'control', project: p.project })
     if (pulse.endsWith('-waiting')) list.push({ id: pulse, kind: 'question', project: pulse.split('-')[0] })
     for (const pic of board.archive?.items ?? [])
       list.push({ id: 'photo' + pic.id, kind: 'image', project: pic.project })
@@ -226,13 +232,16 @@ export function Signals({
     if (!changes.length) return
     const options = settings(view)
     if (quiet(options)) return
-    const kinds = changes
-      .filter((item) => options.messages.includes(item.kind) && !options.muted.includes(item.project))
-      .map((item) => item.kind)
+    const allowed = changes.filter(
+      (item) => options.messages.includes(item.kind) && !options.muted.includes(item.project),
+    )
+    const kinds = allowed.map((item) => item.kind)
     if (!kinds.length) return
     const content = [...new Set(kinds)].map((k) => types[k]).join(' · ')
-    if (!document.hidden) show(content)
-    else if (backgroundAlerts(view)) {
+    if (!document.hidden) {
+      pending.current = allowed.find((item) => item.kind === 'control')?.project || ''
+      show(content)
+    } else if (backgroundAlerts(view)) {
       try {
         const n = new Notification('星轨 · 项目更新', { body: content, tag: 'orbit-notice' })
         n.onclick = () => {
@@ -244,7 +253,7 @@ export function Signals({
         /* The unread list continues to work. */
       }
     }
-  }, [board, view, ready, pulse, projects, now])
+  }, [board, view, ready, pulse, projects, now, controls])
   useEffect(() => {
     if (!message) return
     const timer = setTimeout(() => show(''), 6000)
@@ -256,7 +265,7 @@ export function Signals({
       aria-live="polite"
       onClick={() => {
         show('')
-        open()
+        open(pending.current)
       }}
     >
       <Bell size={16} />

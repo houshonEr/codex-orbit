@@ -1,3 +1,4 @@
+import { CommandStrip } from './CommandLinks'
 import { Attention, LatestArt, useHomeLayout } from './HomePanels'
 import { useFeed } from './feed'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -212,6 +213,7 @@ export function Home({
           </div>
         </div>
       </section>
+      <CommandStrip />
       <Attention actions={actions} board={board} now={now} />
       {panels.columns({
         live: running.length > 0 && (

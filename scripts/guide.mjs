@@ -64,6 +64,15 @@ const images = new Set(
     'markup110',
     'collab110',
     'mobile-collab110',
+    'home120',
+    'mobile-home120',
+    'control120',
+    'grant120',
+    'compose120',
+    'review120',
+    'mobile-control120',
+    'approve120',
+    'queue120',
   ].map((n) => n + '.webp'),
 )
 // Reserve image space so bookmarks stay accurate even before long mobile screenshots decode.
@@ -91,7 +100,11 @@ const components = {
     if (['privacy.md', 'development.md'].includes(href)) href = docs + href
     if (
       !href.startsWith('https://') &&
-      !['http://127.0.0.1:43127/', 'http://127.0.0.1:43127/#maintenance'].includes(href)
+      ![
+        'http://127.0.0.1:43127/',
+        'http://127.0.0.1:43127/#maintenance',
+        'http://127.0.0.1:43127/#control',
+      ].includes(href)
     )
       throw new Error('Unexpected link')
     return el('a', { href, target: '_blank', rel: 'noreferrer noopener' }, children)
@@ -158,5 +171,5 @@ const page = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>星轨 · 图文教程 ${version}</title><style>${css}</style></head>
 <body id="top"><header><span>星轨　/　CODEX ORBIT　${version}</span><a href="http://127.0.0.1:43127/" target="_blank" rel="noreferrer noopener">打开本机看板 ↗</a></header>
-<main>${html}</main><footer>星轨 · 本地任务看板与项目协作<a href="#top">回到顶部 ↑</a></footer></body></html>`
+<main>${html}</main><footer>星轨 · 本机任务看板与远程控制<a href="#top">回到顶部 ↑</a></footer></body></html>`
 writeFileSync(process.argv[2], page)

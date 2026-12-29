@@ -1,3 +1,4 @@
+import { ContinueTask } from './CommandLinks'
 import { useFeed } from './feed'
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
@@ -760,6 +761,7 @@ export default function DetailPanel({
               <MessagesSquare size={16} /> 引用本轮追问 <ChevronRight size={14} />
             </button>
           )}
+          {d && tab === 'result' && <ContinueTask task={task} />}
           {d && (
             <div className="detail-end">
               <ScrollText size={13} />

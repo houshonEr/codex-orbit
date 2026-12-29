@@ -1,3 +1,4 @@
+import { useImageCommand } from './CommandLinks'
 import { useState, useEffect, useRef, useCallback, type PointerEvent } from 'react'
 import {
   BadgeCheck,
@@ -194,7 +195,7 @@ function useProject(project: string) {
       {!state && !offline && <Spinner label="正在核对项目授权" />}
     </>
   )
-  return { state, busy, active, writable, run, feedback, minutes: Math.ceil(time / 60) }
+  return { project, state, busy, active, writable, run, feedback, minutes: Math.ceil(time / 60) }
 }
 type Control = ReturnType<typeof useProject>
 
@@ -277,6 +278,7 @@ function NoteList({
   ctrl: Control
   go?: (id: string) => void
 }) {
+  const launch = useImageCommand(ctrl.project)
   const [copied, copy] = useState('')
   const [limit, expand] = useState(8)
   if (!items.length)
@@ -320,6 +322,15 @@ function NoteList({
                 <Copy size={14} />
                 {copied === n.id ? '已复制' : '复制需求'}
               </button>
+              {launch && (
+                <button
+                  className="text-link"
+                  onClick={() => launch(image, n.text, n.task, n.rect ?? undefined)}
+                >
+                  <ArrowUpRight size={14} />
+                  交给 Codex
+                </button>
+              )}
               {ctrl.state?.local && (
                 <button
                   className="text-link"
@@ -346,6 +357,7 @@ function NoteList({
 }
 
 export function Review({ image, close }: { image: ArchiveItem; close: () => void }) {
+  const launch = useImageCommand(image.project)
   const ctrl = useProject(image.project)
   const { state, writable, run } = ctrl
   const [rect, change] = useState<Rect | null>(null)
@@ -461,8 +473,8 @@ export function Review({ image, close }: { image: ArchiveItem; close: () => void
                       ? '已选局部区域'
                       : '未框选时意见针对整张图。'}
                 </span>
-                {rect && !confirm && (
-                  <button className="text-link" onClick={() => change(null)}>
+                {(selecting || rect) && !confirm && (
+                  <button className="text-link" disabled={!rect} onClick={() => change(null)}>
                     清除选区
                   </button>
                 )}
@@ -476,6 +488,18 @@ export function Review({ image, close }: { image: ArchiveItem; close: () => void
                     maxLength={800}
                     placeholder="写下修改意见，保留原图和历史版本…"
                   />
+                  {launch && (
+                    <button
+                      className="secondary"
+                      disabled={!writable || arming || !text.trim()}
+                      onClick={() => {
+                        launch(image, text.trim(), image.task, rect ?? undefined)
+                      }}
+                    >
+                      <ArrowUpRight size={16} />
+                      交给 Codex · 先预览
+                    </button>
+                  )}
                   <button
                     className="primary"
                     disabled={!writable || !text.trim() || arming}

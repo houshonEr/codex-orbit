@@ -1,6 +1,6 @@
 export type Kind = 'terminal' | 'research' | 'network' | 'draft' | 'report'
 export type State = 'running' | 'done' | 'interrupted' | 'failed' | 'unknown'
-export type View = 'home' | 'projects' | 'history' | 'saved' | 'project' | 'archive'
+export type View = 'home' | 'projects' | 'history' | 'saved' | 'project' | 'archive' | 'control'
 export type Filter = State | 'all'
 export type Layout = 'grid' | 'list'
 export type Tab = 'result' | 'progress' | 'changes' | 'thread'
@@ -193,6 +193,7 @@ export interface Info {
   share?: Share
 }
 export interface TaskActions {
+  control?: (seed: import('./Control').ControlSeed) => void
   relay?: (task: Task) => void
   relayStart?: string
   deskSession?: object

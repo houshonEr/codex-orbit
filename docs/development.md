@@ -34,6 +34,7 @@ $env:ORBIT_STAGE = '1'
 ```
 
 - `test:ui` 使用合成账号和任务，默认通过 Playwright 运行本机 Edge。覆盖跨尺寸布局、浏览器登录、账号隔离、双图对照、配对、重连与撤销。局域网用例在存在私有 IPv4 地址时临时绑定该地址。
+- `npm run test:control` 验证独立控制授权、续聊与分支、上传和框选、审批与答复、中断与继续、排序、撤权、重复回执和首页跳转。两组界面用例都包含在 `test:ui` 中，使用临时目录和模拟执行器，不调用真实账号。
 - `npm run test:mission` 可单独验证活动图、计划、摘要、项目时间轴和跨轮对比。这个用例已包含在 `test:ui` 里。
 - `npm run test:assistant` 验证助理、问题清单、跨端访问和阶段报告。提取逻辑在 `server/assistant.py`，电脑记录通过 `server/profiles.py` 按当前账号与工作区保存。问题全文不会加入普通任务列表。
 - `npm run test:home110` 验证首页模块调整、窄屏、提醒和免打扰。用 `npm run test:desk110` 检查轮次联动、切页与短时重连。`npm run test:gallery110` 覆盖四种布局、跨项目对照、叠加与触控缩放。`npm run test:collab110` 覆盖授权、选版、框选、提交、问题、里程碑、处理与撤权。这四组均包含在 `npm run test:ui` 中。
@@ -54,7 +55,18 @@ $env:ORBIT_STAGE = '1'
 - 仅本机已关联的看板可访问维护接口。server/maintenance.py 管理版本检查、只读自检和限时临时文件。server/backup.py 在当前授权范围内导出并事务合并，server/backup_bundle.py 校验 ZIP 条目、格式、数据规模及每张 PNG。不要将私有备份写入源码或发布目录。
 - 单独验证可运行 `python -m unittest tests.test_maintenance tests.test_backup tests.test_installer` 和 `npm run test:maintenance`。浏览器用例使用模拟项目、真实的本机备份和恢复接口，更新查询由测试拦截。
 
+## 远程控制与原生验证
+
+- `server/httpd.py` 提供固定的 `POST /api/control/` 操作，要求有效的本机账号或已批准的外出访问会话。局域网配对、未关联和本机全部模式不能控制。浏览器只传项目及任务标识，不能指定工作目录、进程或 RPC 方法。
+- `server/control_target.py` 解析账号、项目根目录及文件身份、可见快照与最新轮次。预览、确认、出队时核对，目标变化时需要重新确认。图片按字节、格式和像素限制解码并重编码。任务历史由 Codex 维护。
+- `server/control.py` 持有临时授权、两分钟预览、一次性回执和按项目串行的内存队列。每个项目最多等候 12 项，全部项目最多等候 36 项、同时执行 4 项。控制页只显示近期记录。重启后没有队列重放。批准卡片绑定当前执行和请求，先处理的一端生效。
+- `server/control_engine.py` 为任务启动独立官方组件，复核账号、项目、原对话和实际沙箱。对外部进程的轮次同时核对官方列表与本机只读历史，无法确认空闲时拒绝继续。运行中仅对本执行器持有的轮次发送追加、中断或请求答复。审批限单次，拒绝需要保存规则或授予整轮权限的请求。单次等待上限 15 分钟，单轮上限 8 小时。手机发起的执行还受到授权到期时间约束。
+- 运行 `python -m unittest tests.test_control tests.test_control_http tests.test_control_engine`。在 Windows 上可设置 `ORBIT_CONTROL_TEST=1` 并用 `ORBIT_CODEX_PATH` 指向可信的 0.180.0 原生组件，额外验证真实协议。测试使用临时目录与回环模拟模型服务，覆盖冷启动续聊、分支、双进程活动状态、命令拒绝、澄清、追加与中断。不会替代真实设备、实际模型及不同项目策略的验收。
+- 只读分析仍可能读取项目外文件，本机插件、钩子和 MCP 可能生效。请使用隔离的测试项目，不要把私有工作区、登录文件、真实参考图或任务回执加入测试夹具。
+
 ## 隔离文字对话
+
+- 仅电脑端在明确确认、重新核对账号、设备和项目后，可向原有 `relay/enable` 传入可选 `caps`，使用 `until`（毫秒时间戳）和 `remaining`（0 至 10）缩短本次许可。上限不得超过所选时长。可用于受控升级中重新授予原有剩余额度，不恢复会话令牌，不保存临时权限。正常重启需重新授权。
 
 - `server/relay.py` 管理单设备单项目限时授权、预览和本机对话库。手机操作需要外出访问、有效会话、额外授权和匹配的账号视图。普通局域网配对、全机历史和未归类项目不提供对话接口。对话预览和发送分开，客户端只确认一次性票据。重连时通过回执核对发送结果，未送达的过期预览不能重用。短期草稿保存在当前标签页内存中，切换授权时清除。
 - `server/dispatch.py` 使用独立的标准输入输出连接，核对账号后创建临时隔离线程。参见 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 和 [隔离动态工具说明](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md#isolated-dynamic-tools-experimental)。该功能依赖实验性协议，随包组件为 0.180.0。组件不支持时不降级到普通线程。固定工具 `orbit_question` 仅收发文字，不转交权限审批。

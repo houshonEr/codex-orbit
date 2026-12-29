@@ -1,14 +1,31 @@
 # 星轨 · Codex Orbit
 
-**用手机看 Codex 的项目进展，挑出满意的版本，圈出还要改的地方。** 星轨把这台电脑上的对话整理成图文任务。打开项目就能逐轮查看请求、回复、改动和成果图，离开后再回来也能看到期间的更新。
+**在手机上给电脑的 Codex 发任务，核对审批，逐轮查看改动和成果图。** 星轨运行在你的 Windows 电脑上。可以从原对话接着做，也可以选一张历史快照，圈出希望修改的地方，再交给 Codex。
 
-**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/Codex-Orbit-1.1.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
+**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v1.2.0/Codex-Orbit-1.2.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
 
-![任务总览优先展示待回复事项、进行中的任务和最新成果](docs/home110.webp)
+![远程控制台展示待审批操作、执行队列和手机授权](docs/control120.webp)
 
 *截图使用示例账号与模拟任务。星轨是独立开发的本地项目看板，与 OpenAI 无隶属关系。*
 
-## v1.1.0 · 从进展到验收
+## v1.2.0 · 在手机上操作电脑的 Codex
+
+1. **先在电脑上试一次。** 打开星轨，关联本机 Codex。选择「远程控制 → 切换控制项目 → 新建任务」，保留「只读分析」，试着问「阅读本项目的 README，列出本地运行步骤」。点「预览执行」，核对项目、模型、范围和附件，再点「确认执行」。任务使用电脑当前账号的额度。
+2. **只给自己的手机授权。** 按[手机访问教程](docs/guide.md#手机访问)连接 Tailscale 并批准设备。在电脑「远程控制」选好项目，点「手机授权」，勾选需要的执行、中断与排队、操作审批权限，选择时长，再点「核对权限 → 确认授权」。手机打开原外出地址，点底部「控制」。
+3. **继续工作。** 从任务详情点「继续原对话」，或在控制台选择「创建分支」。两种方式都从对话最新进度开始，分支仍使用同一项目目录。正在执行时可以追加指令，在「待确认」中答复问题或核对单次操作。
+4. **离开前安排队列。** 暂停队列会阻止后续任务启动。想停止当前轮次，请点「中断本轮」并等到显示「已中断」。检查已产生的改动后，点「继续工作」在原对话发起下一轮。已执行的操作不会自动撤销。
+
+| 对照成果图发任务 | 核实一次审批 | 管理执行顺序 |
+| --- | --- | --- |
+| ![框选和发送前核对](docs/review120.webp) | ![手机确认具体操作](docs/approve120.webp) | ![夜间队列](docs/queue120.webp) |
+
+**请只授权可信设备。** 手机原有的查看权限不会自动升级。控制授权覆盖这个项目中由星轨发起的电脑和手机任务。需要改代码时才选择「允许写入项目」。沙箱内允许的操作可能直接执行，审批不会逐条出现。本机插件、钩子和 MCP 也可能生效。桌面应用或 CLI 正在独立执行的任务和审批仍需回原客户端处理。
+
+[远程控制图文教程](docs/guide.md#远程控制) · [权限及数据范围](docs/privacy.md) · [完整更新说明](docs/changes-1.2.0.md)
+
+## 从进展到验收
+
+![总览显示控制入口、项目待办和最新成果](docs/home120.webp)
 
 1. **找到要跟进的项目。** 总览优先显示等待回复、协作待办和异常进度。点「布局」调整顺序、切换分栏或隐藏模块。铃铛里的「消息偏好与免打扰」可按项目、事件和时段筛选提醒。
 2. **核对本轮改动。** 点进项目，在时间轴选择一轮，查看对应的回复、计划、文件、问题与成果。手机可切换页面，继续查看刚才那一轮。
@@ -21,7 +38,7 @@
 
 **每次协作仅开放给一个项目和一台外出设备。** 可选 30 分钟、2 小时、8 小时，最多 30 次操作。可选版、标注、提交需求、管理问题或记录里程碑。电脑可查看操作记录、复制需求、标为已处理。关闭授权、到期或重启后保留原有查看权限。提交的需求进入电脑待办，由你决定何时交给 Codex。
 
-[手机协作与图片标注](docs/guide.md#手机协作与图片标注) · [自定义主页](docs/guide.md#自定义主页) · [消息偏好与免打扰](docs/guide.md#消息偏好与免打扰) · [完整更新说明](docs/changes-1.1.0.md)
+[手机协作与图片标注](docs/guide.md#手机协作与图片标注) · [自定义主页](docs/guide.md#自定义主页) · [消息偏好与免打扰](docs/guide.md#消息偏好与免打扰)
 
 ## 安装、升级与换机
 
@@ -33,9 +50,9 @@
 
 换电脑时，先在新机关联同一账号和工作区，再选择「合并恢复」。预检会列出每类记录的新增数量，已有项目资料保留本机版本。私有 ZIP 未加密，请妥善保管。原始 Codex 记录、登录、手机授权和监控目录需在新机另行准备。
 
-[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-1.1.0.md)
+[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-1.2.0.md)
 
-## 在手机上继续对话
+## 单独提问，只发送文字
 
 在电脑的 **项目一览 → 选择项目 → 对话** 中选择一台已经获准查看的 Tailscale 设备，给它临时开启手机对话。打开手机看板，选择同一个项目，输入问题或引用某轮任务，核对将发送的文字，再点「确认发送」。
 
@@ -45,9 +62,9 @@
 | --- | --- | --- |
 | ![发送前预览](docs/mobile-preview.webp) | ![回复问题](docs/mobile-answer.webp) | ![结果与追问](docs/mobile-result.webp) |
 
-**手机默认只读，对话和协作分别授权。** 每次只对一个项目和一台外出设备开放，最多发送 10 次。关闭或到期后原查看授权仍保留。局域网配对只能查看。
+**手机默认只读，独立文字对话、协作和远程控制分别授权。** 每次只对一个项目和一台外出设备开放，最多发送 10 次。关闭或到期后原查看授权仍保留。局域网配对只能查看。
 
-**适合分析和写作。** 可以对照原回复问「哪些改动还没验证？请给我一份手机验收清单」。确认后，文字会发送给 Codex，使用当前账号的额度。星轨在独立会话里处理文字，不向模型开放项目文件、命令或原会话控制权。回复保存在本机星轨中。需要修改代码或处理桌面应用中的审批时，请回原客户端操作。
+**适合分析和写作。** 可以对照原回复问「哪些改动还没验证？请给我一份手机验收清单」。确认后，文字会发送给 Codex，使用当前账号的额度。星轨在独立会话里处理文字，不向模型开放项目文件、命令或原会话控制权。回复保存在本机星轨中。需要操作项目文件时，请使用「远程控制」创建任务。
 
 [按步骤开启、提问和撤销](docs/guide.md#项目对话与手机回复)
 
@@ -100,11 +117,11 @@
 
 | 下载 | 适用情况 |
 | --- | --- |
-| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/Codex-Orbit-1.1.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
-| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/Codex-Orbit-1.1.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
-| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/Codex-Orbit-1.1.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
+| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.2.0/Codex-Orbit-1.2.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
+| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.2.0/Codex-Orbit-1.2.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
+| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v1.2.0/Codex-Orbit-1.2.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
 
-两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v1.1.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
+两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v1.2.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
 
 ## 在手机上接着看
 
@@ -116,7 +133,7 @@
 
 **只在家里临时查看**　两端连接同一可信局域网，在「手机访问 → 同一局域网」生成一次性配对码。此模式使用明文 HTTP，请勿在公共网络使用。
 
-电脑要开机、联网且未休眠，星轨要保持运行。外出访问还要保持两端 Tailscale 在线。手机可查看任务，不能远程执行命令。请勿将看板端口开放到公网。
+电脑要开机、联网且未休眠，星轨要保持运行。外出访问还要保持两端 Tailscale 在线。局域网配对仅供查看。控制授权只对选中的外出设备开放。请勿将看板端口开放到公网。
 
 [设置手机访问、验证连接与撤销设备](docs/guide.md#手机访问)
 
@@ -129,8 +146,9 @@
 | 解压后找不到 `Orbit.exe` | 可能下载了源码。使用上方 Windows 完整版链接。 |
 | 未找到 Codex 或组件校验失败 | 把完整版全部解压到新目录，保留 `runtime`，不要混用旧文件。 |
 | 登录后没有任务 | 核对「当前账号」、工作区和本机数据目录，再在这台电脑的 Codex 中开始一轮对话。 |
+| 手机能看却不能发任务 | 确认使用外出地址，在电脑「远程控制」核对设备、项目、执行权限和有效期。重启后重新开启临时权限。 |
 | 手机打不开 | 请使用电脑生成的手机地址。手机里的 `127.0.0.1` 指向手机自己。检查电脑休眠和两端网络。 |
 
-[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-1.1.0.md)
+[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-1.2.0.md)
 
 在 [Issues](https://github.com/houshonEr/codex-orbit/issues) 反馈时请只附版本号、现象和脱敏后的复现步骤。请勿公开真实任务、账号、设备地址、二维码、登录链接或配置文件。

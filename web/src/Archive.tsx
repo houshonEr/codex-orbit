@@ -1,3 +1,4 @@
+import { ImageCommand } from './CommandLinks'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -170,6 +171,7 @@ function Inspector({
           {inPair ? '移出对比' : '加入对比'}
         </button>
       </div>
+      <ImageCommand image={current} />
       <div className="archive-source">
         <div>
           <ProjectLabel project={projectFor(actions.projects, current.project)} />

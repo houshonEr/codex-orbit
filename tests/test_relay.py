@@ -143,6 +143,32 @@ class RelayHTTPTests(unittest.TestCase):
         self.preview(mobile=True, project=self.other["project"], denied=True)
         self.call("disable", mobile=True, denied=True)
 
+    def test_explicit_local_reissue_caps_never_expand_access(self):
+        fields = dict(device=self.peer.id, minutes=30, confirm=True)
+        deadline = int(time.time() * 1000) + 300000
+        caps = dict(until=deadline, remaining=3)
+        for bad in (
+            None,
+            {},
+            caps | dict(until=1),
+            caps | dict(until=deadline + 1800000),
+            caps | dict(remaining=-1),
+            caps | dict(remaining=True),
+            caps | dict(remaining=11),
+        ):
+            self.call("enable", denied=True, caps=bad, **fields)
+        self.call("enable", denied=True, mobile=True, caps=caps, **fields)
+        self.call("enable", denied=True, caps=caps, **(fields | {"confirm": False}))
+        self.assertFalse(self.call("status")["enabled"])
+        self.call("enable", caps=caps, **fields)
+        phone = self.call("status", mobile=True)
+        self.assertEqual((phone["until"], phone["remaining"]), (deadline, 3))
+        self.assertLessEqual(self.app.relay.lease.deadline, time.monotonic() + 300)
+        self.call("enable", denied=True, caps=caps, **fields)
+        self.call("disable")
+        self.call("enable", caps=caps | {"remaining": 0}, **fields)
+        self.preview(mobile=True, denied=True)
+
     def test_removed_project_releases_permission_for_next_project(self):
         self.enable()
         self.send(mobile=True)

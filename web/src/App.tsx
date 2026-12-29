@@ -16,6 +16,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   Radio,
+  PanelsTopLeft,
   RefreshCw,
   Search,
   Settings2,
@@ -54,6 +55,13 @@ import { ThemeButton } from './Theme'
 import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import { Signals, backgroundAlerts } from './Signals'
 import { CollaborationProvider } from './Collab'
+import { CommandContext, useCommandSummary } from './CommandLinks'
+import type { ControlSeed } from './Control'
+const Control = lazy(() =>
+  import('./Control').catch(() => ({
+    default: () => <Empty title="暂时无法加载控制中心" text="请检查电脑连接并刷新页面。" />,
+  })),
+)
 
 const DetailPanel = lazy(() =>
   import('./Detail').catch(() => ({
@@ -104,6 +112,7 @@ const navigation: [View, string, string, LucideIcon][] = [
   ['home', '任务总览', '总览', LayoutDashboard],
   ['projects', '项目一览', '项目', FolderKanban],
   ['history', '任务记录', '记录', Clock3],
+  ['control', '远程控制', '控制', PanelsTopLeft],
   ['saved', '我的收藏', '收藏', Bookmark],
   ['archive', '成果画廊', '画廊', Images],
 ]
@@ -131,7 +140,12 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const [auto, setAutoState] = useState(() => getPref('auto', true))
   const [layout, setLayoutState] = useState<Layout>(() => getPref('layout', 'grid'))
   const [saved, setSaved] = useState(() => new Set(getPref<string[]>(savedKey, [])))
-  const [view, setView] = useState<View>('home')
+  const [view, setView] = useState<View>(() =>
+    location.hash === '#control' && feed.view && !feed.computer && info.transport !== 'lan'
+      ? 'control'
+      : 'home',
+  )
+  const [seed, seedControl] = useState<ControlSeed>({})
   const [project, setProject] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -201,6 +215,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
         const unauthorized = error instanceof HttpError && [401, 403, 409].includes(error.status)
         if (isMobile || unauthorized) {
           setBoard(empty)
+          seedControl({})
           previous.current = null
           select('')
           setModal('')
@@ -314,6 +329,8 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     setCollabStart(false)
     focusImage('')
     setRelayStart(undefined)
+    seedControl(to === 'control' ? { project: commands.first?.project } : {})
+    if (location.hash === '#control') history.replaceState(null, '', location.pathname)
     setView(to)
     setProject(to === 'archive' ? '' : p)
     focusProject(to === 'archive' ? p : '')
@@ -352,6 +369,14 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     await sync()
   }
   const canRelay = !!feed.view && !feed.computer && info.transport !== 'lan' && !!board.archive
+  const canControl = canRelay && !offline && !board.warning
+  const commands = useCommandSummary(canControl, auto)
+  const openControl = (s: ControlSeed = {}) => {
+    if (selected) closeDetail()
+    setModal('')
+    navigate('control')
+    seedControl(s)
+  }
   const [pulseId, pulseMode] = pulse.split('-')
   const pulseProject = canRelay && board.projects.find((p) => p.id === pulseId)
   const openRelay = (id: string, task = '') => {
@@ -368,6 +393,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   )
   const actions: TaskActions = {
     deskSession,
+    control: canControl ? openControl : undefined,
     relay: canRelay ? (task) => openRelay(task.project, task.id) : undefined,
     relayStart,
     collabStart,
@@ -405,7 +431,9 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     },
   }
   const common = { board, layout, setLayout, actions, now, navigate }
-  const sections = navigation.filter(([id]) => id !== 'archive' || !!board.archive)
+  const sections = navigation.filter(([id]) =>
+    id === 'control' ? canRelay : id !== 'archive' || !!board.archive,
+  )
   const foldersShown = board.projects
     .filter((p) => !p.profile?.archived)
     .sort((a, b) => Number(!!b.profile?.pinned) - Number(!!a.profile?.pinned))
@@ -451,6 +479,9 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           >
             <Icon size={18} />
             <span>{label}</span>
+            {id === 'control' && !!commands.waiting && (
+              <small className="command-count">{commands.waiting}</small>
+            )}
             {id === 'archive' && <small>{board.archive?.items.length}</small>}
             {id === 'saved' && !!saved.size && (
               <small>{board.tasks.filter((t) => saved.has(t.id)).length}</small>
@@ -687,6 +718,28 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
             ) : (
               <Spinner />
             )
+          ) : !keyword && view === 'control' && canControl ? (
+            !commands.ready && !seed.project ? (
+              <Spinner label="正在核对待确认任务" />
+            ) : (
+              <Suspense fallback={<Spinner label="正在连接电脑控制中心" />}>
+                <Control
+                  key={epoch}
+                  board={board}
+                  actions={actions}
+                  seed={
+                    seed.project || seed.task || seed.image
+                      ? seed
+                      : { ...seed, project: commands.first?.project }
+                  }
+                  local={!isMobile}
+                  refresh={updateArchive}
+                  onChange={commands.refresh}
+                />
+              </Suspense>
+            )
+          ) : !keyword && view === 'control' ? (
+            <Empty title="任务控制暂不可用" text="请检查连接和当前账号，再重新进入。" />
           ) : !keyword && view === 'archive' && board.archive ? (
             <Archive
               key={epoch}
@@ -755,12 +808,14 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           {sections.map(([id, , label, Icon]) => (
             <button
               key={id}
+              className={id === 'control' ? 'command-nav' : undefined}
               aria-current={
                 !keyword && (id === view || (id === 'projects' && view === 'project')) ? 'page' : undefined
               }
               onClick={() => navigate(id)}
             >
               <Icon size={20} />
+              {id === 'control' && !!commands.waiting && <b>{commands.waiting}</b>}
               {label}
             </button>
           ))}
@@ -873,9 +928,10 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       <Signals
         board={board}
         pulse={pulse}
+        controls={commands.projects}
         now={now}
         ready={!!last && !offline && auto}
-        open={() => setModal('news')}
+        open={(id) => (id && canControl ? openControl({ project: id }) : setModal('news'))}
       />
       {toast && !selected && (
         <div className="toast" role="status">
@@ -892,7 +948,11 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       refresh={updateArchive}
       auto={auto}
     >
-      {dashboard}
+      <CommandContext.Provider
+        value={{ open: actions.control, projects: commands.projects, local: !isMobile, board }}
+      >
+        {dashboard}
+      </CommandContext.Provider>
     </CollaborationProvider>
   )
 }

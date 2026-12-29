@@ -1,0 +1,737 @@
+"""Live, account-scoped Codex work. No queues, approval decisions or grants survive restart."""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+from .accounts import credential_revision
+from .codex import CodexError
+from .control_engine import ControlEngine
+from .control_target import prepare, project_identity, validate
+from .media import key
+from .relay import MESSAGES as RELAY_MESSAGES
+from .relay import content, ms
+from .remote import Grant, RemoteDenied
+from .source import OTHER
+from .text import clean, shorten
+
+MESSAGES = {
+    **RELAY_MESSAGES,
+    "busy": "任务状态已变化，请核对最新进度。",
+    "timeout": "操作超时，请到电脑核对任务状态。",
+    "stale": "该操作已处理或已失效，请刷新后重试。",
+    "unsupported": "官方组件不支持该操作或当前项目没有可用的受限运行环境。",
+    "protected": "电脑权限策略不允许本次执行，请到电脑核对。",
+    "foreign": "原对话正在其他客户端运行，请先在原客户端结束该轮。",
+    "model": "模型或推理强度不可用，请改为跟随电脑设置。",
+    "detached": "已与运行任务断开，请到电脑检查实际结果，勿重复发送。",
+    "failed": "本轮执行未完成，请核对电脑上的项目、网络和 Codex 状态。",
+}
+
+RIGHTS = frozenset({"execute", "interrupt", "approve"})
+SIMPLE = {
+    "summary": set(),
+    "status": {"project"},
+    "disable": {"project"},
+    "enable": {"project", "device", "minutes", "rights", "confirm"},
+}
+TASK = {
+    "preview": {"mode", "task", "prompt", "image", "upload", "write", "model", "effort", "queue"},
+    "send": {"ticket", "confirm"},
+}
+ACTIONS = {
+    "pause": {"paused"},
+    "move": {"id", "direction"},
+    "cancel": {"id"},
+    "interrupt": {"id"},
+    "steer": {"id", "text"},
+    "respond": {"id", "request", "decision", "answer"},
+}
+FINISHED = {"done": "任务完成", "failed": "任务未完成", "interrupted": "已中断本轮", "cancelled": "取消排队"}
+LIMIT_ACTIVE = 4
+LIMIT_PROJECT = 12
+LIMIT_QUEUE = 36
+LIMIT_IMAGES = 128 * 1024 * 1024
+
+
+def _token() -> str:
+    return secrets.token_hex(16)
+
+
+def _input(value):
+    text = content(value, 2000)
+    if value.strip().replace("\r\n", "\n") != text:
+        raise ValueError("请移除私人路径或隐藏内容，确认文字后再发送。")
+    return text
+
+
+def _check_fields(op, fields):
+    if op in SIMPLE:
+        expected = SIMPLE[op]
+    elif op in TASK:
+        expected = {"project", "channel"} | TASK[op]
+    elif op in ACTIONS:
+        expected = {"project", "channel", "nonce"} | ACTIONS[op]
+    else:
+        raise ValueError("未知的控制操作。")
+    if fields.keys() != expected or any(
+        not isinstance(value, str)
+        for name, value in fields.items()
+        if name not in {"rights", "minutes", "confirm", "paused", "queue", "write"}
+    ):
+        raise ValueError("请检查任务参数。")
+    if "confirm" in fields and fields["confirm"] is not True:
+        raise ValueError("请核对后确认。")
+    for name in ("paused", "queue", "write"):
+        if name in fields and type(fields[name]) is not bool:
+            raise ValueError("请检查任务选项。")
+    if "nonce" in fields and not re.fullmatch("[a-fA-F0-9]{32}", fields["nonce"]):
+        raise ValueError("操作编号无效，请刷新后再试。")
+
+
+@dataclass(eq=False, repr=False)
+class Lease:
+    grant: Grant
+    project: str
+    identity: tuple
+    rights: frozenset[str]
+    deadline: float
+    until: int
+    channel: str = field(default_factory=_token)
+
+    def fresh(self):
+        return time.monotonic() < self.deadline and ms() < self.until
+
+
+@dataclass(eq=False, repr=False)
+class Draft:
+    spec: dict
+    lease: Lease | None
+    queue: bool
+    deadline: float
+    until: int
+    receipt: str = field(default_factory=_token)
+
+
+@dataclass(eq=False, repr=False)
+class Job:
+    spec: dict
+    lease: Lease | None
+    item: dict
+    session: str
+    engine: ControlEngine | None = None
+    worker: threading.Thread | None = None
+    answering: str = ""
+    revoked: bool = False
+
+    @property
+    def project(self):
+        return self.spec["project"]
+
+    def set(self, **changes):
+        self.item.update(updated=ms(), **changes)
+
+
+class Control:
+    """Only the scheduler starts workers. A running job keeps its slot until its worker exits.
+
+    The lock serializes receipts, decisions, changes to the queue and worker events. Never wait
+    for a worker, fetch devices or decode images under this lock. Codex remains the durable
+    history. Only this process can answer its own pending requests.
+    """
+
+    def __init__(self, app, folder):
+        self.app = app
+        self.lock = threading.RLock()
+        self.closed = False
+        self.owner = ""
+        self.channel = _token()
+        self.lease: Lease | None = None
+        self.devices = []
+        self.drafts: dict[str, Draft] = {}
+        self.receipts: dict[tuple[str, str], str] = {}
+        self.active: dict[str, Job] = {}
+        self.queue: list[Job] = []
+        self.paused: set[str] = set()
+        self.history = deque(maxlen=80)
+        self.log = deque(maxlen=240)
+
+    def _log(self, project, label, mobile=False):
+        self.log.appendleft((project, dict(created=ms(), label=label, mobile=mobile)))
+
+    def _valid(self, spec, lease):
+        # Called from the worker during a live turn. Newly created threads legitimately change
+        # the account's thread set. Do not test idle status or compare whole snapshots here.
+        scope = self.app.accounts.current()
+        return bool(
+            not self.closed
+            and not self.app.stopping.is_set()
+            and scope
+            and scope.principal == spec["principal"]
+            and (scope.projects is None or spec["project"] in scope.projects)
+            and (not spec["thread"] or spec["thread"] in scope.threads)
+            and credential_revision(spec["home"]) == spec["revision"]
+            and (
+                not lease
+                or self.lease is lease
+                and lease.fresh()
+                and (spec["root"], spec["rootId"]) == lease.identity
+                and self.app.remote.valid_grant(lease.grant)
+            )
+        )
+
+    def _revoke(self, job):
+        if job.revoked:
+            return
+        job.revoked = True
+        job.set(state="stopping", question=None, text="授权已结束，正在请求中断。")
+        try:
+            job.engine.interrupt()
+        except CodexError:
+            # A worker that has not yet started its turn also checks valid() before sending.
+            pass
+
+    def _disable(self):
+        lease = self.lease
+        if not lease:
+            return
+        self.lease = None
+        self._log(lease.project, "结束手机控制")
+        self.receipts = {k: v for k, v in self.receipts.items() if k[0] != lease.channel}
+        self.drafts = {k: d for k, d in self.drafts.items() if d.lease is not lease}
+        for job in self.queue.copy():
+            if job.lease is lease:
+                self._cancel(job, "手机授权已结束。")
+        for job in self.active.values():
+            if job.lease is lease:
+                self._revoke(job)
+
+    def _same_root(self, lease, scope, view):
+        try:
+            return lease.identity == project_identity(self.app, scope, view, lease.project)
+        except (OSError, ValueError, RuntimeError, KeyError, AttributeError):
+            return False
+
+    def _sync(self, scope, view=None):
+        """Fail closed on logout, expiry, changed device version or lost project access."""
+        owner = scope.principal if scope and not self.closed and not self.app.stopping.is_set() else ""
+        if self.owner != owner:
+            self.owner, self.channel = owner, _token()
+            self.lease = None
+            self.devices = []
+            for job in self.active.values():
+                self._revoke(job)
+            self.drafts.clear()
+            self.receipts.clear()
+            self.paused.clear()
+            self.queue.clear()
+            self.log.clear()
+            self.history.clear()
+        if not owner:
+            return
+        allowed = scope.projects
+        if view is not None:
+            projects = self._projects(view)
+            allowed = projects if allowed is None else projects & allowed
+        lease = self.lease
+        if lease and (
+            not lease.fresh()
+            or lease.grant.principal != owner
+            or allowed is not None
+            and lease.project not in allowed
+            or not self.app.remote.valid_grant(lease.grant)
+            or view is not None
+            and not self._same_root(lease, scope, view)
+        ):
+            self._disable()
+        if allowed is not None:
+            self.paused.intersection_update(allowed)
+        self.drafts = {
+            k: d
+            for k, d in self.drafts.items()
+            if d.deadline > time.monotonic()
+            and d.until > ms()
+            and (allowed is None or d.spec["project"] in allowed)
+            and self._valid(d.spec, d.lease)
+        }
+        for job in self.queue.copy():
+            if (allowed is not None and job.project not in allowed) or not self._valid(job.spec, job.lease):
+                self._cancel(job, "原授权或项目已变更。")
+        for job in self.active.values():
+            if (allowed is not None and job.project not in allowed) or not self._valid(job.spec, job.lease):
+                self._revoke(job)
+
+    @staticmethod
+    def _projects(view):
+        return {p["id"] for p in view.manifest["projects"] if p["id"] != OTHER}
+
+    def tick(self):
+        with self.lock:
+            scope = self.app.accounts.current()
+            self._sync(scope)
+            if not scope or not self.lease and (not self.queue or len(self.active) >= LIMIT_ACTIVE):
+                return
+        # Do not block the permission checks of running work on the archive reader.
+        view = self.app.board.account(scope)
+        with self.lock:
+            if (
+                self.closed
+                or self.app.stopping.is_set()
+                or self.app.accounts.current() != scope
+                or view.manifest.get("view") != scope.stamp
+                or view.manifest.get("warning")
+            ):
+                return
+            self._sync(scope, view)
+            self._drain(scope, view)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self._sync(None)
+            workers = [j.worker for j in self.active.values()]
+        deadline = time.monotonic() + 4
+        for worker in workers:
+            if worker and worker.ident is not None:
+                worker.join(max(0, deadline - time.monotonic()))
+
+    def _finish(self, job, state, text, mobile=None):
+        job.spec["image"] = b""
+        job.engine = None
+        if job.session != self.channel:
+            return
+        job.set(state=state, text=shorten(clean(text), 14000), question=None)
+        self.history.appendleft((job.project, job.item))
+        self._log(job.project, FINISHED[state], job.item["mobile"] if mobile is None else mobile)
+        # Do not start queued work after an unconfirmed interruption or a failed task.
+        # A grant expiry with an acknowledged stop leaves the desktop's own queue untouched.
+        stopped_by_user = state == "interrupted" and not job.revoked and self._valid(job.spec, job.lease)
+        if (state == "failed" or stopped_by_user) and any(j.project == job.project for j in self.queue):
+            self.paused.add(job.project)
+            self._log(job.project, "上一轮未完成，已暂停后续排队")
+
+    def _cancel(self, job, reason="", mobile=False):
+        self.queue.remove(job)
+        self._finish(job, "cancelled", reason, mobile)
+
+    def _event(self, job, kind, data):
+        if job.revoked or job.item["state"] == "stopping":
+            return
+        if kind == "thread":
+            job.set(thread=data["thread"])
+        elif kind == "running":
+            job.set(state="running")
+        elif kind == "progress":
+            job.set(text=shorten(clean(data["text"]), 6000))
+        elif kind == "question":
+            if data["kind"] not in {"command", "file", "network", "permissions", "input"}:
+                raise CodexError("unsupported")
+            question = {k: data[k] for k in ("id", "kind", "title", "detail", "options")}
+            job.set(state="waiting", question=question)
+            self._log(job.project, "等待补充信息" if data["kind"] == "input" else "等待操作审批")
+        elif kind == "resolved":
+            current = job.item["question"]
+            if job.answering == data["id"] or current and current["id"] == data["id"]:
+                job.answering = ""
+                job.set(state="running", question=None)
+                self._log(job.project, "本次请求已处理或撤回")
+
+    def _run(self, job):
+        end = None
+
+        def valid():
+            return not job.revoked and self._valid(job.spec, job.lease)
+
+        def emit(kind, data):
+            nonlocal end
+            with self.lock:
+                if end is not None:
+                    return
+                if kind == "finished":
+                    if data["state"] not in ("done", "failed", "interrupted"):
+                        raise CodexError("failed")
+                    end = data["state"], data.get("text", "")
+                else:
+                    self._event(job, kind, data)
+
+        try:
+            if not valid():
+                raise CodexError("changed")
+            job.engine.run(job.spec, emit, valid)
+        except CodexError as exc:
+            end = end or ("failed", MESSAGES.get(exc.code, MESSAGES["failed"]))
+        except Exception:
+            # Native errors may contain account information, filesystem paths or provider output.
+            end = end or ("failed", MESSAGES["detached"])
+        finally:
+            with self.lock:
+                self.active.pop(job.project, None)
+                self._finish(job, *(end or ("failed", MESSAGES["detached"])))
+
+    def _drain(self, scope, view, project=None):
+        for job in self.queue.copy():
+            if len(self.active) >= LIMIT_ACTIVE:
+                break
+            if project is not None and job.project != project:
+                continue
+            if job.project in self.paused or job.project in self.active:
+                continue
+            if self.app.accounts.current() != scope:
+                break
+            self.queue.remove(job)
+            try:
+                if not self._valid(job.spec, job.lease) or not validate(self.app, scope, view, job.spec):
+                    self._finish(job, "failed", "项目、图片或原会话已变化，请重新核对后发送。")
+                    continue
+                job.engine = ControlEngine()
+                job.worker = threading.Thread(
+                    target=self._run, args=(job,), name="orbit-control", daemon=True
+                )
+                job.set(state="starting")
+                self.active[job.project] = job
+                job.worker.start()
+                self._log(job.project, "开始执行", job.item["mobile"])
+            except (CodexError, RuntimeError, OSError, ValueError):
+                self.active.pop(job.project, None)
+                self._finish(job, "failed", "未能启动本轮任务，请检查项目和官方组件。")
+
+    def _access(self, project, grant):
+        lease = self.lease
+        if lease and lease.project == project and (not grant or lease.grant == grant):
+            return lease
+        return None
+
+    def _summary(self, projects, grant):
+        rows = []
+        for pid in sorted(projects):
+            lease = self._access(pid, grant)
+            if grant and not lease:
+                continue
+            active = self.active.get(pid)
+            if active and active.session != self.channel:
+                active = None
+            queued = sum(j.project == pid for j in self.queue)
+            if not lease and not active and not queued and pid not in self.paused:
+                continue
+            item = active.item if active else {}
+            waiting = item.get("state") == "waiting"
+            row = dict(
+                project=pid,
+                enabled=bool(lease),
+                running=int(bool(active) and not waiting),
+                waiting=int(waiting),
+                queued=queued,
+                paused=pid in self.paused,
+                activeThread=item.get("thread", ""),
+                canExecute=not grant or "execute" in lease.rights,
+            )
+            row["rev"] = key(json.dumps(row), item.get("id", ""), str(item.get("updated", "")))
+            rows.append(row)
+        return {"projects": rows}
+
+    def _status(self, project, grant, devices, known):
+        lease = self._access(project, grant)
+        permitted = not grant or lease
+        jobs, log = [], []
+        if permitted:
+            active = self.active.get(project)
+            if active and active.session == self.channel:
+                jobs.append(active.item.copy())
+            jobs.extend(job.item.copy() for job in self.queue if job.project == project)
+            jobs.extend([row for pid, row in self.history if pid == project][:20])
+            log = [row for pid, row in self.log if pid == project][:50]
+        result = dict(
+            project=project,
+            local=not grant,
+            enabled=bool(lease),
+            devices=devices,
+            device=lease.grant.device if not grant and lease else "",
+            other=self.lease.project if not grant and self.lease and not lease else "",
+            until=lease.until if lease else 0,
+            rights=sorted(lease.rights) if lease else [],
+            channel=self.channel if not grant else lease.channel if lease else "",
+            paused=bool(permitted and project in self.paused),
+            jobs=jobs,
+            log=log,
+        )
+        result["rev"] = key(json.dumps(result, ensure_ascii=False))
+        if known == result["rev"]:
+            return {"same": True, "serverTime": ms()}
+        result["serverTime"] = ms()
+        return result
+
+    def _devices(self, scope):
+        info = self.app.remote.info()
+        if info.get("account") != scope.stamp:
+            raise RemoteDenied()
+        return [
+            {k: p[k] for k in ("id", "os", "name")}
+            for p in info["devices"]
+            if p["approved"] and not p.get("unavailable")
+        ]
+
+    def _candidate(self, scope, fields, devices, view):
+        minutes = fields["minutes"]
+        rights = fields["rights"]
+        if type(minutes) is not int or minutes not in (30, 120, 480):
+            raise ValueError("请选择控制授权时长。")
+        if (
+            not isinstance(rights, list)
+            or not 1 <= len(rights) <= len(RIGHTS)
+            or any(not isinstance(r, str) or r not in RIGHTS for r in rights)
+            or len(set(rights)) != len(rights)
+        ):
+            raise ValueError("请明确选择允许手机执行的操作。")
+        if not any(d["id"] == fields["device"] for d in devices):
+            raise RemoteDenied()
+        target = self.app.remote.approved_grant(fields["device"])
+        if not target or target.principal != scope.principal:
+            raise RemoteDenied()
+        return Lease(
+            target,
+            fields["project"],
+            project_identity(self.app, scope, view, fields["project"]),
+            frozenset(rights),
+            time.monotonic() + minutes * 60,
+            ms() + minutes * 60000,
+        )
+
+    def _authenticate(self, op, fields, scope, view, grant, current):
+        if (
+            not current()
+            or self.closed
+            or self.app.stopping.is_set()
+            or self.app.accounts.current() != scope
+            or not scope
+            or not scope.principal
+            or view.manifest.get("view") != scope.stamp
+            or view.manifest.get("warning")
+            or grant
+            and (
+                grant.principal != scope.principal
+                or op in ("enable", "disable")
+                or not self.app.remote.valid_grant(grant)
+            )
+        ):
+            raise RemoteDenied()
+        projects = self._projects(view)
+        self._sync(scope, view)
+        if op == "summary":
+            return None
+        project = fields["project"]
+        if project not in projects or scope.projects is not None and project not in scope.projects:
+            raise ValueError("请选择当前账号下可用的项目。")
+        lease = self._access(project, grant) if grant else None
+        if op in SIMPLE:
+            return lease
+        if grant and not lease or fields["channel"] != (lease.channel if lease else self.channel):
+            raise RemoteDenied()
+        if lease:
+            if op == "respond":
+                right = "execute" if fields["decision"] == "answer" else "approve"
+            else:
+                right = "execute" if op in TASK or op == "steer" else "interrupt"
+            if right not in lease.rights:
+                raise ValueError("此手机未获准执行本项操作，请在电脑核对控制授权。")
+        return lease
+
+    def _preview(self, spec, lease, queue):
+        if not self._valid(spec, lease):
+            raise RemoteDenied()
+        used = sum(len(v.spec["image"]) for v in [*self.active.values(), *self.queue, *self.drafts.values()])
+        if used + len(spec["image"]) > LIMIT_IMAGES:
+            raise ValueError("待处理图片较多，请稍后重试或减少图片。")
+        if len(self.drafts) >= 12:
+            self.drafts.pop(next(iter(self.drafts)))
+        until = ms() + 120000
+        if lease:
+            until = min(until, lease.until)
+        draft = Draft(spec, lease, queue, time.monotonic() + 120, until)
+        ticket = _token()
+        self.drafts[ticket] = draft
+        return dict(
+            ticket=ticket, id=draft.receipt, prompt=spec["prompt"], caption=spec["caption"], until=until
+        )
+
+    def _send(self, fields, scope, view, lease):
+        draft = self.drafts.get(fields["ticket"])
+        pid = fields["project"]
+        if not draft or draft.lease is not lease or draft.spec["project"] != pid:
+            raise ValueError("预览已过期，请先核对控制记录，再重新预览。")
+        spec = draft.spec
+        waiting = sum(job.project == pid for job in self.queue)
+        if not draft.queue and (
+            pid in self.paused or waiting or pid in self.active or len(self.active) >= LIMIT_ACTIVE
+        ):
+            raise ValueError("当前有任务在执行、排队或队列已暂停，请稍后再试或选择加入队列。")
+        if len(self.queue) >= LIMIT_QUEUE or waiting >= LIMIT_PROJECT:
+            raise ValueError("排队任务过多，请先完成现有任务。")
+        if not self._valid(spec, lease) or not validate(self.app, scope, view, spec):
+            raise ValueError("项目、图片或原会话已变化，请重新核对。")
+        self.drafts.pop(fields["ticket"])
+        item = {k: spec[k] for k in ("task", "mode", "title", "prompt", "caption", "write")}
+        now = ms()
+        item.update(
+            id=draft.receipt,
+            created=now,
+            updated=now,
+            mobile=bool(lease),
+            state="queued",
+            text="",
+            thread="",
+            question=None,
+        )
+        job = Job(spec, lease, item, self.channel)
+        self.queue.append(job)
+        self._log(pid, "加入队列" if draft.queue else "提交任务", bool(lease))
+
+    def _queued_action(self, op, fields, mobile):
+        project = fields["project"]
+        if op == "pause":
+            paused = fields["paused"]
+            if paused:
+                self.paused.add(project)
+            else:
+                self.paused.discard(project)
+            self._log(project, "暂停项目队列" if paused else "恢复项目队列", mobile)
+            return
+        indices = [i for i, j in enumerate(self.queue) if j.project == project]
+        at = next((k for k, i in enumerate(indices) if self.queue[i].item["id"] == fields["id"]), None)
+        if at is None:
+            raise CodexError("stale")
+        i = indices[at]
+        if op == "cancel":
+            self._cancel(self.queue[i], mobile=mobile)
+            return
+        direction = fields["direction"]
+        if direction in ("up", "down"):
+            destination = at + (1 if direction == "down" else -1)
+        else:
+            destination = next(
+                (k for k, n in enumerate(indices) if self.queue[n].item["id"] == direction), -1
+            )
+        if destination == at or not 0 <= destination < len(indices):
+            raise ValueError("无法移动到该位置，请核对排队顺序。")
+        ordered = [self.queue[n] for n in indices]
+        ordered.insert(destination, ordered.pop(at))
+        for n, job in zip(indices, ordered, strict=True):
+            self.queue[n] = job
+        self._log(project, "上移排队任务" if destination < at else "下移排队任务", mobile)
+
+    def _live_action(self, op, fields, mobile):
+        project = fields["project"]
+        job = self.active.get(project)
+        if (
+            not job
+            or job.session != self.channel
+            or job.item["id"] != fields["id"]
+            or job.revoked
+            or job.item["state"] == "stopping"
+            or not self._valid(job.spec, job.lease)
+        ):
+            raise CodexError("stale")
+        if op == "interrupt":
+            job.engine.interrupt()
+            job.set(state="stopping", question=None, text="已请求中断，正在等待电脑确认。")
+            label = "请求中断本轮"
+        elif op == "steer":
+            if job.item["state"] != "running" or job.answering:
+                raise CodexError("busy")
+            job.engine.steer(_input(fields["text"]))
+            label = "请求追加指令"
+        else:
+            question = job.item["question"]
+            if (
+                not question
+                or job.answering
+                or question["id"] != fields["request"]
+                or job.item["state"] != "waiting"
+            ):
+                raise CodexError("stale")
+            decision = fields["decision"]
+            if question["kind"] == "input":
+                if decision != "answer":
+                    raise ValueError("请填写答复。")
+                answer = _input(fields["answer"])
+                label = "答复问题"
+            else:
+                if decision not in ("accept", "decline") or fields["answer"]:
+                    raise ValueError("请选择仅允许本次或拒绝。")
+                answer = ""
+                label = "仅允许本次操作" if decision == "accept" else "拒绝本次操作"
+            job.engine.respond(question["id"], decision, answer)
+            if job.item["question"] is question:
+                job.answering = question["id"]
+                job.set(question=None, state="running", text="已提交决定，正在等待电脑确认。")
+        self._log(project, label, mobile)
+
+    def _mutate(self, op, fields, scope, view, lease):
+        # A retry of the same send or approval returns the latest status, never a second action.
+        token = fields["ticket"] if op == "send" else fields["nonce"].lower()
+        receipt = (fields["channel"], key("send" if op == "send" else "action", token))
+        signature = key(op, json.dumps(fields, sort_keys=True))
+        previous = self.receipts.get(receipt)
+        if previous:
+            if signature != previous:
+                raise ValueError("该操作编号已用于另一项请求，请核对最新记录。")
+            return
+        if op == "send":
+            self._send(fields, scope, view, lease)
+        elif op in ("pause", "cancel", "move"):
+            self._queued_action(op, fields, bool(lease))
+        else:
+            self._live_action(op, fields, bool(lease))
+        self.receipts[receipt] = signature
+        if op == "send" or op == "pause" and not fields["paused"]:
+            self._drain(scope, view, fields["project"])
+
+    def act(self, op, body, scope, view, grant, current):
+        fields = dict(body)
+        known = fields.pop("known", "") if op == "status" else ""
+        if not isinstance(known, str) or len(known) > 64:
+            raise ValueError("请检查控制页版本。")
+        _check_fields(op, fields)
+        with self.lock:
+            self._authenticate(op, fields, scope, view, grant, current)
+            if op == "summary":
+                return self._summary(self._projects(view), grant)
+        project = fields["project"]
+        # Reading Tailscale or preparing images may take time. Check view, grant and channel
+        # again afterwards, in the same critical section as the requested change.
+        # Do not delay a desktop stop or a decision on an unrelated device lookup. Device
+        # labels are for display only. Grant creation always fetches and checks the peer anew.
+        devices = self._devices(scope) if not grant and op in ("status", "enable") else None
+        candidate = self._candidate(scope, fields, devices, view) if op == "enable" else None
+        if op == "preview":
+            spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
+        if op in ("enable", "send", "pause") and current():
+            # Another tab may have removed the proposed snapshot or switched the project root.
+            view = self.app.board.account(scope)
+        with self.lock:
+            lease = self._authenticate(op, fields, scope, view, grant, current)
+            if devices is not None:
+                self.devices = devices
+            if candidate:
+                if self.lease:
+                    raise ValueError("请先关闭已有的手机控制授权。")
+                if not self.app.remote.valid_grant(candidate.grant) or not self._same_root(
+                    candidate, scope, view
+                ):
+                    raise RemoteDenied()
+                self.lease = candidate
+                self._log(project, "开启手机控制")
+            elif op == "disable":
+                if self.lease and self.lease.project != project:
+                    raise ValueError("请前往当前获授权项目关闭手机控制。")
+                self._disable()
+            elif op == "preview":
+                return self._preview(spec, lease, fields["queue"])
+            elif op != "status":
+                self._mutate(op, fields, scope, view, lease)
+            return self._status(project, grant, [] if grant else self.devices, known)

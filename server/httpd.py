@@ -22,6 +22,8 @@ from .assistant import assistant, change_issue
 from .board import Board, encode_json
 from .codex import CodexError
 from .collab import Collab
+from .control import MESSAGES as CONTROL_MESSAGES
+from .control import Control
 from .maintenance import CHUNK, Maintenance, Refused
 from .media import MAX_BYTES, project_file
 from .pairing import COOKIE, SESSION_TTL, Pairing, addresses, allowed, qr_url
@@ -149,6 +151,7 @@ class App:
         self.remote_guard = threading.RLock()
         self.local = Server(self, "127.0.0.1", port, True)
         self.stopping = threading.Event()
+        self.control = Control(self, archive_dir) if self.archiving else None
         self.collab = Collab(self, archive_dir) if self.archiving else None
         self.relay = Relay(self, archive_dir) if self.archiving else None
         self.maintenance = Maintenance(self, archive_dir) if self.archiving else None
@@ -248,6 +251,7 @@ class App:
                 self.maintenance.tick()
             if self.relay:
                 try:
+                    self.control.tick()
                     self.relay.tick()
                     self.collab.tick()
                 except (OSError, sqlite3.Error):
@@ -284,6 +288,7 @@ class App:
                 self.maintenance.close()
             if self.relay:
                 try:
+                    self.control.close()
                     self.collab.close()
                     self.relay.close()
                 except (OSError, sqlite3.Error):
@@ -569,7 +574,10 @@ class Handler(BaseHTTPRequestHandler):
         collaboration = (
             post and not machine and app.collab and (local or grant) and path.startswith("/api/collab/")
         )
-        if post and path != "/api/search" and not manage and not relay and not collaboration:
+        control = (
+            post and not machine and app.control and (local or grant) and path.startswith("/api/control/")
+        )
+        if post and path != "/api/search" and not manage and not relay and not collaboration and not control:
             return self.error("接口不存在", 404)
         if path == "/api/search":
             term = body.get("q")
@@ -606,6 +614,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.error("访问权限已变化，请重新连接。", 401)
         if not local and snapshot.manifest.get("warning"):
             return self.error("暂时无法读取电脑上的记录。", 503)
+        if control and scope:
+            if self.headers.get("X-Orbit-View") != scope.stamp or snapshot.manifest.get("warning"):
+                return self.error("账号或项目已变化，请刷新后再操作。", 409)
+            try:
+                data = app.control.act(
+                    path.removeprefix("/api/control/"), body, scope, snapshot, grant, current
+                )
+            except CodexError as exc:
+                return self.error(CONTROL_MESSAGES.get(exc.code, "无法执行这项操作，请检查电脑端。"), 409)
+            except (OSError, sqlite3.Error):
+                return self.error("暂时无法核对项目，请刷新后检查任务状态。", 503)
+            except ValueError as exc:
+                return self.error(str(exc))
+            if not current():
+                return self.error("任务控制权限已变化，请重新进入。", 401)
+            return self.json(data)
         if collaboration and scope:
             if self.headers.get("X-Orbit-View") != scope.stamp or snapshot.manifest.get("warning"):
                 return self.error("当前账号或项目已变化，请刷新看板。", 409)
@@ -864,6 +888,8 @@ class Handler(BaseHTTPRequestHandler):
                         path in ("/api/remote/connect", "/api/remote/poll")
                         or path.startswith("/api/relay/")
                         and path != "/api/relay/status"
+                        or path.startswith("/api/control/")
+                        and path not in ("/api/control/status", "/api/control/summary")
                         or path.startswith("/api/collab/")
                         and path not in ("/api/collab/status", "/api/collab/summary")
                     ),
@@ -909,8 +935,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.error("请求无效", 403)
                 length = int(self.headers.get("Content-Length", "0"))
                 limit = (
-                    24576
-                    if path in ("/api/relay/preview", "/api/relay/answer") or path.startswith("/api/collab/")
+                    6 * 1024 * 1024
+                    if path == "/api/control/preview" and (local or grant)
+                    else 24576
+                    if path.startswith("/api/control/")
+                    or path in ("/api/relay/preview", "/api/relay/answer")
+                    or path.startswith("/api/collab/")
                     else 4096
                 )
                 if not 0 < length <= limit:
