@@ -127,6 +127,9 @@ class Desktop:
     def disconnect(self):
         self.control.picker.clear()
         if self.session:
+            if self.session.delivery:
+                self.session.delivery.settle("uncertain")
+                self.session.delivery = None
             self.session.wake.set()
         self.session = None
 
@@ -334,6 +337,7 @@ class Binding:
         self.permission = object()
         self.wake = threading.Event()
         self.action = self.head = self.screen = self.receipt = None
+        self.delivery = None
         self.window_prefix = ""
         self.mark = self.anchor = self.handled = None
         self.stamp = self.retry_at = 0
@@ -637,6 +641,9 @@ class Binding:
                         self.c.auto.confirmed(self, kind)
                 if route and route is self.route:
                     route.phase = "checking" if updated else "manual"
+                if self.delivery:
+                    self.delivery.settle(outcome, self.task)
+                    self.delivery = None
                 self.receipt = dict(state=outcome, text=message, created=ms())
                 self.action = None
                 self.publish("checking", "正在读取桌面最新状态。")

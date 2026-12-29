@@ -93,6 +93,12 @@ $env:ORBIT_STAGE = '1'
 
 活动任务优先于同一项目的后台等待提示。桌面检查有时效限制，窗口或延迟探测结果变化时重新取样。接入前没有实际问题内容，禁止把等待提示当成真实审批卡。详情关闭自动接管，手机与电脑并发操作由原控制通道核实。可运行 `python -m unittest tests.test_inbox tests.test_inbox_http tests.test_desktop_http` 验证投影、路由及迟到的后台结果。
 
+### 操作回执与断线核对
+
+`server/receipts.py` 为已接收的控制操作维护最多 256 条短期记录。控制锁内先核对通道、原始 nonce 或预览票据与请求签名，再登记观察对象。可选 track 为独立随机的 32 位小写十六进制字符串。重复使用同一回执编号提交其他操作会被拒绝。回执过期不清除原来的去重检查。
+
+`control/status` 在 rev 中包含本项目、本通道的 receipts。前端仅在服务端支持时增加 track，断线后只读查询，核对项目、通道、操作与完整编号。桌面由窗口观察结果更新，控制任务由 running、steered、resolved 和结束事件更新。共享端撤回或解决请求不能证明由本端批准。可运行 `python -m unittest tests.test_receipts tests.test_receipts_http tests.test_control_engine.EngineTests`。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

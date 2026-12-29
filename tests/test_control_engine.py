@@ -64,6 +64,7 @@ class Script:
         self.latest = "completed"
         self.hang = False
         self.resolve_replies = False
+        self.on_steer = None
         self.project_id = PROJ
         self.closed = False
 
@@ -138,6 +139,9 @@ class Script:
                 return
             result = dict(turn={"id": TURN})
         elif method == "turn/steer":
+            if self.on_steer:
+                self.on_steer(message["id"])
+                return
             result = dict(turnId=TURN)
         elif method == "turn/interrupt":
             result = {}
@@ -356,7 +360,17 @@ class EngineTests(unittest.TestCase):
         self.assertIn("example.test", questions[1]["detail"])
         self.assertIn("npm run build", questions[1]["detail"])
         self.assertEqual(questions[2]["options"], ["蓝"])
-        self.assertEqual(self.values("resolved"), [dict(id=q["id"]) for q in questions])
+        # Page one of a two-part answer is buffered. Only the final page puts
+        # a response on the wire and can subsequently acknowledge that write.
+        self.assertEqual(
+            self.values("resolved"),
+            [
+                {"id": questions[0]["id"], "sent": True},
+                {"id": questions[1]["id"], "sent": True},
+                {"id": questions[2]["id"]},
+                {"id": questions[3]["id"], "sent": True},
+            ],
+        )
         self.assertEqual(
             self.script.replies(),
             {
@@ -400,6 +414,70 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(replies[2], dict(permissions={}, scope="turn"))
         self.assertNotIn("accept", str(replies))
         self.assertEqual(len(replies), 10)
+
+    def test_queued_answer_withdrawn_before_write_has_no_delivery_claim(self):
+        self.script.before = [self.command(9), resolved(9), finish()]
+
+        def act(kind, data):
+            if kind == "question":
+                self.engine.respond(data["id"], "accept", "")
+
+        self.actions = act
+        self.run_engine()
+        self.assertFalse(self.script.replies())
+        self.assertEqual(self.values("resolved"), [{"id": self.values("question")[0]["id"]}])
+
+    def test_shared_resolution_cannot_identify_which_client_responded(self):
+        self.script.before = [self.command(2)]
+        self.script.resolve_replies = True
+
+        def act(kind, data):
+            if kind == "question":
+                self.engine._observer = True
+                self.engine.respond(data["id"], "decline", "")
+
+        self.actions = act
+        self.run_engine()
+        self.assertEqual(self.script.replies(), {2: {"decision": "decline"}})
+        self.assertEqual(self.values("resolved"), [{"id": self.values("question")[0]["id"]}])
+
+    def test_mismatched_resolution_cannot_acknowledge_a_private_write(self):
+        self.script.before = [self.command(7)]
+
+        def act(kind, data):
+            if kind == "question":
+                self.engine.respond(data["id"], "accept", "")
+                for change in (dict(threadId="elsewhere"), dict(turnId="other"), dict(requestId=17)):
+                    event = resolved(7)
+                    event["params"].update(change)
+                    self.script.events.put(event)
+                self.script.events.put(finish())
+
+        self.actions = act
+        self.run_engine()
+        self.assertEqual(self.script.replies(), {7: {"decision": "accept"}})
+        self.assertFalse(self.values("resolved"))
+
+    def test_failed_response_write_never_emits_a_resolution(self):
+        self.script.before = [self.command(3)]
+        send = self.script.send
+
+        def broken(message):
+            if "result" in message:
+                raise CodexError("detached")
+            send(message)
+
+        self.script.send = broken
+
+        def act(kind, data):
+            if kind == "question":
+                self.engine.respond(data["id"], "decline", "")
+
+        self.actions = act
+        with self.assertRaisesRegex(CodexError, "detached"):
+            self.run_engine()
+        self.assertFalse(self.values("resolved"))
+        self.assertFalse(self.script.replies())
 
     def test_requires_file_proposal_and_project_path(self):
         def change(mid, path):
@@ -446,7 +524,7 @@ class EngineTests(unittest.TestCase):
     def test_steer_targets_current_turn_then_requests_interrupt(self):
         def act(kind, data):
             if kind == "running":
-                self.engine.steer("补充要求")
+                self.receipt = self.engine.steer("补充要求")
                 with self.assertRaisesRegex(CodexError, "busy"):
                     self.engine.steer("不会重试")
             if kind == "progress":
@@ -458,8 +536,84 @@ class EngineTests(unittest.TestCase):
         (steer,) = self.script.calls("turn/steer")
         self.assertEqual(steer["expectedTurnId"], TURN)
         self.assertEqual(steer["input"][0]["text"], "补充要求")
+        self.assertEqual(self.values("steered"), [{"id": self.receipt, "accepted": True}])
         self.assertEqual(self.script.calls("turn/interrupt"), [dict(threadId=THREAD, turnId=TURN)])
         self.assertEqual(self.values("finished")[0]["state"], "interrupted")
+
+    def test_steer_receipts_ignore_duplicate_and_foreign_responses(self):
+        error = {"code": -32602, "message": "private error detail"}
+        ok = {"turnId": TURN}
+        cases = [
+            ({"result": ok}, True),
+            ({"error": error}, False),
+            ({"result": {"turnId": "wrong"}}, None),
+            ({"result": {"threadId": "wrong", **ok}}, None),
+            ({"result": {}}, None),
+            ({"result": "unexpected"}, None),
+            ({"result": ok, "error": error}, None),
+            ({"error": {"data": "incomplete"}}, None),
+            ({"result": ok}, True),
+        ]
+        refs, wire_ids = [], []
+
+        def answer(mid):
+            reply, _ = cases[len(wire_ids)]
+            self.script.events.put({"id": wire_ids[-1] if wire_ids else "foreign", "result": ok})
+            wire_ids.append(mid)
+            self.script.events.put({"id": mid, **reply})
+            if len(wire_ids) == len(cases):
+                self.script.events.put({"id": mid, "error": error})
+                self.script.events.put(finish())
+
+        def act(kind, data):
+            if kind == "steered":
+                self.assertFalse(self.engine._lock.locked())
+            if kind in ("running", "steered") and len(refs) < len(cases):
+                refs.append(self.engine.steer("补充要求"))
+
+        self.script.on_steer = answer
+        self.actions = act
+        self.run_engine()
+        self.assertEqual(len(set(refs)), len(cases))
+        self.assertFalse(set(refs).intersection(wire_ids))
+        self.assertEqual(
+            self.values("steered"),
+            [{"id": ref, "accepted": accepted} for ref, (_, accepted) in zip(refs, cases, strict=True)],
+        )
+        self.assertEqual(len(self.values("progress")), len(cases))
+        self.assertNotIn("private error detail", str(self.output))
+        self.assertTrue(all(mid not in str(self.output) for mid in wire_ids))
+
+    def test_steer_without_a_reply_stays_unconfirmed_and_is_never_retried(self):
+        self.enterContext(patch.object(ce, "RPC_TIMEOUT", 0.05))
+        for failure in ("already-ended", "finished", "timeout", "disconnected"):
+            with self.subTest(failure=failure):
+                self.output.clear()
+                self.script.sent.clear()
+                self.script.before = [finish()] if failure == "already-ended" else []
+
+                def answer(mid, failure=failure):
+                    if failure == "finished":
+                        self.script.events.put(finish())
+                    elif failure == "disconnected":
+                        raise CodexError("detached")
+
+                def act(kind, data):
+                    if kind == "running":
+                        self.receipt = self.engine.steer("补充要求")
+                    elif kind == "steered":
+                        self.assertFalse(self.engine._lock.locked())
+
+                self.script.on_steer = answer
+                self.actions = act
+                if failure in ("timeout", "disconnected"):
+                    with self.assertRaisesRegex(CodexError, "detached"):
+                        self.run_engine()
+                else:
+                    self.run_engine()
+                    self.assertEqual([kind for kind, _ in self.output][-2:], ["steered", "finished"])
+                self.assertEqual(self.values("steered"), [{"id": self.receipt, "accepted": None}])
+                self.assertEqual(len(self.script.calls("turn/steer")), int(failure != "already-ended"))
 
     def test_interrupt_ack_is_not_a_completion(self):
         self.enterContext(patch.object(ce, "RPC_TIMEOUT", 0.05))

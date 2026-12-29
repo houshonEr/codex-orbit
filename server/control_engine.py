@@ -336,6 +336,7 @@ class ControlEngine:
         self._current = ""
         self._kind = ""
         self._steer = ""
+        self._steer_ref = ""
         self._steer_id = ""
         self._interrupt_id = ""
         self._early = deque()
@@ -357,14 +358,26 @@ class ControlEngine:
                 raise CodexError("stale")
             self._stop.set()
 
-    def steer(self, text: str):
+    def steer(self, text: str) -> str:
+        """Queue a single request and return its controller-local receipt reference."""
         text = _text(text, 2000)
         with self._lock:
             if not self._active or self._stop.is_set() or self._closed:
                 raise CodexError("stale")
-            if self._current or self._steer or self._steer_id:
+            if self._current or self._steer_ref:
                 raise CodexError("busy")
+            self._steer_ref = secrets.token_hex(16)
             self._steer = text
+            return self._steer_ref
+
+    def _settle_steer(self, accepted: bool | None):
+        # Only the RPC worker consumes this slot. Never take the controller's
+        # lock (via emit) while holding the lock used by incoming requests.
+        with self._lock:
+            ref = self._steer_ref
+            self._steer_ref = self._steer_id = self._steer = ""
+        if ref:
+            self._emit("steered", {"id": ref, "accepted": accepted})
 
     def respond(self, request: str, decision: str, answer: str):
         with self._lock:
@@ -637,22 +650,22 @@ class ControlEngine:
             self._reply = None
         self._emit("question", {"id": token, **page})
 
-    def _resolve_page(self):
+    def _resolve_page(self, *, sent=False):
         with self._lock:
             token = self._current
             self._current = self._kind = ""
             self._reply = None
         if token:
-            self._emit("resolved", {"id": token})
+            self._emit("resolved", dict(id=token, sent=True) if sent else dict(id=token))
         self._show_next()
 
     def _withdraw(self, mid):
         if type(mid) not in (int, str) or mid not in self._pending:
             return
         current = mid == next(iter(self._pending))
-        del self._pending[mid]
+        entry = self._pending.pop(mid)
         if current:
-            self._resolve_page()
+            self._resolve_page(sent=entry.get("sent", False))
 
     def _ask(self, event, params):
         mid = event["id"]
@@ -716,6 +729,10 @@ class ControlEngine:
         if self._stop.is_set():
             return
         self.proc.send({"id": mid, "result": result})
+        # The shared host's resolution event has no responder identity. Only
+        # the private transport can attribute a completed write to this client.
+        # This acknowledges neither execution nor the contents of an answer.
+        entry["sent"] = not self._observer
         # The UI remains locked until Codex confirms resolution or withdraws it.
         entry["deadline"] = time.monotonic() + RPC_TIMEOUT
 
@@ -795,13 +812,28 @@ class ControlEngine:
         if not method:
             mid = event.get("id")
             if mid and mid == self._steer_id:
-                accepted = (event.get("result") or {}).get("turnId") == self._turn
-                with self._lock:
-                    self._steer_id = ""
-                self._emit(
-                    "progress",
-                    {"text": "补充要求已送达本轮任务。" if accepted else "本轮未接收补充要求，请检查进度。"},
-                )
+                result, error = event.get("result"), event.get("error")
+                if (
+                    error is None
+                    and isinstance(result, dict)
+                    and result.get("turnId") == self._turn
+                    and result.get("threadId", self._thread) == self._thread
+                ):
+                    accepted, note = True, "补充要求已送达本轮任务。"
+                elif (
+                    result is None
+                    and isinstance(error, dict)
+                    and (
+                        type(error.get("code")) is int
+                        or isinstance(error.get("message"), str)
+                        and error["message"].strip()
+                    )
+                ):
+                    accepted, note = False, "本轮未接收补充要求，请检查进度。"
+                else:
+                    accepted, note = None, "无法确认补充要求是否送达，请先核对本轮进度。"
+                self._settle_steer(accepted)
+                self._emit("progress", {"text": note})
             # A successful interrupt RPC only acknowledges the request.
             # Wait for turn/completed before claiming the turn was interrupted.
             return
@@ -810,7 +842,7 @@ class ControlEngine:
         elif method == "account/updated":
             raise CodexError("changed")
         elif params.get("threadId") == self._thread:
-            if method == "serverRequest/resolved":
+            if method == "serverRequest/resolved" and params.get("turnId") in (None, self._turn):
                 self._withdraw(params.get("requestId"))
             elif method == "turn/completed" and params["turn"]["id"] == self._turn:
                 self._received_end = True
@@ -839,6 +871,7 @@ class ControlEngine:
     def _finish(self, state, text):
         with self._lock:
             self._closed = True
+        self._settle_steer(None)
         self._emit("finished", {"state": state, "text": text})
 
     def _execute(self):
@@ -851,14 +884,21 @@ class ControlEngine:
         self._stream()
 
     def _stream(self):
-        while not self._received_end:
-            self._check()
-            event = self._early.popleft() if self._early else self.proc.receive()
-            if event is not None:
+        try:
+            while not self._received_end:
                 self._check()
-                self._event(event)
-            if not self._received_end and not self._early:
-                self._actions()
+                event = self._early.popleft() if self._early else self.proc.receive()
+                if event is not None:
+                    self._check()
+                    self._event(event)
+                if not self._received_end and not self._early:
+                    self._actions()
+        finally:
+            # Applies to private, shared and background streams, including
+            # timeout/disconnection paths that never produce turn/completed.
+            with self._lock:
+                self._active = False
+            self._settle_steer(None)
 
     def run(self, spec: dict, emit: Callable[[str, dict], None], valid: Callable[[], bool]):
         """Blocking single-use worker. The controller owns scheduling, grants and history."""

@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current,.ib-tabs,.ib-list,.ib-detail,.ib-item,.ib-paper,.ib-columns',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current,.ib-tabs,.ib-list,.ib-detail,.ib-item,.ib-paper,.ib-columns,.rc-page,.rc-view,.rc-list,.rc-recheck,.rc-tabs,.rc-grid,.ct-toolbar',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -25,38 +25,43 @@ async function check(page, label, scope = page) {
   const pickerShot = label?.endsWith('190')
   const hubShot = label?.endsWith('200')
   const inboxShot = label?.endsWith('210')
+  const receiptShot = label?.endsWith('220')
   if (
     label &&
-    (inboxShot
-      ? ['1', label].includes(process.env.ORBIT_210_SHOTS)
-      : hubShot
-        ? ['1', label].includes(process.env.ORBIT_200_SHOTS)
-        : pickerShot
-          ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
-          : automaticShot
-            ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
-            : trustShot
-              ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
-              : lockShot
-                ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
-                : process.env.ORBIT_PROJECT_SHOTS === '1' ||
-                  (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+    (receiptShot
+      ? ['1', label].includes(process.env.ORBIT_220_SHOTS)
+      : inboxShot
+        ? ['1', label].includes(process.env.ORBIT_210_SHOTS)
+        : hubShot
+          ? ['1', label].includes(process.env.ORBIT_200_SHOTS)
+          : pickerShot
+            ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
+            : automaticShot
+              ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
+              : trustShot
+                ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
+                : lockShot
+                  ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
+                  : process.env.ORBIT_PROJECT_SHOTS === '1' ||
+                    (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
   ) {
-    const dir = inboxShot
-      ? '.local/v210'
-      : hubShot
-        ? '.local/v200'
-        : pickerShot
-          ? '.local/v190'
-          : automaticShot
-            ? '.local/v180'
-            : trustShot
-              ? '.local/v170'
-              : lockShot
-                ? '.local/v160'
-                : current
-                  ? '.local/v150'
-                  : '.local/v140'
+    const dir = receiptShot
+      ? '.local/v220'
+      : inboxShot
+        ? '.local/v210'
+        : hubShot
+          ? '.local/v200'
+          : pickerShot
+            ? '.local/v190'
+            : automaticShot
+              ? '.local/v180'
+              : trustShot
+                ? '.local/v170'
+                : lockShot
+                  ? '.local/v160'
+                  : current
+                    ? '.local/v150'
+                    : '.local/v140'
     await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
@@ -65,7 +70,14 @@ async function check(page, label, scope = page) {
         dir +
           '/' +
           label +
-          (current || lockShot || trustShot || automaticShot || pickerShot || hubShot || inboxShot
+          (current ||
+          lockShot ||
+          trustShot ||
+          automaticShot ||
+          pickerShot ||
+          hubShot ||
+          inboxShot ||
+          receiptShot
             ? ''
             : '140') +
           '.webp',
@@ -342,6 +354,8 @@ await fixture(async ({ pc, phone, call }) => {
         postData: { project },
       })
       const status = await response.json()
+      // A pre-receipt service still requires the original exact request shapes.
+      delete status.receipts
       if (name.startsWith('desktop/')) receive(name.slice('desktop/'.length), fields, local)
       if (name === 'trust/return') {
         if (dropped) {
@@ -387,10 +401,8 @@ await fixture(async ({ pc, phone, call }) => {
         },
       })
     })
-    await page
-      .locator(local ? '.main-nav' : '.mobile-nav')
-      .getByText(local ? '远程控制' : '控制', { exact: true })
-      .click()
+    if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+    else await page.locator('.mobile-nav .command-nav').click()
     const select = page.getByLabel('切换控制项目')
     if ((await select.inputValue()) !== project) await select.selectOption(project)
     await page.locator('.ct-locked,.ct-grid').first().waitFor()
@@ -1219,10 +1231,8 @@ await fixture(async ({ pc, phone, call }) => {
       return route.fulfill({ json: status(fields.project, local) })
     })
     await page.reload()
-    await page
-      .locator(local ? '.main-nav' : '.mobile-nav')
-      .getByText(local ? '远程控制' : '控制', { exact: true })
-      .click()
+    if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+    else await page.locator('.mobile-nav .command-nav').click()
     if (!local) await page.locator('.dt-project').filter({ hasText: '星图工作室' }).click()
     const select = page.getByLabel('切换控制项目')
     if ((await select.inputValue()) !== project) await select.selectOption(project)
@@ -1502,10 +1512,8 @@ await fixture(async ({ pc, phone, call }) => {
       return route.fulfill({ json: status(fields.project, false) })
     })
     await page.reload()
-    await page
-      .locator(local ? '.main-nav' : '.mobile-nav')
-      .getByText(local ? '远程控制' : '控制', { exact: true })
-      .click()
+    if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+    else await page.locator('.mobile-nav .command-nav').click()
     if (local) await button(page, '全项目任务台').click()
     await page.locator('.hb-card').first().waitFor()
   }
@@ -1691,6 +1699,7 @@ await fixture(async ({ pc, phone, call }) => {
       until: now + 7200000,
       channel: 'sample',
       rev: 'inbox-' + revision,
+      receipts: undefined,
       inbox,
       devices: local ? baseline.devices : [],
       device: '',
@@ -1833,7 +1842,6 @@ await fixture(async ({ pc, phone, call }) => {
       return send(details(local, fields.project, []))
     })
     await page.reload()
-    // A non-empty counter is part of the mobile button's accessible text.
     if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
     else await page.locator('.mobile-nav .command-nav').click()
     await button(page, '审批与待办').click()
@@ -1967,5 +1975,252 @@ await fixture(async ({ pc, phone, call }) => {
   await Promise.all([mobile, pc].map((page) => page.unrouteAll({ behavior: 'wait' })))
   console.log(
     '✓ inbox approval, answer, terminal approval-only, stale review, lost delivery, keyboard, reconnect and 320–1440 px layouts',
+  )
+}, 'control')
+
+// Synthetic receipts. A lost response must only cause reads, never replay.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const project = board.projects.find((p) => p.name === '星图工作室').id
+  const other = board.projects.find((p) => p.name === '潮汐观测站').id
+  const task = board.tasks.find((t) => t.project === project && t.state === 'running').id
+  const baseline = await call('control/status', { project })
+  const now = Date.now()
+  const row = (id, op, state, age = 0) => ({
+    op,
+    id: id.padStart(32, '0'),
+    state,
+    task,
+    created: now - age * 60000,
+    updated: now - age * 60000 + 2300,
+  })
+  const history = [
+    row('c9124f1a', 'desktop/steer', 'confirmed', 1),
+    row('6e104c25', 'desktop/decide', 'received', 3),
+    row('8fe21ab0', 'desktop/locate', 'pending', 5),
+    row('334916bc', 'desktop/restore', 'uncertain', 8),
+    row('6a34dbe2', 'desktop/reveal', 'failed', 10),
+  ]
+  let channel = 'demo-session'
+  let records = history
+  let inbox = []
+  let offline = false
+  let legacy = false
+  let revision = 1
+  let writes = []
+  let reads = 0
+  function details(local, id) {
+    const current = id === project
+    const pending = current && inbox.length > 0
+    return {
+      ...baseline,
+      project: id,
+      local,
+      enabled: true,
+      resumed: false,
+      devices: local ? baseline.devices : [],
+      channel,
+      serverTime: Date.now(),
+      until: now + 7200000,
+      rev: 'demo-receipts-' + revision,
+      rights: ['execute', 'interrupt', 'approve'],
+      inbox: current ? inbox : [],
+      receipts: legacy ? undefined : current ? (local ? history : records) : [],
+      jobs: pending
+        ? [
+            {
+              id: 'job-review',
+              question: {
+                id: 'ask-sample',
+                kind: 'input',
+                title: '确认标注层级',
+                detail: '优先保留哪一部分标注？',
+                options: ['星座名称', '辅助线'],
+              },
+              mobile: true,
+              title: '优化星图标注',
+              state: 'waiting',
+              task,
+              mode: 'new',
+            },
+          ]
+        : [],
+      desktop:
+        current && !pending
+          ? {
+              state: 'ready',
+              task,
+              token: 'turn-ref',
+              mobile: true,
+              selectable: true,
+              supported: true,
+              condition: 'locked',
+              lockReady: true,
+              lockAccess: true,
+              capabilities: ['steer', 'suspend'],
+            }
+          : null,
+    }
+  }
+  async function setup(page, local) {
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request()
+      const op = req.url().split('/api/control/')[1]
+      const fields = req.postDataJSON()
+      const send = (json) => route.fulfill({ json })
+      if (op === 'summary')
+        return send({
+          projects: [{ project, enabled: true, waiting: 0, queued: 0, running: 1, rev: String(revision) }],
+          hub: true,
+          inbox: { answer: inbox.length, approve: 0, join: 0 },
+        })
+      if (op === 'hub')
+        return send({
+          local,
+          inbox,
+          projects: [
+            { project, mode: 'temporary', rights: [], tasks: [], until: now + 60000, reason: '', ticket: '' },
+          ],
+          activeProject: project,
+          activeTask: task,
+          devices: [],
+          setup: '',
+          free: 0,
+        })
+      if (op === 'status') {
+        reads++
+        assert.equal(fields.track, undefined)
+        if (offline && !local) return route.abort()
+        return send(details(local, fields.project))
+      }
+      writes.push({ op, fields })
+      revision++
+      if (op === 'desktop/steer' && !legacy) offline = true
+      if (op === 'respond') inbox = []
+      return legacy ? send(details(local, fields.project)) : route.abort()
+    })
+    await page.reload()
+    if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+    else await page.locator('.mobile-nav .command-nav').click()
+    if (!local) await page.getByLabel('切换控制项目').selectOption(project)
+    await button(page, '操作回执').click()
+    await page.locator('.rc-row').first().waitFor()
+  }
+  await setup(pc, true)
+  await setup(mobile, false)
+  await check(pc, 'receiptwide220')
+  await mobile.setViewportSize({ width: 390, height: 935 })
+  await check(mobile, 'receiptphone220')
+  const rows = mobile.locator('.rc-row')
+  assert.equal(await rows.count(), 5)
+  for (const name of ['未送达', '已收到', '核对中', '未核实', '已核实']) {
+    await button(mobile, name).click()
+    assert.equal(await rows.count(), 1)
+  }
+  await rows.first().locator('.rc-view').click()
+  await mobile.getByText(/已核实追加指令送达/).waitFor()
+  await mobile.locator('.theme-btn').click()
+  await mobile.setViewportSize({ width: 390, height: 844 })
+  await check(mobile, 'receiptconfirm220')
+  await button(mobile, '全部').click()
+  for (const width of [320, 360, 430, 768, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await button(mobile, '返回').click()
+  await mobile.locator('.theme-btn').click()
+  assert.equal(writes.length, 0)
+  const send = async () => {
+    await button(mobile, '追加指令').click()
+    await mobile.getByLabel('桌面指令').fill('核对星图标题间距与星座标注。')
+    await button(mobile, '预览指令').click()
+    await button(mobile, '确认追加').click()
+  }
+  await send()
+  const marker = (state) => mobile.locator('.rc-recheck[data-state=' + state + ']')
+  await marker('offline').waitFor()
+  const track = writes[0].fields.track
+  assert.match(track, /^[0-9a-f]{32}$/)
+  assert.notEqual(track, writes[0].fields.nonce)
+  const code = track.slice(-8).toUpperCase()
+  await marker('offline')
+    .getByText('#' + code)
+    .waitFor()
+  await check(mobile, 'receiptoffline220')
+  const recheck = async () => {
+    revision++
+    await button(mobile, '重新核对').click()
+  }
+  const before = reads
+  await recheck()
+  await mobile.locator('.rc-recheck').waitFor()
+  offline = false
+  records = [
+    row(track, 'desktop/locate', 'confirmed'),
+    row('f'.repeat(24) + track.slice(-8), 'desktop/steer', 'confirmed'),
+  ]
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await marker('unknown').waitFor()
+  assert.ok(reads > before)
+  assert.equal(writes.length, 1)
+  await check(mobile, 'receiptunknown220')
+  await mobile.getByLabel('切换控制项目').selectOption(other)
+  await mobile.locator('.rc-recheck').waitFor({ state: 'detached' })
+  await mobile.getByLabel('切换控制项目').selectOption(project)
+  await marker('unknown').waitFor()
+  records = [row(track, 'desktop/steer', 'pending')]
+  await recheck()
+  await marker('pending').waitFor()
+  records = [row(track, 'desktop/steer', 'confirmed')]
+  await recheck()
+  await marker('confirmed')
+    .getByText('#' + code)
+    .waitFor()
+  await check(mobile, 'receiptrecheck220')
+  assert.equal(writes.length, 1)
+  await button(mobile, '操作回执').click()
+  await marker('confirmed').waitFor()
+  channel = 'changed-session'
+  await recheck()
+  await mobile.getByText(/原授权已结束/).waitFor()
+  assert.equal(await mobile.locator('.rc-recheck').count(), 0)
+  await button(mobile, '返回').click()
+  inbox = [
+    { project, id: 'demo-entry', action: 'answer', kind: 'input', source: 'control', task, created: now },
+  ]
+  await button(mobile, '审批与待办').click()
+  await mobile.locator('.ib-view').click()
+  await button(mobile, '星座名称').click()
+  await button(mobile, '预览答复').click()
+  await button(mobile, '确认答复').click()
+  await marker('unknown').waitFor()
+  const answer = writes[1].fields.track
+  assert.match(answer, /^[0-9a-f]{32}$/)
+  assert.notEqual(answer, writes[1].fields.nonce)
+  assert.notEqual(answer, track)
+  assert.equal(writes[1].fields.request, 'ask-sample')
+  records = [row(answer, 'respond', 'received')]
+  await recheck()
+  await marker('received').waitFor()
+  await button(mobile, '操作回执').click()
+  await mobile.locator('.rc-row[data-state=received]').waitFor()
+  await button(mobile, '返回').click()
+  await marker('received').waitFor()
+  await button(mobile, '返回待办').click()
+  await button(mobile, '返回控制').click()
+  await button(mobile, '收起核对提示').click()
+  legacy = true
+  await button(mobile, '同步控制状态').click()
+  await button(mobile, '操作回执').waitFor({ state: 'detached' })
+  await send()
+  await button(mobile, '追加指令').waitFor()
+  assert.equal(writes[2].fields.track, undefined)
+  assert.equal(writes.length, 3)
+  const saved = await mobile.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  for (const value of [track, answer, '核对星图标题间距与星座标注。']) assert.ok(!saved.includes(value))
+  await Promise.all([mobile, pc].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ scoped receipts, desktop and inbox disconnect, read-only recheck, operation and channel mismatch, legacy, filters and 320–1440 px',
   )
 }, 'control')

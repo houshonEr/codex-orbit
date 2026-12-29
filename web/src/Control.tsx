@@ -76,6 +76,7 @@ import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
 import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
+import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 
 export type { ControlSeed } from './controlState'
 
@@ -243,6 +244,12 @@ function InboxDetail({
       return ok
     },
   }
+  if (control.ledger !== undefined && project)
+    return (
+      <div className="content subpage ct-page">
+        <ReceiptDesk gate={control} project={project} board={board} />
+      </div>
+    )
   return (
     <div className="content subpage ct-page ib-detail">
       <div className="ct-between">
@@ -250,51 +257,55 @@ function InboxDetail({
           <ArrowLeft size={15} />
           返回待办
         </button>
+        {project && <ReceiptEntry gate={control} />}
         <button className="icon-btn" aria-label="重新核对待办" disabled={busy} onClick={read}>
           <RotateCw size={17} />
         </button>
       </div>
-      <section className="ct-panel ib-paper">
-        <div className="ct-between">
-          {project && (
-            <span className="ct-route">
-              <ProjectMark project={project} />
-              <b>{project.name}</b>
+      {project && <Recheck gate={control} project={project} />}
+      {!control.delivery && (
+        <section className="ct-panel ib-paper">
+          <div className="ct-between">
+            {project && (
+              <span className="ct-route">
+                <ProjectMark project={project} />
+                <b>{project.name}</b>
+              </span>
+            )}
+            <span className="ct-note">
+              {inboxSources[item.source]}
+              {item.created > 0 && ' · ' + when(item.created)}
             </span>
+          </div>
+          <h1>{item.action === 'join' ? '需先接入' : item.action === 'answer' ? '答复问题' : '核对审批'}</h1>
+          {task && (
+            <p className="ct-note">
+              第 {task.number} 轮 · {task.title}
+            </p>
           )}
-          <span className="ct-note">
-            {inboxSources[item.source]}
-            {item.created > 0 && ' · ' + when(item.created)}
-          </span>
-        </div>
-        <h1>{item.action === 'join' ? '需先接入' : item.action === 'answer' ? '答复问题' : '核对审批'}</h1>
-        {task && (
-          <p className="ct-note">
-            第 {task.number} 轮 · {task.title}
-          </p>
-        )}
-        {error && (
-          <p className="ct-alert" role="alert">
-            {error}
-          </p>
-        )}
-        {result ? (
-          <p className="ct-receipt" role="status">
-            <CircleCheck size={17} />
-            {result}
-          </p>
-        ) : offline ? (
-          <p role="alert" className="ct-alert">
-            {offline} 将重新核对原请求。
-          </p>
-        ) : !gate ? (
-          <Spinner label="正在核对原请求" />
-        ) : !valid || expired || !project ? (
-          <InboxStale />
-        ) : (
-          <InboxAction item={item} gate={gate} task={task} project={project} actions={actions} />
-        )}
-      </section>
+          {error && (
+            <p className="ct-alert" role="alert">
+              {error}
+            </p>
+          )}
+          {result ? (
+            <p className="ct-receipt" role="status">
+              <CircleCheck size={17} />
+              {result}
+            </p>
+          ) : offline ? (
+            <p role="alert" className="ct-alert">
+              {offline} 将重新核对原请求。
+            </p>
+          ) : !gate ? (
+            <Spinner label="正在核对原请求" />
+          ) : !valid || expired || !project ? (
+            <InboxStale />
+          ) : (
+            <InboxAction item={item} gate={gate} task={task} project={project} actions={actions} />
+          )}
+        </section>
+      )}
     </div>
   )
 }
@@ -487,6 +498,32 @@ function ControlProject(props: Current) {
     !props.seed.suggested || !!route?.projects.some((p) => p.trusted && p.project === project.id)
   const control = useControl(project.id, local, onChange, refresh, selected, props.received)
   const { status, offline, read } = control
+  if (control.ledger !== undefined)
+    return <ReceiptDesk gate={control} project={project} board={props.board} />
+  if (!status && control.delivery)
+    return (
+      <div className="ct-stack rc-lost">
+        <header className="ct-hero">
+          <div>
+            <span className="eyebrow">
+              <span className="strokes" /> DELIVERY LOG
+            </span>
+            <h1>断线核对</h1>
+          </div>
+          <OrbitPlate />
+          <ReceiptEntry gate={control} />
+        </header>
+        <Recheck gate={control} project={project} />
+        <section className="ct-panel">
+          <h2>
+            <Radio size={17} />
+            等候原连接恢复
+          </h2>
+          <p>保持此页打开。电脑恢复连接后，会用原操作编号查询当前项目的回执。</p>
+          <p className="ct-note">如果长时间未连接，请确认电脑处于唤醒状态、星轨仍在运行，且网络可用。</p>
+        </section>
+      </div>
+    )
   if (!status)
     return offline ? (
       <Empty icon={Radio} title="暂时无法连接任务控制" text={offline}>
@@ -614,6 +651,7 @@ function Console({
       </header>
       <div className="ct-toolbar">
         {route?.inbox !== undefined && <InboxEntry count={route.inbox} show={showInbox} busy={busy} />}
+        <ReceiptEntry gate={gate} />
         {dashboard && (
           <button className="secondary hb-back" disabled={busy} onClick={dashboard}>
             <LayoutGrid size={15} />
@@ -679,6 +717,7 @@ function Console({
           </div>
         )}
       </div>
+      <Recheck gate={gate} project={project} />
       {!permitted && (canPick(gate) || status.pick?.phase) ? (
         <div className="ct-grid pk-grid">
           <div className="ct-stack">

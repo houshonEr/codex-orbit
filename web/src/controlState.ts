@@ -180,7 +180,35 @@ export function matchesInbox(item: InboxItem, status: Status) {
     )
   )
 }
+export const receiptActions = {
+  send: '提交任务',
+  attach: '接入共享终端',
+  recover: '恢复任务',
+  steer: '追加指令',
+  interrupt: '中断轮次',
+  suspend: '暂停任务',
+  respond: '处理审批或答复',
+  'desktop/steer': '桌面追加指令',
+  'desktop/suspend': '暂停桌面任务',
+  'desktop/recover': '恢复桌面任务',
+  'desktop/decide': '桌面审批',
+  'desktop/join': '接入后台',
+  'desktop/branch': '创建后台分支',
+  'desktop/handoff': '转到后台',
+  'desktop/reveal': '唤起并核对',
+  'desktop/locate': '定位原对话',
+  'desktop/restore': '还原窗口',
+}
+export type Receipt = {
+  id: string
+  op: keyof typeof receiptActions
+  task: string
+  state: 'received' | 'pending' | 'confirmed' | 'uncertain' | 'failed'
+  created: number
+  updated: number
+}
 export type Status = {
+  receipts?: Receipt[]
   inbox?: InboxItem[]
   pick?: TaskPick | null
   auto?: AutoAccess | null
@@ -227,8 +255,12 @@ function nonce() {
 // Hold only a delivery reference in this tab. A connection loss must never
 // replay a job, an approval or a queue change, even if no response arrived.
 let awaiting: { scope: string; channel: string; id: string; expires: number } | undefined
+type LostReceipt = Pick<Receipt, 'op' | 'id'> & { channel: string; expires: number; item?: string }
+// Keep only opaque correlation references in tab memory, never operation payloads.
+const lost = new Map<string, LostReceipt>()
 window.addEventListener('pagehide', () => {
   awaiting = undefined
+  lost.clear()
 })
 export function useControl(
   project: string,
@@ -240,7 +272,11 @@ export function useControl(
   item?: InboxItem,
 ) {
   const { api, view } = useFeed()
-  const scope = view + ':' + project
+  const scope = JSON.stringify([view, local, project])
+  const [reference, remember] = useState(() => lost.get(scope))
+  const [ledger, inspectReceipts] = useState<string>()
+  const [checkedAt, checked] = useState(0)
+  const [checking, checkingNow] = useState(false)
   const [status, accept] = useState<Status | undefined>(received)
   const [busy, lock] = useState(false)
   const [notice, tell] = useState('')
@@ -296,6 +332,17 @@ export function useControl(
       previous.current = data
       accept(data)
       disconnect('')
+      const ref = lost.get(scope)
+      if (
+        ref &&
+        (ref.expires <= Date.now() ||
+          ref.channel !== data.channel ||
+          (!local && (!data.enabled || data.until <= data.serverTime)) ||
+          !Array.isArray(data.receipts))
+      ) {
+        lost.delete(scope)
+        remember(undefined)
+      }
       if (awaiting?.scope === scope) {
         if (data.channel !== awaiting.channel || awaiting.expires < Date.now()) awaiting = undefined
         else if (data.jobs.some((j) => j.id === awaiting?.id)) {
@@ -340,17 +387,23 @@ export function useControl(
         clock.current = result.serverTime - Date.now()
         tick(result.serverTime)
       } else acceptStatus(result)
+      checked(result.serverTime)
     } catch (e) {
       if (seq === version.current) {
+        if (e instanceof HttpError && [401, 403].includes(e.status)) {
+          lost.delete(scope)
+          remember(undefined)
+        }
         previous.current = undefined
         accept(undefined)
         disconnect(e instanceof HttpError ? e.message : '电脑暂时离线，自动重连中。')
       }
     } finally {
       reads.current = false
+      if (visit === foreground.current) checkingNow(false)
       if (seq === version.current && visit !== foreground.current && !document.hidden) void read()
     }
-  }, [api, project, acceptStatus])
+  }, [api, project, acceptStatus, scope])
   useEffect(() => {
     void read()
     const timer = window.setInterval(() => tick(Date.now() + clock.current), 1000)
@@ -384,6 +437,33 @@ export function useControl(
 
   const enabled = !!status?.enabled && time < status.until
   const can = (right: Right) => !!status && (local || (enabled && status.rights.includes(right)))
+  const permittedReceipts = !!status && Array.isArray(status.receipts) && (local || enabled)
+  const receipts = permittedReceipts ? status?.receipts : undefined
+  const resolved = reference && receipts?.find((r) => r.id === reference.id && r.op === reference.op)
+  const delivery =
+    reference &&
+    lost.get(scope) === reference &&
+    reference.expires > Date.now() &&
+    (!status || (permittedReceipts && status.channel === reference.channel)) &&
+    (!item || reference.item === item.id)
+      ? {
+          ...reference,
+          receipt: resolved,
+          state: !status ? ('offline' as const) : (resolved?.state ?? ('unknown' as const)),
+        }
+      : undefined
+  const recheck = () => {
+    if (writes.current || document.hidden) return
+    checkingNow(true)
+    fresh.current = false
+    if (reads.current) foreground.current++
+    else void read()
+  }
+  const receiptsPage = (open: boolean) => {
+    inspectReceipts(open ? (status?.channel ?? delivery?.channel) : undefined)
+    window.scrollTo(0, 0)
+    if (open) recheck()
+  }
 
   // Only this mounted project page can return. A ticket never carries user
   // input, desktop tokens or a command; the host rechecks the exact step.
@@ -393,6 +473,8 @@ export function useControl(
     if (
       local ||
       !selected ||
+      ledger !== undefined ||
+      delivery ||
       !status ||
       status !== previous.current ||
       status.pick?.phase ||
@@ -459,10 +541,25 @@ export function useControl(
         }
       }
     })()
-  }, [api, selected, busy, local, status, time, enabled, autoFailure, error, project, acceptStatus, read])
+  }, [
+    api,
+    selected,
+    busy,
+    local,
+    status,
+    time,
+    enabled,
+    autoFailure,
+    error,
+    project,
+    acceptStatus,
+    read,
+    ledger,
+    delivery,
+  ])
 
   async function request(op: string, fields: object, hint: string, receipt?: string) {
-    if (writes.current || !status) return
+    if (writes.current || !status || ledger !== undefined) return
     if (
       item &&
       (!fresh.current ||
@@ -535,7 +632,9 @@ export function useControl(
     lock(true)
     fail('')
     tell('')
-    if (receipt) awaiting = { scope, channel: status.channel, id: receipt, expires: Date.now() + 600000 }
+    const track = Array.isArray(status.receipts) && Object.hasOwn(receiptActions, op) ? nonce() : ''
+    if (receipt && !track)
+      awaiting = { scope, channel: status.channel, id: receipt, expires: Date.now() + 600000 }
     try {
       const admin = op === 'enable' || op === 'disable'
       const data = await api<Status | Preview>(
@@ -545,6 +644,7 @@ export function useControl(
           ...(!admin && !resume && !pickingTask && { channel: status.channel }),
           ...(!admin && !pickingTask && op !== 'preview' && op !== 'send' && { nonce: nonce() }),
           ...fields,
+          ...(track && { track }),
         },
         AbortSignal.timeout(25000),
       )
@@ -574,13 +674,24 @@ export function useControl(
         previous.current = undefined
         accept(undefined)
         disconnect(e instanceof HttpError ? e.message : '连接中断，正在检查电脑上的最新记录。')
-        fail(
-          pickingTask
-            ? e instanceof HttpError && e.status === 409
-              ? '接管目标或授权已变化，请重新选择任务。'
-              : '未收到接管回执，请核对当前任务。系统不会自动重发。'
-            : '未收到回执，请核对最新记录。系统不会自动重发。',
-        )
+        if (track) {
+          const ref: LostReceipt = {
+            id: track,
+            op: op as Receipt['op'],
+            channel: status.channel,
+            item: item?.id,
+            expires: Date.now() + Math.min(1800000, local ? Infinity : status.until - time),
+          }
+          lost.set(scope, ref)
+          remember(ref)
+        } else
+          fail(
+            pickingTask
+              ? e instanceof HttpError && e.status === 409
+                ? '接管目标或授权已变化，请重新选择任务。'
+                : '未收到接管回执，请核对当前任务。系统不会自动重发。'
+              : '未收到回执，请核对最新记录。系统不会自动重发。',
+          )
         window.setTimeout(() => {
           if (seq === version.current) void read()
         }, 150)
@@ -593,6 +704,17 @@ export function useControl(
   }
   return {
     status,
+    receipts,
+    ledger,
+    checkedAt,
+    checking,
+    receiptsPage,
+    recheck,
+    delivery,
+    dismissDelivery: () => {
+      lost.delete(scope)
+      remember(undefined)
+    },
     desktop: status?.desktop?.state !== 'off' ? status?.desktop : undefined,
     enabled,
     busy,

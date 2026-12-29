@@ -22,6 +22,7 @@ from .desktop_pick import Picker
 from .inbox import project_inbox
 from .live import HOST_ERRORS, LOCAL, OPERATIONS, Links
 from .media import key
+from .receipts import WINDOW, Deliveries, reference
 from .relay import MESSAGES as RELAY_MESSAGES
 from .relay import content, ms
 from .remote import Grant, RemoteDenied
@@ -228,6 +229,7 @@ class Control:
         self.checkpoints = {}
         self.drafts: dict[str, Draft] = {}
         self.receipts: dict[tuple[str, str], str] = {}
+        self.deliveries = Deliveries()
         self.active: dict[str, Job] = {}
         self.queue: list[Job] = []
         self.paused: set[str] = set()
@@ -289,6 +291,7 @@ class Control:
         self.links.allowed = None
         self._log(lease.project, "结束手机控制")
         self.receipts = {k: v for k, v in self.receipts.items() if k[0] != lease.channel}
+        self.deliveries.clear(lease.channel)
         self.drafts = {k: d for k, d in self.drafts.items() if d.lease is not lease}
         for job in self.queue.copy():
             if job.lease is lease:
@@ -429,6 +432,7 @@ class Control:
                 self._revoke(job)
             self.drafts.clear()
             self.receipts.clear()
+            self.deliveries.clear()
             self.paused.clear()
             self.queue.clear()
             self.log.clear()
@@ -451,6 +455,7 @@ class Control:
             and not self._same_root(lease, scope, view)
         ):
             self._disable()
+        self.deliveries.prune(allowed)
         if allowed is not None:
             self.paused.intersection_update(allowed)
         self.drafts = {
@@ -512,6 +517,7 @@ class Control:
         job.engine = None
         if job.session != self.channel:
             return
+        self.deliveries.observe(job, "end", {"state": state})
         if job.revoked and job.item["mode"] == "attach":
             self._log(job.project, "已断开接入，原任务请在电脑核对")
             if any(j.project == job.project for j in self.queue):
@@ -541,6 +547,7 @@ class Control:
     def _event(self, job, kind, data):
         if job.revoked or job.item["state"] == "stopping":
             return
+        self.deliveries.observe(job, kind, data)
         # A handoff can fail while the original desktop still owns the writer.
         # Keep the binding only until thread creation/resume, before turn/start.
         if job.joining and (kind == "running" or kind == "thread" and job.item["mode"] != "attach"):
@@ -759,6 +766,7 @@ class Control:
             jobs=jobs,
             log=log,
         )
+        result["receipts"] = self.deliveries.for_project(project, result["channel"])
         result["inbox"] = project_inbox(
             self, project, grant, lease, view, desktop=result["desktop"], live=result["live"]
         )
@@ -913,6 +921,7 @@ class Control:
         job = Job(spec, lease, item, self.channel)
         self.queue.append(job)
         self._log(pid, "加入队列" if draft.queue else "提交任务", bool(lease))
+        return job
 
     def _queued_action(self, op, fields, mobile):
         project = fields["project"]
@@ -1073,6 +1082,7 @@ class Control:
             or not self._valid(job.spec, job.lease)
         ):
             raise CodexError("stale")
+        match = ""
         if op in ("interrupt", "suspend"):
             if op == "suspend" and (
                 not job.item.get("point") or job.item["state"] not in ("running", "waiting")
@@ -1087,7 +1097,7 @@ class Control:
         elif op == "steer":
             if job.item["state"] != "running" or job.answering:
                 raise CodexError("busy")
-            job.engine.steer(_input(fields["text"]))
+            match = job.engine.steer(_input(fields["text"]))
             label = "请求追加指令"
         else:
             question = job.item["question"]
@@ -1109,22 +1119,26 @@ class Control:
                     raise ValueError("请选择仅允许本次或拒绝。")
                 answer = ""
                 label = "仅允许本次操作" if decision == "accept" else "拒绝本次操作"
-            job.engine.respond(question["id"], decision, answer)
+            match = question["id"]
+            job.engine.respond(match, decision, answer)
             if job.item["question"] is question:
                 job.answering = question["id"]
                 job.set(question=None, state="running", text="已提交决定，正在等待电脑确认。")
         self._log(project, label, mobile)
+        return match
 
-    def _mutate(self, op, fields, scope, view, lease):
+    def _mutate(self, op, fields, scope, view, lease, track=""):
         # A retry of the same send or approval returns the latest status, never a second action.
         token = fields["ticket"] if op == "send" else fields["nonce"].lower()
         receipt = (fields["channel"], key("send" if op == "send" else "action", token))
-        signature = key(op, json.dumps(fields, sort_keys=True))
+        signature = key(op, json.dumps(fields, sort_keys=True), track)
         previous = self.receipts.get(receipt)
         if previous:
             if signature != previous:
                 raise ValueError("该操作编号已用于另一项请求，请核对最新记录。")
             return
+        delivery = self.deliveries.prepare(op, fields, track)
+        job, match = None, ""
         if op == "trust/auto":
             self.auto.configure(fields, scope, view)
         elif op == "trust/save":
@@ -1185,12 +1199,21 @@ class Control:
         elif op in ("attach", "recover"):
             self._connect(op, fields, scope, view, lease)
         elif op == "send":
-            self._send(fields, scope, view, lease)
+            job = self._send(fields, scope, view, lease)
         elif op in ("pause", "cancel", "move"):
             self._queued_action(op, fields, bool(lease))
         else:
-            self._live_action(op, fields, bool(lease))
+            match = self._live_action(op, fields, bool(lease))
         self.receipts[receipt] = signature
+        # Workers obtain this same lock before publishing results. Bind the reference
+        # before draining the queue so even immediate start failures are observed.
+        if delivery:
+            if op in WINDOW:
+                self.deliveries.submitted(delivery, window=self.desktop.bound(fields["project"]))
+            else:
+                self.deliveries.submitted(
+                    delivery, job=job or self.active.get(fields["project"]), match=match
+                )
         if op == "send" or op == "pause" and not fields["paused"]:
             self._drain(scope, view, fields["project"])
 
@@ -1200,6 +1223,7 @@ class Control:
         known = fields.pop("known", "") if op == "status" else ""
         if not isinstance(known, str) or len(known) > 64:
             raise ValueError("请检查控制页版本。")
+        track = reference(op, fields)
         _check_fields(op, fields)
         with self.lock:
             self._authenticate(op, fields, scope, view, grant, current)
@@ -1269,5 +1293,5 @@ class Control:
             elif op == "preview":
                 return self._preview(spec, lease, fields["queue"])
             elif op != "status":
-                self._mutate(op, fields, scope, view, lease)
+                self._mutate(op, fields, scope, view, lease, track)
             return self._status(project, grant, [] if grant else self.devices, known, view, scope)
