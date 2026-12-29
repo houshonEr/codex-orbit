@@ -18,6 +18,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from . import VERSION, report_pdf, reports
 from .accounts import Accounts
 from .archive import StoredPhoto
+from .assistant import assistant, change_issue
 from .board import Board, encode_json
 from .codex import CodexError
 from .media import MAX_BYTES, project_file
@@ -436,9 +437,18 @@ class Handler(BaseHTTPRequestHandler):
         return self.error("此设备未获授权或已断开。请在电脑上检查外出访问设置。", 403)
 
     def _report(self, snapshot, project, query, current):
-        options = dict(parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=5))
-        if set(options) != {"view", "format", "range", "images", "files"}:
+        fields = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=6)
+        options = dict(fields)
+        if len(options) != len(fields) or set(options) - {"issues"} != {
+            "view",
+            "format",
+            "range",
+            "images",
+            "files",
+        }:
             return self.error("报告选项不完整。")
+        if options.get("issues", "1") not in ("0", "1"):
+            return self.error("请选择是否附上问题。")
         if options["view"] != snapshot.manifest.get("view", "") or snapshot.manifest.get("warning"):
             return self.error("请重新同步任务。", 409)
         fmt = options["format"]
@@ -451,6 +461,7 @@ class Handler(BaseHTTPRequestHandler):
                 options["range"],
                 images=options["images"] == "1",
                 files=options["files"] == "1",
+                issues=options.get("issues", "1") == "1",
             )
             if fmt == "zip":
                 return self._export_archive(snapshot, current, report)
@@ -528,6 +539,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/archive/import",
                 "/api/archive/watch",
                 "/api/project/edit",
+                "/api/project/issue",
             )
         )
         if post and path != "/api/search" and not manage:
@@ -571,11 +583,18 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("X-Orbit-View") != scope.stamp:
                 return self.error("请刷新后再操作。", 409)
             with app.board.lock:
+                if path == "/api/project/issue" and current():
+                    # Re-read decisions after other writers release the lock.
+                    snapshot = app.board.account(scope)
                 if not current() or not app.board.archive or snapshot.manifest.get("warning"):
                     return self.error("资料已变化，请刷新重试。", 409)
                 try:
                     if path == "/api/project/edit":
                         result = app.board.profiles.change(snapshot, body)
+                    elif path == "/api/project/issue":
+                        if not app.board.profiles or snapshot.manifest.get("profileWarning"):
+                            return self.error("项目资料不可用，请稍后再试。", 409)
+                        result = change_issue(app.board.profiles, snapshot, body)
                     else:
                         result = app.board.archive.change(snapshot, path.rsplit("/", 1)[1], body)
                 except ValueError as exc:
@@ -588,16 +607,32 @@ class Handler(BaseHTTPRequestHandler):
         report = re.fullmatch(r"/api/project/([a-f0-9]{24}|unassigned)/report", path)
         if report:
             return self._report(snapshot, report[1], query, current)
-        project = re.fullmatch(r"/api/project/([a-f0-9]{24}|unassigned)/files", path)
+        project = re.fullmatch(r"/api/project/([a-f0-9]{24}|unassigned)/(files|assistant)", path)
         if project:
             if not any(p["id"] == project[1] for p in snapshot.manifest["projects"]):
                 return self.error("找不到这个项目。", 404)
-            entries = [
-                {"task": d["id"], "changes": d["changes"]}
-                for d in snapshot.details.values()
-                if d["project"] == project[1] and d["changes"]
-            ]
-            content = encode_json({"entries": entries})
+            if project[2] == "assistant":
+                if snapshot.manifest.get("warning"):
+                    return self.error("资料暂不可用，请重新同步。", 409)
+                options = dict(
+                    parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+                )
+                if set(options) - {"range"} or options.get("range", "7") not in (
+                    "1",
+                    "7",
+                    "30",
+                    "all",
+                    "milestones",
+                ):
+                    return self.error("请选择有效的时间范围。")
+                content = encode_json(assistant(snapshot, project[1], options.get("range", "7")))
+            else:
+                entries = [
+                    {"task": d["id"], "changes": d["changes"]}
+                    for d in snapshot.details.values()
+                    if d["project"] == project[1] and d["changes"]
+                ]
+                content = encode_json({"entries": entries})
             if not current():
                 return self.error("访问权限已变化。", 401)
             if len(content) > 1200 and accepts_gzip(self.headers.get("Accept-Encoding", "")):

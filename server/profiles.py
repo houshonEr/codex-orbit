@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from .media import key
 
 if TYPE_CHECKING:
     from .board import Snapshot
@@ -47,6 +50,11 @@ class Profiles:
                     project TEXT NOT NULL, task TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL,
                     PRIMARY KEY(project,task)
                 );
+                CREATE TABLE IF NOT EXISTS issues(
+                    project TEXT NOT NULL, id TEXT NOT NULL, task TEXT NOT NULL,
+                    text TEXT NOT NULL, resolved INTEGER NOT NULL, updated INTEGER NOT NULL,
+                    PRIMARY KEY(project,id)
+                );
             """)
             yield db
 
@@ -62,6 +70,7 @@ class Profiles:
             known = {p["id"] for p in view.manifest["projects"]}
             visible = covers(view)
             profiles = {}
+            issues = {}
             with self.connect() as db:
                 for r in db.execute("SELECT * FROM projects"):
                     pid = r["id"]
@@ -80,10 +89,21 @@ class Profiles:
                     if task and task["project"] == pid and pid in known:
                         data = profiles.setdefault(pid, dict(DEFAULTS, milestones=[]))
                         data["milestones"].append({k: item[k] for k in ("task", "note", "created")})
-            projects = [
-                dict(p, profile=profiles[p["id"]]) if p["id"] in profiles else p
-                for p in view.manifest["projects"]
-            ]
+                for row in db.execute("SELECT * FROM issues ORDER BY project,id"):
+                    pid, tid = row["project"], row["task"]
+                    if pid not in known or tid and view.details.get(tid, {}).get("project") != pid:
+                        continue
+                    issues.setdefault(pid, {})[row["id"]] = dict(row)
+            projects = []
+            for p in view.manifest["projects"]:
+                pid = p["id"]
+                project = dict(p)
+                if pid in profiles:
+                    project["profile"] = profiles[pid]
+                if pid in issues:
+                    # Only a revision belongs on cards. Serve notes on demand in the current account.
+                    project["issueRev"] = key(json.dumps(issues[pid], ensure_ascii=False))
+                projects.append(project)
             result = Snapshot(
                 dict(view.manifest, projects=projects),
                 view.details,
@@ -91,6 +111,7 @@ class Profiles:
                 view.index,
                 view.locations,
                 roots=view.roots,
+                issues=issues,
             )
             self.last = view, stamp, result
             return result

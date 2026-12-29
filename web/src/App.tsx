@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bell,
   Bookmark,
@@ -50,9 +50,23 @@ import { useFeed } from './feed'
 import { readBoard, type BoardVersion } from './boardSync'
 import { RecapBanner, Updates, useUpdates } from './Updates'
 import { ThemeButton } from './Theme'
-import { ReportDialog } from './Report'
 import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import DetailPanel from './Detail'
+
+const ReportDialog = lazy(() =>
+  import('./Report').catch(() => ({
+    default: ({ close }: { close: () => void }) => (
+      <Modal label="暂时无法打开报告" className="popup" close={close}>
+        <div className="popup-body">
+          <p>暂时无法加载报告工具。请检查连接并刷新页面。</p>
+          <button className="secondary" onClick={close}>
+            关闭
+          </button>
+        </div>
+      </Modal>
+    ),
+  })),
+)
 
 const navigation: [View, string, string, LucideIcon][] = [
   ['home', '任务总览', '总览', LayoutDashboard],
@@ -96,7 +110,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const searchInput = useRef<HTMLInputElement>(null)
   const [archiveFocus, focusImage] = useState('')
   const [archiveProject, focusProject] = useState('')
-  const [reportProject, report] = useState('')
+  const [report, setReport] = useState<{ project: string; range?: string }>()
   const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | 'storage' | ''>(() => {
     if (isMobile) return ''
     return location.hash === '#phone' ? 'phone' : location.hash === '#settings' ? 'settings' : ''
@@ -150,7 +164,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           previous.current = null
           select('')
           setModal('')
-          report('')
+          setReport(undefined)
         }
         if (unauthorized) {
           await refreshInfo()
@@ -284,7 +298,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   }
   const actions: TaskActions = {
     inspect: board.archive ? pickArchive : undefined,
-    report,
+    report: (project, range) => setReport({ project, range }),
     manage:
       editArchive && !!board.archive && !board.warning && !board.profileWarning
         ? async (project, patch) => {
@@ -655,13 +669,16 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           ))}
         </nav>
       </div>
-      {reportProject && board.projects.some((p) => p.id === reportProject) && (
-        <ReportDialog
-          board={board}
-          project={projectFor(board.projects, reportProject)}
-          local={!isMobile}
-          close={() => report('')}
-        />
+      {report && board.projects.some((p) => p.id === report.project) && (
+        <Suspense fallback={<Spinner label="正在打开项目报告" />}>
+          <ReportDialog
+            board={board}
+            project={projectFor(board.projects, report.project)}
+            initialRange={report.range}
+            local={!isMobile}
+            close={() => setReport(undefined)}
+          />
+        </Suspense>
       )}
       {modal === 'news' && (
         <Updates

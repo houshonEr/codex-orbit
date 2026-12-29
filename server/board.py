@@ -37,6 +37,7 @@ class Snapshot:
     locations: dict = field(default_factory=dict)
     owners: dict = field(default_factory=dict, repr=False)
     roots: dict[str, Path] = field(default_factory=dict, repr=False)
+    issues: dict = field(default_factory=dict, repr=False)
     encoded: bytes = field(init=False, repr=False)
     zipped: bytes = field(init=False, repr=False)
     etag: str = field(init=False)

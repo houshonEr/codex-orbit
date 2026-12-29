@@ -4,9 +4,17 @@ export type View = 'home' | 'projects' | 'history' | 'saved' | 'project' | 'arch
 export type Filter = State | 'all'
 export type Layout = 'grid' | 'list'
 export type Tab = 'result' | 'progress' | 'changes' | 'thread'
+export const reportRanges = [
+  ['1', '最近 24 小时'],
+  ['7', '最近 7 天'],
+  ['30', '最近 30 天'],
+  ['all', '全部记录'],
+  ['milestones', '仅里程碑'],
+]
 export interface Project {
   id: string
   name: string
+  issueRev?: string
   profile?: ProjectProfile
 }
 export interface ProjectProfile {
@@ -186,7 +194,7 @@ export interface Info {
 }
 export interface TaskActions {
   manage?: (project: string, patch: ProjectPatch) => Promise<void>
-  report?: (project: string) => void
+  report?: (project: string, range?: string) => void
   inspect?: (photo: string) => void
   unread: Set<string>
   read: (task: Task) => void

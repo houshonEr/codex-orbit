@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import {
   Archive,
   ArrowUpDown,
@@ -16,12 +25,13 @@ import {
   Radio,
   Search,
   SearchX,
+  Sparkles,
   Waypoints,
 } from 'lucide-react'
 import { useFeed } from './feed'
 import { MilestoneDialog, Milestones, ProjectControls } from './ProjectProfile'
 import { ProjectFiles, ProjectGallery } from './ProjectPanels'
-import { Artwork, Empty, ProjectMark, StateBadge } from './ui'
+import { Artwork, Empty, ProjectMark, Spinner, StateBadge } from './ui'
 import {
   fullDate,
   relative,
@@ -34,6 +44,12 @@ import {
   type View,
 } from './model'
 import './projects.css'
+
+const ProjectAssistant = lazy(() =>
+  import('./Assistant').catch(() => ({
+    default: () => <Empty title="暂时无法加载助理" text="请检查连接并刷新页面。" />,
+  })),
+)
 
 interface Common {
   board: Board
@@ -366,6 +382,7 @@ interface DeskProps extends Common {
 
 const tabs = [
   ['tasks', '任务', Waypoints],
+  ['assistant', '助理', Sparkles],
   ['gallery', '成果', Images],
   ['files', '文件', FileDiff],
   ['milestones', '里程碑', Flag],
@@ -518,6 +535,17 @@ export function ProjectDesk({
       </nav>
       {tab === 'tasks' ? (
         children
+      ) : tab === 'assistant' ? (
+        <Suspense fallback={<Spinner label="正在打开助理" />}>
+          <ProjectAssistant
+            key={project.id}
+            project={project}
+            tasks={tasks}
+            actions={actions}
+            images={images}
+            now={now}
+          />
+        </Suspense>
       ) : tab === 'gallery' ? (
         <ProjectGallery tasks={tasks} actions={actions} images={images} openArchive={toArchive} />
       ) : tab === 'files' ? (

@@ -133,6 +133,27 @@ class ProjectTests(unittest.TestCase):
                 self.assertTrue(z.read(im["file"]).startswith(b"\x89PNG"))
                 self.assertNotIn(self.other["title"], im["turn"])
 
+    def test_assistant_http_boundaries_and_export_selection(self):
+        base = self.url + "/assistant"
+        self.assertEqual(self.ok(base)["range"], "7")
+        self.assertEqual(self.request(base + "?range=1&range=all")[0], 400)
+        self.assertEqual(self.request(base + "?range=9")[0], 400)
+        self.assertEqual(self.request("/api/project/" + "0" * 24 + "/assistant")[0], 404)
+        note = "确认图注的字号"
+        body = dict(project=self.pid, op="add", text=note, task=self.tid)
+        self.assertEqual(self.request("/api/project/issue", data=body)[0], 409)
+        self.ok("/api/project/issue", headers=self.header, data=body)
+        phone = dict(phone=True, token=self.login_phone(), headers=self.header)
+        self.assertIn(note, str(self.ok(base + "?range=1", **phone)["issues"]))
+        self.assertNotIn(note, str(self.ok("/api/computer" + base[4:])))
+        self.assertEqual(self.request("/api/project/issue", data=body, **phone)[0], 404)
+        report = self.report("md", images=0)
+        self.assertIn(note, self.ok(report + "&issues=1", **phone).decode())
+        self.assertNotIn(note, self.ok(report + "&issues=0", **phone).decode())
+        self.assertEqual(self.request(report + "&issues=2")[0], 400)
+        self.env.change("bob")
+        self.assertNotEqual(self.request(base, headers=self.header)[0], 200)
+
     @unittest.skipUnless(os.name == "nt", "uses Windows CJK fonts")
     def test_pdf_includes_no_local_path_and_has_multiple_pages(self):
         data = self.ok(self.report("pdf"))

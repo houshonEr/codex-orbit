@@ -35,6 +35,7 @@ $env:ORBIT_STAGE = '1'
 
 - `test:ui` 使用合成账号和任务，默认通过 Playwright 运行本机 Edge。覆盖跨尺寸布局、浏览器登录、账号隔离、双图对照、配对、重连与撤销。局域网用例在存在私有 IPv4 地址时临时绑定该地址。
 - `npm run test:mission` 可单独验证活动图、计划、摘要、项目时间轴和跨轮对比。这个用例已包含在 `test:ui` 里。
+- `npm run test:assistant` 验证助理、问题清单、跨端访问和阶段报告。提取逻辑在 `server/assistant.py`，电脑记录通过 `server/profiles.py` 按当前账号与工作区保存。问题全文不会加入普通任务列表。
 - `npm run test:projects` 验证项目资料、里程碑、版本演进、改动检索、报告下载、夜间小屏和目录监控。`node tests/recap.mjs` 验证离开期间的更新、暂停与恢复、授权手机和已读状态。两者都包含在 `test:ui`。
 - `tests/test_projects.py` 验证项目隔离、资料持久化、导出内容和格式。`tests/test_watch.py` 使用临时目录验证旧库升级、授权范围、图片覆盖、磁盘余量和重新检查。Windows PDF 导出使用 Pillow 和本机中文字体，A4 图像分页。没有中文字体时可用 HTML 从浏览器打印。
 - `npm run test:archive` 在临时环境中验证同名覆盖、版本回放、三种对比方式、手机省流量模式、补图、删除和导出，已包含在 `test:ui` 中。运行 `.\.venv\Scripts\python.exe -m tests.archive_fixture` 可手动查看模拟画廊，输入 `stop` 退出。后台采集与跨账号隔离的回归用例在 `tests/test_archive.py`。

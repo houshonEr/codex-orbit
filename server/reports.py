@@ -5,13 +5,13 @@ from __future__ import annotations
 import base64
 import json
 import re
-import time
 from collections import defaultdict
 from datetime import datetime
 from html import escape
 from typing import TYPE_CHECKING
 
 from .archive import StoredPhoto
+from .assistant import RANGES, Phase
 
 if TYPE_CHECKING:
     from .board import Snapshot
@@ -23,7 +23,13 @@ STATES = {
     "interrupted": "已中断",
     "unknown": "待确认",
 }
-RANGES = {"all": "全部记录", "7": "最近 7 天", "30": "最近 30 天", "milestones": "仅里程碑"}
+SOURCES = {
+    "question": "任务提问",
+    "failed": "运行失败",
+    "interrupted": "运行中断",
+    "manual": "手动记录",
+    "pending": "回复摘录",
+}
 ORIGINS = {"baseline": "初始快照", "auto": "自动保存", "manual": "手动保存", "watch": "目录监控"}
 MIME = {
     "html": "text/html; charset=utf-8",
@@ -43,30 +49,22 @@ def md(text):
 
 
 class Report:
-    def __init__(self, view: Snapshot, project: str, period: str, *, images: bool, files: bool):
+    def __init__(
+        self, view: Snapshot, project: str, period: str, *, images: bool, files: bool, issues: bool = True
+    ):
         self.view = view
-        info = next((p for p in view.manifest["projects"] if p["id"] == project), None)
-        if not info or period not in RANGES:
-            raise ValueError("检查所选项目与报告范围。")
-        self.created = int(time.time() * 1000)
+        self.phase = Phase(view, project, period)
+        self.created = self.phase.created
         self.date = date(self.created)
-        self.name = info["name"]
+        self.name = self.phase.info["name"]
         self.period = RANGES[period]
-        profile = info.get("profile", {})
-        self.intro = profile.get("description", "")
+        self.intro = self.phase.profile.get("description", "")
         self.files = files
-        marks = {m["task"]: m["note"] for m in profile.get("milestones", [])}
-        since = self.created - int(period) * 86400000 if period in ("7", "30") else 0
-        self.tasks = {
-            t["id"]: view.details[t["id"]]
-            for t in view.manifest["tasks"]
-            if t["project"] == project
-            and t["updated"] >= since
-            and (period != "milestones" or t["id"] in marks)
-        }
+        self.issues = issues
+        self.tasks = self.phase.tasks
         if not self.tasks:
             raise ValueError("这个范围还没有任务。")
-        self.marks = {tid: v for tid, v in marks.items() if tid in self.tasks}
+        self.marks = self.phase.marks
         self.photos = []
         groups = defaultdict(list)
         if images:
@@ -79,29 +77,50 @@ class Report:
             self.preview.append(group[-1])
             if len(group) > 1:
                 self.preview.append(group[0])
-        values = self.tasks.values()
-        self.stats = "    /    ".join(
-            f"{number} {label}"
-            for label, number in [
-                ("轮任务", len(values)),
-                ("已完成", sum(t["state"] == "done" for t in values)),
-                ("里程碑", len(self.marks)),
-                ("成果版本", len(self.photos)),
-            ]
-        )
+        self.stats = f"{len(self.marks)} 个里程碑"
+        if images:
+            self.stats += f"    /    {len(self.photos)} 版成果"
 
     def rows(self):
         yield "section", "阶段概览"
         if self.intro:
             yield "text", self.intro
+        yield "text", self.phase.summary()
         yield "text", self.stats
         tasks = self.tasks.values()
         if self.files:
-            count = len({f["name"] for t in tasks for f in t["changes"]})
+            count = self.phase.stats["files"]
             yield (
                 "text",
                 f"涉及 {count} 个文件，新增 {sum(t['added'] for t in tasks)} 行，删除 {sum(t['removed'] for t in tasks)} 行。仅累计已记录的补丁。",
             )
+        for bucket, title, limit in [("changes", "核心进展", 4), ("verification", "验证摘录", 3)]:
+            points = self.phase.points(bucket, limit)
+            if points:
+                yield "section", title
+                for point in points:
+                    yield "text", point["text"]
+                    source = self.tasks[point["task"]]
+                    yield "muted", date(source["updated"]) + "    " + source["title"]
+        if self.issues:
+            steps = self.phase.next_steps()
+            if steps:
+                yield "section", "下一步"
+                for step in steps:
+                    yield "text", step["text"]
+            entries = self.phase.selected_issues
+            if entries:
+                yield "section", "问题追踪"
+                closed = sum(i["resolved"] for i in entries)
+                yield (
+                    "muted",
+                    f"{len(entries) - closed} 项待处理    /    {closed} 项已解决。自动摘录需回到任务核对。",
+                )
+                for item in entries:
+                    state = "已解决" if item["resolved"] else "待处理"
+                    yield "text", state + "    ·    " + item["text"]
+                    source = self.tasks[item["task"]]["title"] if item["task"] else "独立问题"
+                    yield "muted", f"{date(item['updated'])}    /    {SOURCES[item['kind']]}    /    {source}"
         if self.marks:
             yield "section", "里程碑"
             for tid, note in self.marks.items():

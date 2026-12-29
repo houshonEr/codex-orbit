@@ -10,7 +10,7 @@ import {
   RotateCw,
   ShieldCheck,
 } from 'lucide-react'
-import type { Board, Project } from './model'
+import { reportRanges, type Board, type Project } from './model'
 import { useFeed } from './feed'
 import { Modal, Close } from './ui'
 import './report.css'
@@ -23,20 +23,23 @@ const formats = [
 ] as const
 type Format = (typeof formats)[number][0]
 
-export function ReportDialog({
+export default function ReportDialog({
   board,
   project,
+  initialRange = 'all',
   local,
   close,
 }: {
   board: Board
   project: Project
+  initialRange?: string
   local: boolean
   close: () => void
 }) {
   const feed = useFeed()
-  const [range, setRange] = useState('all')
+  const [range, setRange] = useState(initialRange)
   const [files, setFiles] = useState(false)
+  const [issues, setIssues] = useState(true)
   const [images, setImages] = useState(true)
   const [format, select] = useState<Format>('html')
   const [busy, setBusy] = useState(false)
@@ -44,7 +47,7 @@ export function ReportDialog({
   const [controller] = useState(() => new AbortController())
   useEffect(() => () => controller.abort(), [controller])
   const marks = new Set(project.profile?.milestones.map((m) => m.task))
-  const since = range === '7' || range === '30' ? Date.now() - Number(range) * 86400000 : 0
+  const since = ['1', '7', '30'].includes(range) ? Date.now() - Number(range) * 86400000 : 0
   const selected = board.tasks.filter(
     (t) => t.project === project.id && t.updated >= since && (range !== 'milestones' || marks.has(t.id)),
   )
@@ -59,6 +62,7 @@ export function ReportDialog({
     range,
     images: images ? '1' : '0',
     files: files ? '1' : '0',
+    issues: issues ? '1' : '0',
   })
   const link = feed.url('project/' + project.id + '/report?' + params)
   const save = async () => {
@@ -125,10 +129,11 @@ export function ReportDialog({
                     show('')
                   }}
                 >
-                  <option value="all">全部记录</option>
-                  <option value="7">最近 7 天</option>
-                  <option value="30">最近 30 天</option>
-                  <option value="milestones">仅里程碑</option>
+                  {reportRanges.map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
                 <ChevronDown size={15} />
               </span>
@@ -171,13 +176,24 @@ export function ReportDialog({
               </label>
             )}
             <label className="report-check">
+              <input type="checkbox" checked={issues} onChange={(e) => setIssues(e.target.checked)} />
+              <span>
+                附上问题追踪（含手动记录）
+                <small>
+                  {range === 'milestones'
+                    ? '仅包含关联里程碑任务的问题。'
+                    : '包含所选任务关联的问题及范围内更新的独立问题。'}
+                </small>
+              </span>
+            </label>
+            <label className="report-check">
               <input type="checkbox" checked={files} onChange={(e) => setFiles(e.target.checked)} />
               <span>列出补丁改动文件及增删统计</span>
             </label>
           </fieldset>
           <p className="report-note">
             <ShieldCheck size={16} />
-            报告按任务更新时间筛选，含项目介绍、里程碑备注、改动摘要和待办。文件可能包含私人信息，分享前请核对。
+            报告按任务更新时间筛选，含阶段摘要和里程碑备注。分享前请核对私人信息。
           </p>
           {(error || !ids.size) && (
             <p className="form-error" role="alert">
