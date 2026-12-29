@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { useFeed } from './feed'
+import { useDialogue, type Dialogue } from './DialogueDeadline'
 import { projectFor, type Board, type Task, type ArchiveItem } from './model'
 import type { ControlSeed } from './Control'
 import type { InboxCount } from './controlState'
@@ -71,14 +72,17 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
   const [projects, set] = useState<Summary[]>([])
   const [ready, setReady] = useState(false)
   const [hub, setHub] = useState(false)
-  const [inbox, count] = useState<number>()
+  const [requests, count] = useState<number>()
+  const [pendingReply, reply] = useState<Dialogue | null>()
+  const dialogue = useDialogue(pendingReply)
+  const inbox = dialogue ? (requests ?? 0) + 1 : requests
   const version = useRef(0)
   const pending = useRef(false)
   const refresh = useCallback(() => {
     if (!allowed) return
     const serial = ++version.current
     pending.current = true
-    void api<{ projects: Summary[]; hub?: boolean; inbox?: InboxCount }>(
+    void api<{ projects: Summary[]; hub?: boolean; inbox?: InboxCount; dialogue?: Dialogue | null }>(
       'control/summary',
       {},
       AbortSignal.timeout(10000),
@@ -87,11 +91,15 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
         if (version.current === serial) {
           setHub(r.hub === true || r.projects.some((p) => p.hub === true))
           count(r.inbox ? r.inbox.approve + r.inbox.answer + r.inbox.join : undefined)
+          reply(r.dialogue)
           set((prev) => (JSON.stringify(prev) === JSON.stringify(r.projects) ? prev : r.projects))
         }
       })
       .catch(() => {
-        if (version.current === serial) set([])
+        if (version.current === serial) {
+          set([])
+          reply(undefined)
+        }
       })
       .finally(() => {
         if (version.current === serial) {
@@ -105,6 +113,7 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
       set([])
       setHub(false)
       count(undefined)
+      reply(undefined)
       setReady(false)
       return
     }
@@ -133,6 +142,7 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
     refresh,
     first,
     hub,
+    dialogue,
     inbox,
     waiting: inbox ?? projects.reduce((n, p) => n + p.waiting, 0),
   }

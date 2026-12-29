@@ -18,6 +18,7 @@ import { useFeed } from './feed'
 import { HttpError, fullDate, when, type Board, type Project, type Task } from './model'
 import { desktopRights, type Right, type Status, type InboxItem } from './controlState'
 import { InboxEntry, InboxList, type InboxFilter } from './ControlInbox'
+import { type Dialogue, useDialogue } from './DialogueDeadline'
 import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ProjectMark, Spinner } from './ui'
 import {
@@ -49,6 +50,7 @@ type Member = {
   ticket: string
 }
 export type Hub = {
+  dialogue?: Dialogue | null
   serverTime?: number
   management?: { ticket: string; rules: TrustRule[] }
   inbox?: InboxItem[]
@@ -260,11 +262,13 @@ export function ControlHub(props: Props) {
   const [review, select] = useState<Row>()
   const search = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
+  const dialogue = useDialogue(data?.dialogue)
+  const inbox = dialogue ? [dialogue, ...(data?.inbox ?? [])] : data?.inbox
   if (props.inbox)
     return (
       <InboxList
         board={board}
-        items={data?.inbox}
+        items={inbox}
         loaded={!!data}
         filter={props.inbox}
         change={props.showInbox}
@@ -357,7 +361,7 @@ export function ControlHub(props: Props) {
         </div>
         <OrbitPlate />
         <div className="ct-line">
-          {data?.inbox && <InboxEntry count={data.inbox.length} show={props.showInbox} busy={busy} />}
+          {inbox && <InboxEntry count={inbox.length} show={props.showInbox} busy={busy} />}
           {local && data?.management && (
             <button
               className="secondary tm-open"

@@ -18,6 +18,16 @@ async function check(page, label, scope = page) {
       .map((el) => [el.className, el.clientWidth, el.scrollWidth]),
   )
   assert.deepEqual(overflow, [])
+  if (label?.endsWith('240')) {
+    if (['1', label].includes(process.env.ORBIT_240_SHOTS)) {
+      await mkdir('.local/v240', { recursive: true })
+      await sharp(await scope.screenshot({ animations: 'disabled' }))
+        .flatten({ background: '#f8f5eb' })
+        .webp({ quality: 93 })
+        .toFile('.local/v240/' + label + '.webp')
+    }
+    return
+  }
   const current = label?.endsWith('150')
   const lockShot = label?.endsWith('160')
   const trustShot = label?.endsWith('170')
@@ -2503,5 +2513,219 @@ await fixture(async ({ pc, phone, call }) => {
   await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
   console.log(
     '✓ trust management, device isolation, exact expiry, restrict, active revoke, stale offer, lost receipt, redaction and read-only phone',
+  )
+}, 'control')
+
+// Synthetic deadlines. Keep the phone's independent text-only permission separate
+// from every control lease. Its clock differs from the host by two hours.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const project = board.projects.find((p) => p.name === '星图工作室').id
+  const task = board.tasks.find((t) => t.project === project && t.state === 'running').id
+  let clockOffset = 0
+  const host = () => Date.now() + clockOffset
+  const note = (id, remaining = 52000) => ({
+    id,
+    project,
+    task,
+    created: host() - 79000,
+    until: host() + remaining,
+  })
+  let current = note('first')
+  let channel = 'text-only'
+  let shown = false,
+    posted = false,
+    offline = false
+  let granted = true
+  const writes = []
+  const question = {
+    header: '标注层级',
+    question: '手机竖屏时，优先保留哪一组星图标签？',
+    options: [
+      { label: '星座名称', description: '优先显示完整星座名，减少密集标记。' },
+      { label: '亮星名称', description: '按亮度排序，优先显示主星。' },
+    ],
+  }
+  const answer = '优先显示星座名，缩放后再显示亮星名称。'
+  const extras = board.projects
+    .filter((p) => p.id !== project && board.tasks.find((t) => t.project === p.id))
+    .slice(0, 3)
+    .map((p, i) => ({
+      project: p.id,
+      task: board.tasks.find((t) => t.project === p.id).id,
+      id: 'entry-' + i,
+      source: ['desktop', 'control', 'terminal'][i],
+      action: ['approve', 'answer', 'join'][i],
+      kind: i === 1 ? 'input' : 'approval',
+      created: Date.now() - 15000 - i * 20000,
+    }))
+  const setup = async (page, local) => {
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request(),
+        op = req.url().split('/api/control/')[1]
+      const send = (json) => route.fulfill({ json })
+      const rows = local ? extras : []
+      const dialogue =
+        granted && !posted && current.until > host() ? { ...current, serverTime: host() } : null
+      if (op === 'summary')
+        return send({
+          projects: [],
+          hub: true,
+          dialogue,
+          inbox: Object.fromEntries(
+            ['answer', 'approve', 'join'].map((a) => [a, rows.filter((r) => r.action === a).length]),
+          ),
+        })
+      if (op === 'hub')
+        return send({
+          local,
+          projects: [],
+          dialogue,
+          inbox: rows,
+          activeProject: '',
+          activeTask: '',
+          devices: [],
+          setup: '',
+          free: 0,
+          serverTime: host(),
+        })
+      if (op === 'status') return route.fallback()
+      writes.push(op)
+      return route.abort()
+    })
+    await page.route('**/api/relay/**', async (route) => {
+      const req = route.request(),
+        op = req.url().split('/api/relay/')[1]
+      const fields = req.postDataJSON()
+      if (op === 'status') {
+        assert.deepEqual(fields, { project })
+        if (offline) return route.abort()
+        const active = {
+          id: 'text-job',
+          task,
+          state: 'waiting',
+          request: 'q-' + current.id,
+          questions: [question],
+          exchanges: [],
+          answerUntil: current.until,
+        }
+        const history = posted
+          ? [
+              {
+                ...active,
+                state: 'running',
+                exchanges: [{ question: question.question, answer: shown ? answer : '无关记录' }],
+              },
+            ]
+          : []
+        return route.fulfill({
+          json: {
+            local,
+            enabled: granted,
+            channel,
+            serverTime: host(),
+            attention: posted || !granted ? null : current,
+            active: posted ? null : active,
+            history,
+          },
+        })
+      }
+      writes.push({ op, fields })
+      posted = true
+      return route.abort()
+    })
+    await page.reload()
+    await page.locator('.dialogue-pulse.waiting .dl-countdown[data-urgent=true]').waitFor()
+    if (!local) await check(page, 'deadlinehome240')
+    if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+    else await page.locator('.mobile-nav .command-nav').click()
+    await button(page, '审批与待办').click()
+    await page.locator('.ib-item[data-source=dialogue]').waitFor()
+    await check(page, local ? 'deadlinewide240' : 'deadlinephone240')
+  }
+  await pc.setViewportSize({ width: 1440, height: 928 })
+  await mobile.setViewportSize({ width: 390, height: 882 })
+  await setup(pc, true)
+  await setup(mobile, false)
+  await button(mobile, '待答复').click()
+  await mobile.getByLabel('搜索待办').fill('文字对话')
+  const view = mobile.locator('.ib-item[data-source=dialogue] .ib-view')
+  const input = mobile.getByLabel('补充回复')
+  const online = () => mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await view.click()
+  await input.waitFor()
+  assert.equal(await mobile.locator('.dl-countdown').count(), 1)
+  for (const width of [320, 360, 768, 390]) {
+    await mobile.setViewportSize({ width, height: 882 })
+    await check(mobile)
+  }
+  await mobile.locator('.relay-options button').first().click()
+  assert.equal(await input.inputValue(), question.options[0].label)
+  await input.fill(answer)
+  await input.blur()
+  await check(mobile, 'deadlinequestion240')
+  await button(mobile, '核对回复').click()
+  const review = sheet(mobile, '核对回复')
+  await review.waitFor()
+  assert.deepEqual(writes, [])
+  await check(mobile, 'deadlineanswer240')
+  await button(review, '确认回复').click()
+  await mobile.locator('.dl-status[data-state=unknown]').waitFor()
+  assert.deepEqual(writes, [
+    { op: 'answer', fields: { project, id: 'text-job', request: 'q-first', answer, confirm: true } },
+  ])
+  shown = true
+  await button(mobile, '重新核对').click()
+  await mobile.locator('.dl-status[data-state=received]').waitFor()
+  const reopen = async () => {
+    await button(mobile, '返回待办').click()
+    assert.equal(await mobile.getByLabel('搜索待办').inputValue(), '文字对话')
+    await view.click()
+    await input.fill(answer)
+    await button(mobile, '核对回复').click()
+    await review.waitFor()
+  }
+  clockOffset = 7200000
+  current = note('second', 120000)
+  posted = false
+  await reopen()
+  await review.locator('.dl-countdown[data-urgent=false]').waitFor()
+  current = note('third')
+  await online()
+  await mobile.locator('.dl-stale').waitFor()
+  await review.waitFor({ state: 'hidden' })
+  await reopen()
+  offline = true
+  await online()
+  await mobile.locator('.dl-status[data-state=offline]').waitFor()
+  offline = false
+  channel = 'another-text-channel'
+  await online()
+  await mobile.locator('.dl-stale').waitFor()
+  current = note('fourth', 3800)
+  await reopen()
+  await mobile.getByText('已到回复时限', { exact: true }).waitFor()
+  await review.waitFor({ state: 'hidden' })
+  await mobile.locator('.mobile-nav .command-nav b').waitFor({ state: 'hidden' })
+  await check(mobile, 'deadlineexpired240')
+  current = note('last')
+  shown = false
+  await reopen()
+  await button(review, '确认回复').click()
+  await mobile.locator('.dl-status[data-state=unknown]').waitFor()
+  posted = false
+  await button(mobile, '返回待办').click()
+  await view.click()
+  await mobile.locator('.dl-status[data-state=unknown]').waitFor()
+  assert.equal(await input.count(), 0)
+  granted = false
+  await button(mobile, '返回待办').click()
+  await button(mobile, '同步待办').click()
+  assert.equal(await view.count(), 0)
+  assert.equal(writes.length, 2)
+  await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ independent dialogue permission, host countdown, exact request, missing receipt, changed question, offline, expiry, 320–1440 px layouts',
   )
 }, 'control')

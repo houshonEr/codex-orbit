@@ -12,10 +12,12 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from .accounts import credential_revision
 from .codex import CodexError
-from .dispatch import Dispatch, Target
+from .dispatch import ANSWER_TIMEOUT, Dispatch, Target
 from .media import key
 from .remote import Grant, RemoteDenied
+from .settings import ID
 from .text import clean, shorten
 
 TERMINAL = {"cancelled", "done", "failed"}
@@ -150,6 +152,43 @@ class Job:
     item: dict
 
 
+def _waiting(data, now):
+    """Only an unanswered orbit_question can lead to an answer form."""
+    request, questions = data.get("request"), data.get("questions")
+    if (
+        data.get("state") != "waiting"
+        or type(data.get("created")) is not int
+        or not 0 < data["created"] <= now
+        or type(data.get("answerUntil")) is not int
+        or not now < data["answerUntil"] <= now + ANSWER_TIMEOUT * 1000
+        or not isinstance(request, str)
+        or not re.fullmatch("[0-9a-f]{32}", request)
+        or not isinstance(questions, list)
+        or len(questions) != 1
+        or not isinstance(questions[0], dict)
+    ):
+        return False
+    question = questions[0]
+    options = question.get("options")
+    if (
+        set(question) != {"header", "question", "options", "isOther"}
+        or question["isOther"] is not True
+        or not clean(question["header"])
+        or not clean(question["question"])
+        or not isinstance(options, list)
+        or len(options) > 5
+    ):
+        return False
+    labels = [
+        clean(option["label"])
+        for option in options
+        if isinstance(option, dict)
+        and set(option) == {"label", "description"}
+        and isinstance(option["description"], str)
+    ]
+    return len(set(labels)) == len(options) and all(labels)
+
+
 class Relay:
     def __init__(self, app, folder):
         self.app = app
@@ -159,24 +198,85 @@ class Relay:
         self.drafts: dict[str, Preview] = {}
         self.job: Job | None = None
         self.channel = secrets.token_hex(12)
+        self._attention_key = secrets.token_hex(16)
 
-    def _valid(self, draft):
+    def _lease_valid(self, lease, scope):
+        return (
+            scope is not None
+            and lease.grant.principal == scope.principal
+            and (scope.projects is None or lease.project in scope.projects)
+            and not self.app.stopping.is_set()
+            and time.monotonic() < lease.deadline
+            and ms() < lease.until
+            and self.app.remote.valid_grant(lease.grant)
+        )
+
+    def _valid(self, draft, expected=None):
         scope = self.app.accounts.current()
-        if not scope or scope.principal != draft.principal or self.app.stopping.is_set():
+        if (
+            not scope
+            or expected is not None
+            and scope != expected
+            or scope.principal != draft.principal
+            or scope.principal != draft.target.principal
+            or self.app.stopping.is_set()
+        ):
             return False
         if scope.projects is not None and draft.project not in scope.projects:
             return False
         lease = draft.lease
-        return not lease or (
+        if not lease:
+            return not draft.device
+        return (
             self.lease is lease
-            and time.monotonic() < lease.deadline
-            and self.app.remote.valid_grant(lease.grant)
+            and draft.project == lease.project
+            and draft.device == key("sender", lease.grant.device)
+            and self._lease_valid(lease, scope)
+        )
+
+    def _visible(self, job, scope, grant, view):
+        draft = job.preview
+        if (
+            not scope
+            or grant is not None
+            and (not draft.lease or grant != draft.lease.grant)
+            or view.manifest.get("warning")
+            or view.manifest.get("view") != scope.stamp
+            or not ID.fullmatch(draft.project)
+            or not any(row["id"] == draft.project for row in view.manifest["projects"])
+            or draft.cancelled
+            or job.item.get("id") != draft.receipt
+            or job.item.get("task") != draft.task
+            or job.item.get("mobile") is not bool(draft.lease)
+            or job.dispatch.target != draft.target
+            or not self._valid(draft, scope)
+        ):
+            return False
+        if draft.task:
+            turn = view.details.get(draft.task)
+            if (
+                not turn
+                or not ID.fullmatch(draft.task)
+                or turn.get("id") != draft.task
+                or turn.get("project") != draft.project
+                or turn.get("thread") not in scope.threads
+            ):
+                return False
+        try:
+            home = self.app.board.reader.home.resolve(strict=True)
+        except (OSError, ValueError, RuntimeError):
+            return False
+        return (
+            home == draft.target.home
+            and draft.target.revision is not None
+            and credential_revision(home) == draft.target.revision
         )
 
     def _record(self, job):
         state = job.dispatch.status()
         record = dict(
             job.item,
+            exchanges=list(job.item["exchanges"]),
             state=state["state"],
             result=state.get("result", ""),
             error=MESSAGES.get(state["error"], MESSAGES["failed"]) if state.get("error") else "",
@@ -184,10 +284,53 @@ class Relay:
             questions=state.get("questions", []),
         )
         if state["state"] == "waiting":
-            until = state["answerUntil"]
+            until = state.get("answerUntil")
+            if type(until) is not int:
+                until = 0
             lease = job.preview.lease
             record["answerUntil"] = min(until, lease.until) if lease else until
         return record
+
+    def _attention(self, job, grant, data, now):
+        if not _waiting(data, now):
+            return None
+        draft = job.preview
+        lease = draft.lease
+        sender = []
+        if lease:
+            peer = lease.grant
+            sender = [lease.channel, peer.device, peer.mode, peer.version]
+        # Bind every display id to its viewer and the exact question. Neither
+        # the job id nor the answer token is part of the reminder payload.
+        identity = [
+            grant is not None,
+            sender,
+            draft.principal,
+            draft.project,
+            draft.task,
+            data["id"],
+            data["request"],
+            data["questions"],
+            data["answerUntil"],
+        ]
+        return dict(
+            id=key("relay-attention", self._attention_key, json.dumps(identity, sort_keys=True)),
+            project=draft.project,
+            task=draft.task,
+            created=data["created"],
+            until=data["answerUntil"],
+        )
+
+    def attention(self, scope, grant, view):
+        """Read a reminder outside Control.lock. No history, ticks or worker actions."""
+        with self.lock:
+            job = self.job
+            if not job or not self._visible(job, scope, grant, view):
+                return None
+            data = self._record(job)
+            now = ms()
+            note = self._attention(job, grant, data, now)
+            return dict(note, serverTime=now) if note else None
 
     def _finish(self, job, data):
         draft = job.preview
@@ -199,13 +342,7 @@ class Relay:
         with self.lock:
             lease = self.lease
             scope = self.app.accounts.current() if lease else None
-            if lease and (
-                time.monotonic() >= lease.deadline
-                or self.app.stopping.is_set()
-                or not scope
-                or (scope.projects is not None and lease.project not in scope.projects)
-                or not self.app.remote.valid_grant(lease.grant)
-            ):
+            if lease and not self._lease_valid(lease, scope):
                 self.lease = None
             self.drafts = {
                 k: d for k, d in self.drafts.items() if d.deadline > time.monotonic() and self._valid(d)
@@ -236,41 +373,29 @@ class Relay:
     def pulse(self, scope, grant, view):
         """No message contents. Reuse the board refresh, even on unchanged history."""
         with self.lock:
-            visible = {p["id"] for p in view.manifest["projects"]}
             lease = self.lease
             job = self.job
-            if (
-                job
-                and job.preview.principal == scope.principal
-                and (not grant or job.preview.lease and grant == job.preview.lease.grant)
-                and job.preview.project in visible
-                and (not job.preview.task or job.preview.task in view.details)
-                and self._valid(job.preview)
-            ):
-                state = job.dispatch.status()["state"]
-                return job.preview.project + ("-waiting" if state == "waiting" else "-active")
+            if job and self._visible(job, scope, grant, view):
+                waiting = _waiting(self._record(job), ms())
+                return job.preview.project + ("-waiting" if waiting else "-active")
             if (
                 lease
-                and lease.grant.principal == scope.principal
-                and lease.project in visible
+                and scope
+                and not view.manifest.get("warning")
+                and view.manifest.get("view") == scope.stamp
+                and any(row["id"] == lease.project for row in view.manifest["projects"])
                 and (not grant or grant == lease.grant)
-                and lease.deadline > time.monotonic()
-                and self.app.remote.valid_grant(lease.grant)
+                and self._lease_valid(lease, scope)
             ):
                 return lease.project + "-enabled"
             return ""
 
-    def _status(self, grant, project, history, device, view, page):
+    def _status(self, scope, grant, project, history, device, view, page):
+        devices = self._devices() if not grant else []
         lease = self.lease
         enabled = bool(lease and lease.project == project and (not grant or grant == lease.grant))
         job = self.job
-        visible = bool(
-            job
-            and job.preview.project == project
-            and self._valid(job.preview)
-            and (not job.preview.task or view.details.get(job.preview.task, {}).get("project") == project)
-            and (not grant or (enabled and job.preview.lease is lease))
-        )
+        visible = job and job.preview.project == project and self._visible(job, scope, grant, view)
         if visible or grant and not enabled:
             page = 0
         rows = []
@@ -279,17 +404,26 @@ class Relay:
             if page and not rows:
                 page = 0
                 rows = history.load(project, device, view, limit=31)
+        if enabled and not self._lease_valid(lease, scope):
+            raise RemoteDenied()
+        active = self._record(job) if visible else None
+        note = self._attention(job, grant, active, ms()) if active else None
+        if active and active["state"] == "waiting" and not note:
+            # The worker may still be collecting a timeout. Hide the stale form.
+            active.update(state="running", request="", questions=[])
+            active.pop("answerUntil", None)
         return dict(
             local=not grant,
             channel=self.channel if not grant else lease.channel if enabled else "",
             enabled=enabled,
             device=lease.grant.device if not grant and enabled else "",
-            devices=self._devices() if not grant else [],
+            devices=devices,
             other=lease.project if not grant and lease and not enabled else "",
             remaining=lease.remaining if enabled else 0,
             until=lease.until if enabled else 0,
             busy=bool(job) if not grant or enabled else False,
-            active=self._record(job) if visible else None,
+            active=active,
+            attention=note,
             history=rows[:30],
             page=page,
             more=len(rows) > 30,
@@ -337,6 +471,8 @@ class Relay:
         if (
             not isinstance(project, str)
             or project == "unassigned"
+            or scope.projects is not None
+            and project not in scope.projects
             or not any(p["id"] == project for p in view.manifest["projects"])
         ):
             raise ValueError("请选择当前账号下的项目。")
@@ -449,9 +585,10 @@ class Relay:
                         raise ValueError("请检查敏感文字或多余的格式。")
                     data = self._record(job)
                     if (
-                        data["state"] != "waiting"
-                        or data["request"] != body["request"]
-                        or len(data["questions"]) != 1
+                        data["request"] != body["request"]
+                        or not self._visible(job, scope, grant, view)
+                        or not current()
+                        or not _waiting(data, ms())
                     ):
                         raise CodexError("stale")
                     job.dispatch.answer(body["request"], [answer])
@@ -459,7 +596,7 @@ class Relay:
                         dict(question=data["questions"][0]["question"], answer=answer)
                     )
             self.tick()
-            result = self._status(grant, project, history, device, view, 0 if op == "send" else page)
+            result = self._status(scope, grant, project, history, device, view, 0 if op == "send" else page)
             result["rev"] = key(scope.stamp, project, device, json.dumps(result, ensure_ascii=False))
             if op == "verify":
                 result["delivery"] = self._verify(body, project, lease, result, history, device, view)

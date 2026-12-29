@@ -621,6 +621,10 @@ class Handler(BaseHTTPRequestHandler):
                 data = app.control.act(
                     path.removeprefix("/api/control/"), body, scope, snapshot, grant, current
                 )
+                if path in ("/api/control/hub", "/api/control/summary") and app.relay:
+                    # The text-only dialogue has an independent grant. Resolve its
+                    # reminder only after leaving Control.lock, then recheck the viewer.
+                    data["dialogue"] = app.relay.attention(scope, grant, snapshot)
             except CodexError as exc:
                 return self.error(CONTROL_MESSAGES.get(exc.code, "无法执行这项操作，请检查电脑端。"), 409)
             except (OSError, sqlite3.Error):

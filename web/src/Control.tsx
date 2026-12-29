@@ -77,6 +77,7 @@ import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
 import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
+import { DialogueReply } from './DialogueReply'
 
 export type { ControlSeed } from './controlState'
 
@@ -120,6 +121,17 @@ export default function Control(props: Props) {
       projects[0]?.id,
   }))
   const project = projects.find((p) => p.id === seed.project)
+  if (inbox?.item?.source === 'dialogue')
+    return (
+      <DialogueReply
+        key={inbox.item.id}
+        item={inbox.item}
+        board={props.board}
+        local={props.local}
+        onChange={props.onChange}
+        back={() => showInbox({ ...inbox, item: undefined })}
+      />
+    )
   if (inbox?.item)
     return (
       <InboxDetail

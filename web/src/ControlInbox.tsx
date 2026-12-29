@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { type Board, when } from './model'
 import { type InboxItem } from './controlState'
+import { Deadline, type DialogueItem } from './DialogueDeadline'
 import { ProjectMark, Spinner } from './ui'
 import { Choice, OrbitPlate } from './ControlParts'
 import './ControlInbox.css'
@@ -21,6 +22,7 @@ import './ControlInbox.css'
 const categories = { all: '全部', approve: '待审批', answer: '待答复', join: '需接入' }
 const icons = { approve: ShieldCheck, answer: MessageCircleQuestion, join: Link2 }
 export const inboxSources = {
+  dialogue: '文字对话',
   desktop: 'Codex 桌面',
   control: '星轨控制',
   terminal: '共享终端',
@@ -30,7 +32,7 @@ export type InboxFilter = {
   query: string
   project: string
   category: keyof typeof categories
-  item?: InboxItem
+  item?: InboxItem | DialogueItem
 }
 const initial: InboxFilter = { query: '', project: '', category: 'all' }
 type Change = (filter?: InboxFilter) => void
@@ -60,7 +62,7 @@ export function InboxList({
   filter,
   change,
 }: {
-  items?: InboxItem[]
+  items?: (InboxItem | DialogueItem)[]
   board: Board
   loaded: boolean
   offline: boolean
@@ -80,7 +82,13 @@ export function InboxList({
     if (!project) return []
     const t = tasks.get(item.task)
     const task = t?.project === project.id ? t : undefined
-    const title = task?.title || (item.kind === 'approval' ? '核对本次操作请求' : '答复当前任务的问题')
+    const title =
+      task?.title ||
+      (item.source === 'dialogue'
+        ? '文字对话等你回复'
+        : item.kind === 'approval'
+          ? '核对本次操作请求'
+          : '答复当前任务的问题')
     return [{ item, project, task, title }]
   })
   const found = valid.filter(
@@ -101,6 +109,7 @@ export function InboxList({
     .filter(({ item }) => filter.category === 'all' || filter.category === item.action)
     .sort(
       (a, b) =>
+        Number(b.item.source === 'dialogue') - Number(a.item.source === 'dialogue') ||
         Number(a.item.action === 'join') - Number(b.item.action === 'join') ||
         (a.item.created || Infinity) - (b.item.created || Infinity),
     )
@@ -225,20 +234,29 @@ export function InboxList({
               const label =
                 item.action === 'approve' ? '查看审批' : item.action === 'answer' ? '查看问题' : '查看接入'
               return (
-                <article className="ct-panel ib-item" data-action={item.action} key={item.id}>
+                <article
+                  className="ct-panel ib-item"
+                  data-source={item.source}
+                  data-action={item.action}
+                  key={item.id}
+                >
                   <div className="ct-between">
                     <span className="hb-project">
                       <ProjectMark project={project} />
                       {project.name}
                     </span>
-                    <b className="ib-tag">
-                      <Icon size={14} />
-                      {item.action === 'join'
-                        ? item.kind === 'approval'
-                          ? '需接入 · 审批'
-                          : '需接入 · 答复'
-                        : categories[item.action]}
-                    </b>
+                    {item.source === 'dialogue' ? (
+                      <Deadline deadline={item.deadline} />
+                    ) : (
+                      <b className="ib-tag">
+                        <Icon size={14} />
+                        {item.action === 'join'
+                          ? item.kind === 'approval'
+                            ? '需接入 · 审批'
+                            : '需接入 · 答复'
+                          : categories[item.action]}
+                      </b>
+                    )}
                   </div>
                   <h2>{title}</h2>
                   <div className="ct-between ib-foot">

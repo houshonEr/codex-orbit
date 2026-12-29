@@ -105,6 +105,12 @@ $env:ORBIT_STAGE = '1'
 
 自动接管的暂停状态和原有任务引用在续期或收窄时保留。不能对临时控制中的项目执行批量变更。撤销活动的长期信任只结束接管，不向原桌面任务发中断命令。测试命令为 `python -m unittest tests.test_policy tests.test_policy_http tests.test_hub_http`。
 
+### 文字派发的限时待办
+
+HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 control/summary 补充独立的 dialogue 提醒。该提醒不计入控制任务的 inbox.answer。relay/status 的 attention 与 active 使用同一快照，避免同文换题时指向错误请求。展示编号不能用于 relay/answer。服务端使用原文字授权、项目、作业与问题编号以及实际截止时间核验。
+
+建议运行 `python -m unittest tests.test_attention tests.test_reminder_http tests.test_relay`，验证过期、换题、设备隔离、两端争答和原有文字对话流程。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

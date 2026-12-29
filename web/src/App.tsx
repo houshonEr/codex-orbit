@@ -56,6 +56,7 @@ import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import { Signals, backgroundAlerts } from './Signals'
 import { CollaborationProvider } from './Collab'
 import { CommandContext, useCommandSummary } from './CommandLinks'
+import { Deadline } from './DialogueDeadline'
 import type { ControlSeed } from './Control'
 const Control = lazy(() =>
   import('./Control').catch(() => ({
@@ -157,6 +158,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const [archiveFocus, focusImage] = useState('')
   const [archiveProject, focusProject] = useState('')
   const [relayStart, setRelayStart] = useState<string>()
+  const relayReturn = useRef('')
   const [collabStart, setCollabStart] = useState(false)
   const [pulse, setPulse] = useState('')
   const [report, setReport] = useState<{ project: string; range?: string }>()
@@ -325,7 +327,15 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     pref('auto', m)
   }
   const navigate = (to: View, p = '', f: Filter = 'all') => {
-    window.dispatchEvent(new Event('orbit:relay-reset'))
+    // On phones, the return path from the inbox may go via the project list
+    // or the home reminder. Relay still verifies the original scope and grant.
+    if (to === 'control' && view === 'project') relayReturn.current = project
+    const returning = relayReturn.current && to === 'project' && p === relayReturn.current
+    const transit = relayReturn.current && (to === 'control' || to === 'projects' || to === 'home')
+    if (!transit) {
+      relayReturn.current = ''
+      if (!returning) window.dispatchEvent(new Event('orbit:relay-reset'))
+    }
     setCollabStart(false)
     focusImage('')
     setRelayStart(undefined)
@@ -377,7 +387,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     navigate('control')
     seedControl(s)
   }
-  const [pulseId, pulseMode] = pulse.split('-')
+  const [pulseId, pulseMode] = commands.dialogue ? [commands.dialogue.project, 'waiting'] : pulse.split('-')
   const pulseProject = canRelay && board.projects.find((p) => p.id === pulseId)
   const openRelay = (id: string, task = '') => {
     if (selected) closeDetail()
@@ -697,6 +707,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           )}
           {!keyword && view === 'home' && <RecapBanner recap={recap} open={() => setModal('news')} />}
           {pulseProject &&
+            view !== 'control' &&
             !keyword &&
             (view === 'home' || view === 'projects' || (project !== pulseId && pulseMode !== 'enabled')) && (
               <button className={'dialogue-pulse ' + pulseMode} onClick={() => openRelay(pulseId)}>
@@ -709,6 +720,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
                       ? '对话进行中'
                       : '手机对话已开启'}
                 </strong>
+                {commands.dialogue && <Deadline deadline={commands.dialogue.deadline} />}
                 <ChevronRight size={16} />
               </button>
             )}
