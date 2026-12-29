@@ -162,7 +162,7 @@ def verify():
     with portable_workspace() as temp:
         target = Path(temp) / "独立目录"
         target.mkdir()
-        common = {BINARY, "使用说明.txt", GUIDE, "THIRD_PARTY_NOTICES.txt"}
+        common = {BINARY, "OrbitSetup.exe", "使用说明.txt", GUIDE, "THIRD_PARTY_NOTICES.txt"}
         if (OUT / WINZIP).exists():
             with zipfile.ZipFile(OUT / WINZIP) as package:
                 assert set(package.namelist()) == {"Codex-Orbit/" + p for p in common}

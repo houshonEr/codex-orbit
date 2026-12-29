@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Smartphone,
   Unplug,
+  Wrench,
   Wifi,
 } from 'lucide-react'
 import { api, copyText, type Board, type Info, type Share, pad, when } from './model'
@@ -283,6 +284,7 @@ export function Phone({
 }
 
 export function Preferences({
+  maintenance,
   storage,
   info,
   last,
@@ -294,6 +296,7 @@ export function Preferences({
   auto,
   setAuto,
 }: {
+  maintenance?: () => void
   storage?: () => void
   info: Info
   last: number
@@ -393,6 +396,14 @@ export function Preferences({
               <HardDrive size={17} />
               <strong>成果存储</strong>
               <span>{board.archive?.items.length} 个版本</span>
+              <ChevronDown size={16} />
+            </button>
+          )}
+          {maintenance && (
+            <button className="storage-setting" onClick={maintenance}>
+              <Wrench size={17} />
+              <strong>维护中心</strong>
+              <span>备份与升级</span>
               <ChevronDown size={16} />
             </button>
           )}

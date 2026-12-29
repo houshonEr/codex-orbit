@@ -142,11 +142,14 @@ def archives(with_codex=False):
     notes.write_text((ROOT / "docs" / "quickstart.txt").read_text(encoding="utf8"), encoding="utf-8-sig")
     run("node", "scripts/guide.mjs", OUT / GUIDE)
     portable = {n: OUT / n for n in (BINARY, notes.name, GUIDE, "THIRD_PARTY_NOTICES.txt")}
+    from scripts.installer import SETUP, build_installer
+    from scripts.runtime import prepare
+
+    runtime = prepare(BUILD) if with_codex else {}
+    portable[SETUP] = build_installer(OUT, VERSION, portable, runtime, icon=BUILD / "orbit.ico")
     pack(WINZIP, portable)
     if with_codex:
-        from scripts.runtime import prepare
-
-        pack(FULLZIP, {**portable, **prepare(BUILD)})
+        pack(FULLZIP, {**portable, **runtime})
     sources = [
         ".gitignore",
         ".gitattributes",
@@ -170,6 +173,12 @@ def archives(with_codex=False):
         "docs/changes-0.5.0.md",
         "docs/changes-0.6.0.md",
         "docs/changes-0.7.0.md",
+        "scripts/OrbitSetup.cs",
+        "docs/changes-1.0.0.md",
+        "docs/setup.webp",
+        "docs/maintenance.webp",
+        "docs/backup.webp",
+        "docs/restore.webp",
         "docs/relay.webp",
         "docs/relay-enable.webp",
         "docs/mobile-relay.webp",

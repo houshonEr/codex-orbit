@@ -21,6 +21,7 @@ from .archive import StoredPhoto
 from .assistant import assistant, change_issue
 from .board import Board, encode_json
 from .codex import CodexError
+from .maintenance import CHUNK, Maintenance, Refused
 from .media import MAX_BYTES, project_file
 from .pairing import COOKIE, SESSION_TTL, Pairing, addresses, allowed, qr_url
 from .power import Awake, platform_driver
@@ -148,6 +149,7 @@ class App:
         self.local = Server(self, "127.0.0.1", port, True)
         self.stopping = threading.Event()
         self.relay = Relay(self, archive_dir) if self.archiving else None
+        self.maintenance = Maintenance(self, archive_dir) if self.archiving else None
 
     def enable(self, ip):
         if ip not in addresses():
@@ -240,6 +242,8 @@ class App:
                     if (not status["pin"] and not status["paired"]) or not self.lan_is_current():
                         self.disable()
             self.sync_remote()
+            if self.maintenance:
+                self.maintenance.tick()
             if self.relay:
                 try:
                     self.relay.tick()
@@ -273,6 +277,8 @@ class App:
             self.local.serve_forever(0.2)
         finally:
             self.stopping.set()
+            if self.maintenance:
+                self.maintenance.close()
             if self.relay:
                 try:
                     self.relay.close()
@@ -753,6 +759,59 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, data, mime) if data else self.error("图片已移动或不可读取", 404)
         return self.error("接口不存在", 404)
 
+    def _maintenance(self, op, query, post, body):
+        jobs = self.server.app.maintenance
+        if not self.server.local or not jobs:
+            return self.error("接口不存在", 404)
+        stamp = self.headers.get("X-Orbit-View")
+        try:
+            if not post and op.startswith("file/"):
+                values = parse_qsl(query, max_num_fields=1)
+                if len(values) != 1 or values[0][0] != "view":
+                    return self.error("需要当前账号。", 409)
+                with jobs.operation(values[0][1]) as scope:
+                    transfer = jobs.get(op[5:])
+                    if transfer.preview is not None:
+                        return self.error("请重新生成备份。", 404)
+                    file = transfer.file
+                    size = file.seek(0, 2)
+                    file.seek(0)
+                    try:
+                        self.send_response(200)
+                        for name, value in WEB_HEADERS.items():
+                            self.send_header(name, value)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("Content-Length", str(size))
+                        self.send_header(
+                            "Content-Disposition", f'attachment; filename="Orbit-backup-{VERSION}.zip"'
+                        )
+                        self.end_headers()
+                        while chunk := file.read(CHUNK):
+                            if not jobs.current(scope):
+                                break
+                            self.wfile.write(chunk)
+                    except OSError:
+                        self.close_connection = True
+                return
+            if post and op == "preview":
+                if (
+                    self.headers.get("X-Orbit") != "1"
+                    or self.headers.get_content_type() != "application/octet-stream"
+                    or "Transfer-Encoding" in self.headers
+                    or len(self.headers.get_all("Content-Length", [])) != 1
+                ):
+                    return self.error("请在本机选择星轨备份。", 403)
+                return self.json(
+                    jobs.handle(op, stamp, body, self.rfile, int(self.headers["Content-Length"]))
+                )
+            allowed_ops = ("update", "check", "backup", "restore", "discard") if post else ("info",)
+            if op not in allowed_ops:
+                return self.error("接口不存在", 404)
+            return self.json(jobs.handle(op, stamp, body))
+        except Refused as exc:
+            return self.error(str(exc), exc.status)
+
     def handle_request(self, post):
         try:
             app = self.server.app
@@ -793,6 +852,8 @@ class Handler(BaseHTTPRequestHandler):
             if not path.startswith("/api/"):
                 return self.error("接口不存在", 404) if post else self.static(path, url.query)
             body = {}
+            if post and path == "/api/maintenance/preview":
+                return self._maintenance("preview", url.query, post, body)
             if post and local and app.archiving and path == "/api/archive/import":
                 scope = app.accounts.current()
                 if not scope or self.headers.get("X-Orbit-View") != scope.stamp:
@@ -873,6 +934,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if local and path.startswith("/api/remote/"):
                 return self._remote_admin(path, body, post)
+            if path.startswith("/api/maintenance/"):
+                return self._maintenance(path.removeprefix("/api/maintenance/"), url.query, post, body)
             if local and post:
                 if path == "/api/awake":
                     return self.json(app.awake.set(body.get("hours")))

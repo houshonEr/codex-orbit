@@ -2,13 +2,25 @@
 
 **离开电脑后，用手机看 Codex 的项目进展。** 星轨将本机对话整理成图文任务，汇总离开期间的更新。打开一个项目，就能沿时间轴回看每轮请求、回复、改动和成果图。
 
-**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v0.7.0/Codex-Orbit-0.7.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
+**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/Codex-Orbit-1.0.0-windows-x64.zip)**　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
 
 ![项目一览中的封面、计划、最近成果与未读进展](docs/projects.webp)
 
 *截图使用示例账号与模拟任务。星轨是独立开发的本地项目看板，与 OpenAI 无隶属关系。*
 
-## v0.7.0 · 在手机上继续对话
+## v1.0.0 · 安装、升级与换机
+
+在 Windows 电脑上解压后，双击 **Orbit.exe** 直接使用，或用 **OrbitSetup.exe** 安装到固定目录。升级时从系统托盘退出旧版，在新包里运行安装助手，选择旧程序所在的目录。助手会核对程序文件，保留回滚副本。
+
+在电脑看板左下角的 **本机 Codex · 设置 → 维护中心** 可以检查本机存储、核验历史图片、手动检查更新，并为当前账号和工作区制作私有备份。
+
+![维护中心显示本机容量、快照统计和数据自检结果](docs/maintenance.webp)
+
+换电脑时，先在新机关联同一账号和工作区，再选择「合并恢复」。预检会列出每类记录的新增数量，已有项目资料保留本机版本。私有 ZIP 未加密，请妥善保管。原始 Codex 记录、登录、手机授权和监控目录需在新机另行准备。
+
+[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-1.0.0.md)
+
+## 在手机上继续对话
 
 在电脑的 **项目一览 → 选择项目 → 对话** 中选择一台已经获准查看的 Tailscale 设备，给它临时开启手机对话。打开手机看板，选择同一个项目，输入问题或引用某轮任务，核对将发送的文字，再点「确认发送」。
 
@@ -22,7 +34,7 @@
 
 **适合分析和写作。** 可以对照原回复问「哪些改动还没验证？请给我一份手机验收清单」。确认后，文字会发送给 Codex，使用当前账号的额度。星轨在独立会话里处理文字，不向模型开放项目文件、命令或原会话控制权。回复保存在本机星轨中。需要修改代码或处理桌面应用中的审批时，请回原客户端操作。
 
-[按步骤开启、提问和撤销](docs/guide.md#项目对话与手机回复) · [查看本版变化](docs/changes-0.7.0.md)
+[按步骤开启、提问和撤销](docs/guide.md#项目对话与手机回复)
 
 ## 项目助理
 
@@ -73,11 +85,11 @@
 
 | 下载 | 适用情况 |
 | --- | --- |
-| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.7.0/Codex-Orbit-0.7.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
-| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v0.7.0/Codex-Orbit-0.7.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
-| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v0.7.0/Codex-Orbit-0.7.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
+| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/Codex-Orbit-1.0.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
+| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/Codex-Orbit-1.0.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
+| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/Codex-Orbit-1.0.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
 
-两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v0.7.0/SHA256SUMS.txt) 核对文件。升级时先从系统托盘退出旧版，再解压到新文件夹。
+两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v1.0.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
 
 ## 在手机上接着看
 
@@ -104,6 +116,6 @@
 | 登录后没有任务 | 核对「当前账号」、工作区和本机数据目录，再在这台电脑的 Codex 中开始一轮对话。 |
 | 手机打不开 | 请使用电脑生成的手机地址。手机里的 `127.0.0.1` 指向手机自己。检查电脑休眠和两端网络。 |
 
-[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-0.7.0.md)
+[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-1.0.0.md)
 
 在 [Issues](https://github.com/houshonEr/codex-orbit/issues) 反馈时请只附版本号、现象和脱敏后的复现步骤。请勿公开真实任务、账号、设备地址、二维码、登录链接或配置文件。

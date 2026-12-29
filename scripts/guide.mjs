@@ -11,6 +11,10 @@ const repo = 'https://github.com/houshonEr/codex-orbit'
 const docs = repo + '/blob/v' + version + '/docs/'
 const images = new Set(
   [
+    'setup',
+    'maintenance',
+    'backup',
+    'restore',
     'account',
     'approval',
     'login',
@@ -62,7 +66,11 @@ const components = {
       return el('a', { href }, children)
     }
     if (['privacy.md', 'development.md'].includes(href)) href = docs + href
-    if (!href.startsWith('https://') && href !== 'http://127.0.0.1:43127/') throw new Error('Unexpected link')
+    if (
+      !href.startsWith('https://') &&
+      !['http://127.0.0.1:43127/', 'http://127.0.0.1:43127/#maintenance'].includes(href)
+    )
+      throw new Error('Unexpected link')
     return el('a', { href, target: '_blank', rel: 'noreferrer noopener' }, children)
   },
   img: ({ src, alt }) => {

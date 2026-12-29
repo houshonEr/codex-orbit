@@ -45,6 +45,12 @@ $env:ORBIT_STAGE = '1'
 - `ORBIT_TRAY_TEST=1` 额外测试 Windows 托盘。`ORBIT_NATIVE_LOGIN_TEST=1` 让便携版测试在空的独立目录请求官方登录网址，核对回调后取消，不会提交凭据。`ORBIT_PORTABLE_LAN_TEST=1` 可额外测试便携版的临时局域网配对。
 - 暂存构建写入 `build/orbit/candidate`。正式打包前退出同一输出路径中运行的程序，移除 `ORBIT_STAGE` 环境变量再运行打包命令。`release` 中包含完整与轻量便携包、源码包和 `SHA256SUMS.txt`。可用 `Get-FileHash -Algorithm SHA256 -LiteralPath <下载文件>` 核对文件。
 
+## 安装助手与数据维护
+
+- 打包时还需 Windows 系统的 .NET Framework 4.x x64 编译器。scripts/installer.py 根据实际文件计算 SHA-256，把清单和版本编译进独立的 OrbitSetup.exe，源码在 scripts/OrbitSetup.cs。安装助手不需要 Python 环境。安装、升级、回滚和占用测试使用临时目录。
+- 仅本机已关联的看板可访问维护接口。server/maintenance.py 管理版本检查、只读自检和限时临时文件。server/backup.py 在当前授权范围内导出并事务合并，server/backup_bundle.py 校验 ZIP 条目、格式、数据规模及每张 PNG。不要将私有备份写入源码或发布目录。
+- 单独验证可运行 `python -m unittest tests.test_maintenance tests.test_backup tests.test_installer` 和 `npm run test:maintenance`。浏览器用例使用模拟项目、真实的本机备份和恢复接口，更新查询由测试拦截。
+
 ## 隔离文字对话
 
 - `server/relay.py` 管理单设备单项目限时授权、预览和本机对话库。手机操作需要外出访问、有效会话、额外授权和匹配的账号视图。普通局域网配对、全机历史和未归类项目不提供对话接口。对话预览和发送分开，客户端只确认一次性票据。

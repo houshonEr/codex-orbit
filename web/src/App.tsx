@@ -54,6 +54,21 @@ import { ThemeButton } from './Theme'
 import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import DetailPanel from './Detail'
 
+const Maintenance = lazy(() =>
+  import('./Maintenance').catch(() => ({
+    default: ({ close }: { close: () => void }) => (
+      <Modal label="暂时无法打开维护中心" className="popup" close={close}>
+        <div className="popup-body">
+          <p>暂时无法加载维护工具。请检查连接并刷新页面。</p>
+          <button className="secondary" onClick={close}>
+            关闭
+          </button>
+        </div>
+      </Modal>
+    ),
+  })),
+)
+
 const ReportDialog = lazy(() =>
   import('./Report').catch(() => ({
     default: ({ close }: { close: () => void }) => (
@@ -114,8 +129,11 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const [relayStart, setRelayStart] = useState<string>()
   const [pulse, setPulse] = useState('')
   const [report, setReport] = useState<{ project: string; range?: string }>()
-  const [modal, setModal] = useState<'settings' | 'phone' | 'account' | 'news' | 'storage' | ''>(() => {
+  const [modal, setModal] = useState<
+    'settings' | 'phone' | 'account' | 'news' | 'storage' | 'maintenance' | ''
+  >(() => {
     if (isMobile) return ''
+    if (location.hash === '#maintenance' && feed.view && !feed.computer) return 'maintenance'
     return location.hash === '#phone' ? 'phone' : location.hash === '#settings' ? 'settings' : ''
   })
   const [selected, select] = useState(taskInHash)
@@ -202,11 +220,16 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
     }
   }, [auto, sync])
   useEffect(() => {
-    if (!isMobile && ['#phone', '#settings'].includes(location.hash))
+    if (!isMobile && ['#phone', '#settings', '#maintenance'].includes(location.hash))
       history.replaceState(null, '', location.pathname)
   }, [isMobile])
   useEffect(() => {
     const hashChange = () => {
+      if (location.hash === '#maintenance' && !isMobile && feed.view && !feed.computer) {
+        history.replaceState(null, '', location.pathname)
+        if (!document.querySelector('dialog[open]')) setModal('maintenance')
+        return
+      }
       select(taskInHash())
       setTab('result')
       setShowImage(false)
@@ -240,7 +263,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       window.removeEventListener('hashchange', hashChange)
       window.removeEventListener('keydown', hotkey)
     }
-  }, [])
+  }, [isMobile, feed.view, feed.computer])
   useEffect(() => {
     // Keep task and project names out of mobile browser history and tab previews.
     if (isMobile) {
@@ -432,6 +455,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
             setModal('settings')
           }}
           title="同步设置"
+          aria-label={isMobile ? undefined : '同步设置'}
         >
           <span className="host-icon">
             {offline ? <WifiOff size={20} /> : isMobile ? <Radio size={19} /> : <HardDrive size={20} />}
@@ -439,7 +463,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           </span>
           <span>
             <strong>
-              {isMobile ? (info.transport === 'tailnet' ? '外出访问' : '已连接电脑') : '本机 Codex'}
+              {isMobile ? (info.transport === 'tailnet' ? '外出访问' : '已连接电脑') : '本机 Codex · 设置'}
             </strong>
             <small>
               {offline
@@ -749,6 +773,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       )}
       {modal === 'settings' && (
         <Preferences
+          maintenance={editArchive && board.archive ? () => setModal('maintenance') : undefined}
           storage={editArchive && board.archive ? () => setModal('storage') : undefined}
           last={last}
           info={info}
@@ -760,6 +785,11 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           phone={() => setModal('phone')}
           stop={stop}
         />
+      )}
+      {modal === 'maintenance' && editArchive && board.archive && (
+        <Suspense fallback={<Spinner label="正在打开维护中心" />}>
+          <Maintenance version={info.version} refresh={updateArchive} close={() => setModal('')} />
+        </Suspense>
       )}
       {modal === 'storage' && editArchive && board.archive && (
         <StorageDialog board={board} refresh={updateArchive} close={() => setModal('')} />
