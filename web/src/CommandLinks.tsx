@@ -11,6 +11,7 @@ import {
 import { useFeed } from './feed'
 import { projectFor, type Board, type Task, type ArchiveItem } from './model'
 import type { ControlSeed } from './Control'
+import type { InboxCount } from './controlState'
 import { backgroundAlerts } from './Signals'
 import './command-links.css'
 
@@ -45,6 +46,7 @@ type Route = {
   open?: (s: ControlSeed) => void
   projects: Summary[]
   hub: boolean
+  inbox?: number
   local: boolean
   board: Board
 }
@@ -69,16 +71,22 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
   const [projects, set] = useState<Summary[]>([])
   const [ready, setReady] = useState(false)
   const [hub, setHub] = useState(false)
+  const [inbox, count] = useState<number>()
   const version = useRef(0)
   const pending = useRef(false)
   const refresh = useCallback(() => {
     if (!allowed) return
     const serial = ++version.current
     pending.current = true
-    void api<{ projects: Summary[]; hub?: boolean }>('control/summary', {}, AbortSignal.timeout(10000))
+    void api<{ projects: Summary[]; hub?: boolean; inbox?: InboxCount }>(
+      'control/summary',
+      {},
+      AbortSignal.timeout(10000),
+    )
       .then((r) => {
         if (version.current === serial) {
           setHub(r.hub === true || r.projects.some((p) => p.hub === true))
+          count(r.inbox ? r.inbox.approve + r.inbox.answer + r.inbox.join : undefined)
           set((prev) => (JSON.stringify(prev) === JSON.stringify(r.projects) ? prev : r.projects))
         }
       })
@@ -96,6 +104,7 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
     if (!allowed) {
       set([])
       setHub(false)
+      count(undefined)
       setReady(false)
       return
     }
@@ -118,7 +127,15 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
     }
   }, [refresh, allowed, auto, view])
   const first = preferredProject(projects)
-  return { ready, projects, refresh, first, hub, waiting: projects.reduce((n, p) => n + p.waiting, 0) }
+  return {
+    ready,
+    projects,
+    refresh,
+    first,
+    hub,
+    inbox,
+    waiting: inbox ?? projects.reduce((n, p) => n + p.waiting, 0),
+  }
 }
 
 export function CommandStrip() {

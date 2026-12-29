@@ -87,6 +87,12 @@ $env:ORBIT_STAGE = '1'
 - 电脑的 `control/trust/batch` 只接受已批准设备、明确的项目列表、权限和期限。核对当前设备版本、目录和已有规则后，统一写入用户设置，禁止逐项覆盖。信任配置不包括未来项目。
 - `tests.test_hub_http`、`tests.test_desktop_adapter`、`npm run test:desktop` 覆盖批量失败、过期、跨项目切换、暂停回切、恢复确认、重复请求和审批权限。测试使用隔离数据与模拟桌面，真实锁屏行为与客户端版本仍需实机验证。
 
+### 审批与待办中心
+
+`server/inbox.py` 在控制锁内生成只读条目。`control/summary` 返回按 approve、answer、join 汇总的数字。`control/hub` 仅列出当前范围允许的条目，`control/status` 用同一投影随详情返回原请求引用，并把它纳入 rev。列表标识绑定项目、来源、问题及当前授权，只用于核对列表与详情。提交仍使用原来的 respond、desktop/decide 或接入操作。
+
+活动任务优先于同一项目的后台等待提示。桌面检查有时效限制，窗口或延迟探测结果变化时重新取样。接入前没有实际问题内容，禁止把等待提示当成真实审批卡。详情关闭自动接管，手机与电脑并发操作由原控制通道核实。可运行 `python -m unittest tests.test_inbox tests.test_inbox_http tests.test_desktop_http` 验证投影、路由及迟到的后台结果。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

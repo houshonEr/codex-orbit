@@ -61,7 +61,7 @@ function Progress({ task }: { task: Task }) {
   )
 }
 
-function LiveSheet({
+export function LiveSheet({
   gate,
   project,
   task,

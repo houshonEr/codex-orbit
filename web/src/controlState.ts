@@ -156,7 +156,32 @@ export type TaskPick = {
 export function picking(pick?: TaskPick | null) {
   return !!pick && ['checking', 'reveal', 'locate'].includes(pick.phase)
 }
+export type InboxItem = {
+  id: string
+  project: string
+  task: string
+  source: 'desktop' | 'control' | 'terminal' | 'background'
+  kind: 'approval' | 'input'
+  action: 'approve' | 'answer' | 'join'
+  created: number
+}
+export type InboxCount = Record<InboxItem['action'], number>
+export function matchesInbox(item: InboxItem, status: Status) {
+  return (
+    status.project === item.project &&
+    status.inbox?.some(
+      (i) =>
+        i.id === item.id &&
+        i.project === item.project &&
+        i.task === item.task &&
+        i.source === item.source &&
+        i.action === item.action &&
+        i.kind === item.kind,
+    )
+  )
+}
 export type Status = {
+  inbox?: InboxItem[]
   pick?: TaskPick | null
   auto?: AutoAccess | null
   trust: { id: string; project: string; device: string; rights: Right[]; until: number } | null
@@ -212,6 +237,7 @@ export function useControl(
   refresh: () => Promise<void>,
   selected: boolean,
   received?: Status,
+  item?: InboxItem,
 ) {
   const { api, view } = useFeed()
   const scope = view + ':' + project
@@ -437,6 +463,19 @@ export function useControl(
 
   async function request(op: string, fields: object, hint: string, receipt?: string) {
     if (writes.current || !status) return
+    if (
+      item &&
+      (!fresh.current ||
+        document.hidden ||
+        document.visibilityState !== 'visible' ||
+        previous.current !== status ||
+        !matchesInbox(item, status) ||
+        !['desktop/decide', 'respond', 'attach', 'desktop/join'].includes(op))
+    ) {
+      fail('待办或连接状态已变化，请重新核对。未提交操作。')
+      void read()
+      return
+    }
     const resume = op === 'trust/resume'
     const pickingTask = op === 'trust/pick'
     if (pickingTask) {

@@ -297,6 +297,33 @@ class DesktopHTTPTests(unittest.TestCase):
         self.denied("desktop/decide", **fields)
         self.assertEqual([a for a, _ in self.window.actions], ["decline"])
 
+    def test_previous_probe_cannot_restore_a_join_hint_after_a_decision(self):
+        # The daemon may be slower than both the window scan and the user.
+        pending, release = threading.Event(), threading.Event()
+
+        def delayed(spec):
+            pending.set()
+            release.wait(8)
+            return "approval"
+
+        self.window.screen.update(approval="是否写入演示文件", request="demo-card", steer=False)
+        with patch("server.desktop.probe_background", side_effect=delayed):
+            self.addCleanup(release.set)
+            row = self.connect()
+            self.assertTrue(pending.wait(2))
+            binding = self.app.control.desktop.session
+            probe = binding.probing
+            self.assertIsNotNone(probe)
+            fields = self.action(row, request=row["approval"]["id"], decision="decline")
+            self.call("desktop/decide", mobile=True, **fields)
+            self.receipt("confirmed")
+        release.set()
+        probe.join(2)
+        self.assertFalse(probe.is_alive())
+        self.assertFalse(binding.pending)
+        self.assertEqual(self.call(mobile=True)["inbox"], [])
+        self.assertEqual(self.window.actions, [("decline", "")])
+
     def test_revocation_while_checking_does_not_send_or_auto_rebind(self):
         row = self.connect()
         self.window.release.clear()

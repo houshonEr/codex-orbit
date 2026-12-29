@@ -16,7 +16,8 @@ import {
 } from 'lucide-react'
 import { useFeed } from './feed'
 import { HttpError, fullDate, when, type Board, type Project, type Task } from './model'
-import { desktopRights, type Right, type Status } from './controlState'
+import { desktopRights, type Right, type Status, type InboxItem } from './controlState'
+import { InboxEntry, InboxList, type InboxFilter } from './ControlInbox'
 import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ProjectMark, Spinner } from './ui'
 import './ControlHub.css'
@@ -38,6 +39,7 @@ type Member = {
   ticket: string
 }
 type Hub = {
+  inbox?: InboxItem[]
   local: boolean
   projects: Member[]
   activeProject: string
@@ -67,6 +69,8 @@ const modes = {
 }
 export type HubFilter = { project: string; query: string; state: keyof typeof tabs }
 type Props = {
+  inbox?: InboxFilter
+  showInbox: (filter?: InboxFilter) => void
   board: Board
   local: boolean
   filter: HubFilter
@@ -207,6 +211,7 @@ function useHub({ local, open, onChange }: Props) {
     data,
     busy,
     fresh,
+    offline,
     error: error || (offline ? '暂时无法同步任务台。连接恢复后会重新核对权限。' : ''),
     notice,
     clear,
@@ -227,6 +232,22 @@ export function ControlHub(props: Props) {
   const [review, select] = useState<Row>()
   const search = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
+  if (props.inbox)
+    return (
+      <InboxList
+        board={board}
+        items={data?.inbox}
+        loaded={!!data}
+        filter={props.inbox}
+        change={props.showInbox}
+        offline={gate.offline}
+        fresh={fresh}
+        read={() => {
+          props.onChange()
+          void read()
+        }}
+      />
+    )
   const projects = board.projects.filter((p) => p.id !== 'unassigned')
   const byId = new Map(projects.map((p) => [p.id, p]))
   const tasks = new Map(board.tasks.map((t) => [t.id, t]))
@@ -295,6 +316,7 @@ export function ControlHub(props: Props) {
         </div>
         <OrbitPlate />
         <div className="ct-line">
+          {data?.inbox && <InboxEntry count={data.inbox.length} show={props.showInbox} busy={busy} />}
           <button className="icon-btn" aria-label="同步任务台" onClick={read} disabled={busy}>
             <RotateCw size={17} />
           </button>

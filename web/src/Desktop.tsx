@@ -455,13 +455,13 @@ const commands = {
 } as const
 type Command = keyof typeof commands
 type Action = Command | 'probe'
-type Selection = { action: Command; snapshot: DesktopStatus }
+export type Selection = { action: Command; snapshot: DesktopStatus }
 
 function verifiedLock(desktop: DesktopStatus) {
   return desktop.condition === 'locked' && desktop.lockAccess === true && desktop.lockReady === true
 }
 
-function permits(gate: Gate, action: Action, target: DesktopStatus) {
+export function permits(gate: Gate, action: Action, target: DesktopStatus) {
   const { status, enabled, can } = gate
   const desktop = status.desktop
   if (!desktop || desktop.state === 'off' || !desktop.task || desktop.task !== target.task) return false
@@ -540,7 +540,7 @@ function permits(gate: Gate, action: Action, target: DesktopStatus) {
   }
 }
 
-function DesktopReview({
+export function DesktopReview({
   gate,
   project,
   task,

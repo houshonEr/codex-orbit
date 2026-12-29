@@ -285,7 +285,7 @@ class Desktop:
             if time.monotonic() < row.retry_at:
                 raise ValueError("请稍后再检查后台服务。")
             row.retry_at = time.monotonic() + 5
-            row.background = "checking"
+            row.reset_probe()
             row.publish("checking", BACKGROUND["checking"])
             row.wake.set()
             return
@@ -337,12 +337,18 @@ class Binding:
         self.window_prefix = ""
         self.mark = self.anchor = self.handled = None
         self.stamp = self.retry_at = 0
-        self.probed = ""
-        self.pending = self.joining = False
-        self.probe_at = 0
+        self.joining = False
         self.probing = None
-        self.background = "checking" if not lease.trust and "execute" in lease.rights else "idle"
+        self.reset_probe()
         self.publish("checking", "正在确认电脑上选中的对话。")
+
+    def reset_probe(self):
+        # A delayed daemon observation from the preceding turn or decision is no
+        # longer evidence for a join hint, even if this binding is still live.
+        self.probe_epoch = object()
+        self.probed = self.pending = ""
+        self.probe_at = 0
+        self.background = "checking" if not self.lease.trust and "execute" in self.lease.rights else "idle"
 
     def picking(self):
         return bool(self.route and self.route.phase in ("checking", "reveal", "locate"))
@@ -360,18 +366,23 @@ class Binding:
     def retry(self):
         # No new turn has been submitted. Resume observation only, never replay an action.
         self.joining = False
-        self.background = "checking"
+        self.reset_probe()
         self.mark = None
         self.publish("checking", "未接入后台，正在重新核对原任务。")
         self.wake.set()
 
-    def check_host(self, task):
+    def check_host(self, task, epoch):
         result = probe_background(dict(self.spec, task=task, latest=task))
         with self.c.lock:
             self.probing = None
-            if self.service.session is not self or self.task != task or self.joining:
+            if (
+                self.service.session is not self
+                or self.task != task
+                or self.joining
+                or epoch is not self.probe_epoch
+            ):
                 return
-            self.pending = result in ("input", "approval")
+            self.pending = result if result in ("input", "approval") else ""
             self.background = "available" if self.pending else result
             self.probed = task
             self.probe_at = time.monotonic() + (20 if self.background == "available" else 90)
@@ -436,6 +447,7 @@ class Binding:
             code,
             lock_ready,
             background,
+            self.pending,
             (screen or {}).get("anchor"),
             (screen or {}).get("canLocate"),
             (screen or {}).get("locateKey"),
@@ -618,6 +630,8 @@ class Binding:
             if self.service.session is self:
                 if updated and kind == "recover":
                     self.task = updated["task"]
+                if kind in ("accept", "decline", "recover", "suspend"):
+                    self.reset_probe()
                 if updated and permission is self.permission and kind in ("recover", "reveal"):
                     with suppress(OSError, ValueError, RuntimeError):
                         self.c.auto.confirmed(self, kind)
@@ -665,7 +679,7 @@ class Binding:
                                 if not self.probing and not self.joining and not self.action:
                                     probe = threading.Thread(
                                         target=self.check_host,
-                                        args=(self.task,),
+                                        args=(self.task, self.probe_epoch),
                                         name="orbit-probe",
                                         daemon=True,
                                     )

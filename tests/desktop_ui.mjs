@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current',
+        '.ct-page,.ct-sheet,.ct-grid,.ct-panel,.ct-actions,.dt-heading,.dt-receipt,.dt-actions,.dt-device,.ct-command,.dt-foot,.dt-alt,.dt-background,.dt-lock,.dt-days,.dt-trust,.lv-clipboard,.dt-auto,.dt-auto-stages,.dt-project,.pk-option,.pk-list,.pk-head,.pk-steps,.pk-search,.pk-selected,.hb-grid,.hb-tabs,.hb-tools,.hb-scope,.hb-foot,.hb-tasks,.hb-current,.ib-tabs,.ib-list,.ib-detail,.ib-item,.ib-paper,.ib-columns',
       ),
     ]
       .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 3)
@@ -24,34 +24,39 @@ async function check(page, label, scope = page) {
   const automaticShot = label?.endsWith('180')
   const pickerShot = label?.endsWith('190')
   const hubShot = label?.endsWith('200')
+  const inboxShot = label?.endsWith('210')
   if (
     label &&
-    (hubShot
-      ? ['1', label].includes(process.env.ORBIT_200_SHOTS)
-      : pickerShot
-        ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
-        : automaticShot
-          ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
-          : trustShot
-            ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
-            : lockShot
-              ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
-              : process.env.ORBIT_PROJECT_SHOTS === '1' ||
-                (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
+    (inboxShot
+      ? ['1', label].includes(process.env.ORBIT_210_SHOTS)
+      : hubShot
+        ? ['1', label].includes(process.env.ORBIT_200_SHOTS)
+        : pickerShot
+          ? ['1', label].includes(process.env.ORBIT_190_SHOTS)
+          : automaticShot
+            ? ['1', label].includes(process.env.ORBIT_180_SHOTS)
+            : trustShot
+              ? ['1', label].includes(process.env.ORBIT_170_SHOTS)
+              : lockShot
+                ? ['1', label].includes(process.env.ORBIT_160_SHOTS)
+                : process.env.ORBIT_PROJECT_SHOTS === '1' ||
+                  (current && ['1', label].includes(process.env.ORBIT_150_SHOTS)))
   ) {
-    const dir = hubShot
-      ? '.local/v200'
-      : pickerShot
-        ? '.local/v190'
-        : automaticShot
-          ? '.local/v180'
-          : trustShot
-            ? '.local/v170'
-            : lockShot
-              ? '.local/v160'
-              : current
-                ? '.local/v150'
-                : '.local/v140'
+    const dir = inboxShot
+      ? '.local/v210'
+      : hubShot
+        ? '.local/v200'
+        : pickerShot
+          ? '.local/v190'
+          : automaticShot
+            ? '.local/v180'
+            : trustShot
+              ? '.local/v170'
+              : lockShot
+                ? '.local/v160'
+                : current
+                  ? '.local/v150'
+                  : '.local/v140'
     await mkdir(dir, { recursive: true })
     await sharp(await scope.screenshot({ animations: 'disabled' }))
       .flatten({ background: '#f8f5eb' })
@@ -60,7 +65,9 @@ async function check(page, label, scope = page) {
         dir +
           '/' +
           label +
-          (current || lockShot || trustShot || automaticShot || pickerShot || hubShot ? '' : '140') +
+          (current || lockShot || trustShot || automaticShot || pickerShot || hubShot || inboxShot
+            ? ''
+            : '140') +
           '.webp',
       )
   }
@@ -1614,5 +1621,351 @@ await fixture(async ({ pc, phone, call }) => {
   await Promise.all([mobile, pc].map((page) => page.unrouteAll({ behavior: 'wait' })))
   console.log(
     '✓ hub aggregation, batch scope, current approval, interrupted switch, lost reply, filter and keyboard, 320–1440 px',
+  )
+}, 'control')
+
+// Synthetic inbox. List IDs and operation IDs must never be interchangeable.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const projects = ['星图工作室', '潮汐观测站', '微型博物馆'].map(
+    (name) => board.projects.find((p) => p.name === name).id,
+  )
+  const [sky, sea, museum] = projects
+  const baseline = await call('control/status', { project: sky })
+  const source = board.tasks.find((t) => t.project === sky && t.state === 'running')
+  const now = Date.now()
+  const sample = (project, n, title) => ({
+    ...source,
+    id: 'demo-review-' + n,
+    thread: 'inbox-thread-' + n,
+    project,
+    title,
+    number: n,
+    updated: now - n * 30000,
+  })
+  const tide = sample(sea, 4, '确认潮汐周报的时间范围')
+  const exhibit = sample(museum, 7, '整理展厅的藏品索引')
+  const legend = sample(sky, 2, '统一星座图例与导出配色')
+  const map = sample(sky, 5, '检查星座连线与标注')
+  const tasks = [source, tide, exhibit, legend, map]
+  const entry = (task, source, kind, action, n) => ({
+    id: 'entry-' + n,
+    project: task.project,
+    task: task.id,
+    source,
+    kind,
+    action,
+    created: now - 60000 * n,
+  })
+  const desktop = entry(source, 'desktop', 'approval', 'approve', 8)
+  const question = entry(tide, 'control', 'input', 'answer', 5)
+  const hints = [source, legend, map].map((t, i) => ({
+    ...entry(t, 'terminal', i === 1 ? 'input' : 'approval', 'join', i + 1),
+    created: 0,
+  }))
+  const replies = { ...question, id: 'entry-question', project: sky, task: legend.id }
+  const command = { ...desktop, id: 'entry-job', source: 'control', task: '' }
+  let desk = [desktop, question, entry(exhibit, 'terminal', 'approval', 'join', 3)]
+  let phoneRows = hints
+  let onlyApproval = false
+  let lost = false
+  let failWrite = false
+  let revision = 1
+  const sent = []
+  const details = (local, project, rows) => {
+    const inbox = rows.filter((r) => r.project === project)
+    const approval = inbox.find((i) => i.source === 'desktop')
+    const pending = inbox.find((i) => i.source !== 'desktop' && i.action !== 'join')
+    const online = inbox.filter((i) => i.action === 'join' && i.source === 'terminal')
+    const host = inbox.find((i) => i.action === 'join' && i.source === 'background')
+    const rights = onlyApproval ? ['approve'] : ['execute', 'approve']
+    return {
+      ...baseline,
+      local,
+      project,
+      rights,
+      enabled: true,
+      resumed: false,
+      serverTime: Date.now(),
+      until: now + 7200000,
+      channel: 'sample',
+      rev: 'inbox-' + revision,
+      inbox,
+      devices: local ? baseline.devices : [],
+      device: '',
+      auto: local
+        ? null
+        : { enabled: true, paused: false, state: 'connect', task: source.id, ticket: 'avoid-auto' },
+      desktop: approval
+        ? {
+            state: 'ready',
+            task: approval.task,
+            token: 'card-' + approval.id,
+            mobile: true,
+            selectable: true,
+            supported: true,
+            condition: 'locked',
+            lockReady: true,
+            lockAccess: true,
+            capabilities: ['approve'],
+            approval: {
+              id: 'card-' + approval.id,
+              detail: '运行排版检查，核对手机星图中图例与星名的间距。\n\nnpm run check:layout',
+            },
+          }
+        : host
+          ? {
+              state: 'blocked',
+              task: host.task,
+              token: 'host-card',
+              mobile: true,
+              selectable: true,
+              supported: true,
+              condition: 'locked',
+              lockReady: false,
+              lockAccess: false,
+              background: 'available',
+              capabilities: ['join'],
+            }
+          : null,
+      jobs: pending
+        ? [
+            {
+              id: 'job-a',
+              state: 'waiting',
+              mobile: false,
+              title: '核对星图配色与输出',
+              mode: 'new',
+              task: pending.task,
+              point: pending.task,
+              thread: legend.thread,
+              question:
+                pending.kind === 'input'
+                  ? {
+                      id: 'question-one',
+                      kind: 'input',
+                      title: '确认图例配色',
+                      detail: '深色模式下，星座图例希望使用哪套配色？',
+                      options: ['月白与青绿', '暖金与深蓝'],
+                    }
+                  : {
+                      id: 'question-two',
+                      kind: 'file',
+                      title: '更新星图配色',
+                      detail: '将配色写入图例样式表。',
+                      options: [],
+                    },
+            },
+          ]
+        : [],
+      live: online.length
+        ? {
+            ...baseline.live,
+            host: 'online',
+            tasks: Object.fromEntries(online.map((i) => [i.task, i.kind])),
+            messages: [],
+          }
+        : undefined,
+    }
+  }
+  async function setup(page, local) {
+    await page.route('**/api/board*', async (route) => {
+      const headers = route.request().headers()
+      delete headers['if-none-match']
+      delete headers['x-orbit-delta']
+      const response = await route.fetch({ headers })
+      if (response.status() !== 200) return route.fallback()
+      const value = await response.json()
+      return route.fulfill({ response, json: { ...value, tasks: [...tasks.slice(1), ...value.tasks] } })
+    })
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request(),
+        op = req.url().split('/api/control/')[1],
+        fields = req.postDataJSON()
+      const rows = local ? desk : phoneRows
+      const scope = local ? projects : [sky]
+      const send = (json) => route.fulfill({ json })
+      if (op === 'summary')
+        return send({
+          projects: scope.map((project) => ({
+            project,
+            hub: true,
+            enabled: project === sky,
+            waiting: 0,
+            queued: 0,
+            running: 1,
+            canExecute: false,
+            rev: String(revision),
+          })),
+          hub: true,
+          inbox: Object.fromEntries(
+            ['approve', 'answer', 'join'].map((a) => [a, rows.filter((r) => r.action === a).length]),
+          ),
+        })
+      if (op === 'hub') {
+        if (lost && !local) return route.abort()
+        return send({
+          local,
+          inbox: rows,
+          projects: scope.map((project) => ({
+            project,
+            mode: 'temporary',
+            rights: [],
+            tasks: [],
+            until: now + 60000,
+            reason: '',
+            ticket: '',
+          })),
+          activeProject: sky,
+          activeTask: '',
+          devices: [],
+          setup: '',
+          free: 0,
+        })
+      }
+      if (op === 'status') return send(details(local, fields.project, rows))
+      sent.push({ op, fields })
+      if (failWrite) return route.abort()
+      revision++
+      if (local) desk = desk.filter((r) => r.project !== fields.project)
+      else phoneRows = []
+      return send(details(local, fields.project, []))
+    })
+    await page.reload()
+    // A non-empty counter is part of the mobile button's accessible text.
+    if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+    else await page.locator('.mobile-nav .command-nav').click()
+    await button(page, '审批与待办').click()
+    await page.locator('.ib-item').first().waitFor()
+  }
+  await setup(pc, true)
+  await setup(mobile, false)
+  await check(pc, 'inboxwide210')
+  await check(mobile, 'inboxphone210')
+  await pc.getByLabel('筛选待办项目').selectOption(sea)
+  assert.equal(await pc.locator('.ib-item').count(), 1)
+  await pc.getByLabel('筛选待办项目').selectOption('')
+  assert.equal(await pc.locator('.ib-item').count(), 3)
+  assert.equal(sent.length, 0)
+  const rows = mobile.locator('.ib-view')
+  const search = mobile.getByLabel('搜索待办')
+  const back = async () => {
+    await button(mobile, '返回待办').click()
+    await mobile.locator('.ib-page').waitFor()
+  }
+  const sync = async (next) => {
+    phoneRows = next
+    revision++
+    await button(mobile, '同步待办').click()
+  }
+  lost = true
+  await button(mobile, '同步待办').click()
+  await mobile.getByText(/暂时无法同步待办/).waitFor()
+  assert.ok(await rows.first().isDisabled())
+  lost = false
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await mobile.getByText(/暂时无法同步待办/).waitFor({ state: 'detached' })
+  await button(mobile, '需接入').click()
+  await search.fill('手机')
+  await search.press('ArrowDown')
+  await mobile.keyboard.press('Enter')
+  await button(mobile, '核对接入').waitFor()
+  await check(mobile, 'inboxjoin210')
+  await back()
+  await rows.first().waitFor()
+  assert.equal(await search.inputValue(), '手机')
+  assert.equal(await button(mobile, '需接入').getAttribute('aria-pressed'), 'true')
+  onlyApproval = true
+  await rows.first().click()
+  await button(mobile, '核对接入').click()
+  await button(sheet(mobile, '接入当前轮次'), '确认接入').click()
+  await mobile.getByText(/已提交接入请求/).waitFor()
+  assert.equal(sent[0].op, 'attach')
+  assert.equal(sent[0].fields.task, source.id)
+  onlyApproval = false
+  await back()
+  await button(mobile, '全部').click()
+  await search.fill('')
+  await sync([replies])
+  await button(mobile, '待答复').click()
+  await rows.first().click()
+  await button(mobile, '月白与青绿').click()
+  await check(mobile, 'inboxinput210')
+  await button(mobile, '预览答复').click()
+  await button(mobile, '确认答复').click()
+  await mobile.getByText(/答复已送达/).waitFor()
+  assert.equal(sent[1].op, 'respond')
+  assert.equal(sent[1].fields.answer, '月白与青绿')
+  assert.equal(sent[1].fields.request, 'question-one')
+  await back()
+  await button(mobile, '待审批').click()
+  await sync([desktop])
+  await rows.first().click()
+  await mobile.locator('.theme-btn').click()
+  await button(mobile, '核对并批准').click()
+  const dialog = sheet(mobile, '核对桌面审批')
+  await dialog.waitFor()
+  await check(mobile, 'inboxreview210')
+  phoneRows = [{ ...desktop, id: 'replaced' }]
+  revision++
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await mobile.locator('.ib-stale').waitFor()
+  assert.equal(await dialog.count(), 0)
+  await check(mobile, 'inboxstale210')
+  assert.equal(sent.length, 2)
+  await back()
+  await rows.first().click()
+  await button(mobile, '核对并批准').click()
+  await button(dialog, '仅允许这一次').click()
+  await mobile.getByText(/决定已提交/).waitFor()
+  assert.equal(sent[2].op, 'desktop/decide')
+  assert.equal(sent[2].fields.request, 'card-replaced')
+  await back()
+  await sync([command])
+  await rows.first().click()
+  await button(mobile, '拒绝').click()
+  failWrite = true
+  await button(mobile, '确认拒绝').click()
+  await mobile.getByText(/未收到回执/).waitFor()
+  assert.equal(sent[3].fields.request, 'question-two')
+  assert.equal(sent[3].fields.decision, 'decline')
+  await back()
+  await button(mobile, '全部').click()
+  await sync(hints)
+  await rows.nth(2).waitFor()
+  for (const width of [320, 360, 430, 768]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await sync([])
+  await mobile.getByText('暂无待办', { exact: true }).waitFor()
+  assert.equal(sent.length, 4)
+  failWrite = false
+  const hosted = { ...hints[0], source: 'background', id: 'host-item' }
+  await sync([hosted])
+  onlyApproval = true
+  await rows.first().click()
+  await mobile.getByText(/当前设备无法接入/).waitFor()
+  assert.equal(await button(mobile, '核对接入').count(), 0)
+  await back()
+  onlyApproval = false
+  await rows.first().click()
+  await button(mobile, '核对接入').click()
+  await button(sheet(mobile, '接入后台'), '确认接入本轮').click()
+  await mobile.getByText(/已提交接入请求/).waitFor()
+  assert.equal(sent[4].op, 'desktop/join')
+  assert.equal(sent[4].fields.token, 'host-card')
+  assert.equal(sent.length, 5)
+  await back()
+  await button(mobile, '返回控制').click()
+  await button(mobile, '审批与待办').waitFor()
+  for (const width of [320, 390]) {
+    await mobile.setViewportSize({ width, height: 844 })
+    await check(mobile)
+  }
+  await Promise.all([mobile, pc].map((page) => page.unrouteAll({ behavior: 'wait' })))
+  console.log(
+    '✓ inbox approval, answer, terminal approval-only, stale review, lost delivery, keyboard, reconnect and 320–1440 px layouts',
   )
 }, 'control')

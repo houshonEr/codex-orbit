@@ -8,6 +8,7 @@ import time
 from .auto_desktop import Offer
 from .codex import CodexError
 from .control_target import project_identity
+from .inbox import project_inbox
 from .relay import ms
 from .remote import RemoteDenied
 from .settings import DAY, ID, MAX_TRUST, RIGHTS, DesktopTrust
@@ -64,7 +65,7 @@ class Hub:
             self.setup = Offer(identity, secrets.token_hex(16), now + 180)
         return self.setup.ticket, roots
 
-    def _projects(self, scope, view):
+    def projects(self, scope, view):
         projects = self.c._projects(view)
         if scope.projects is not None:
             projects.intersection_update(scope.projects)
@@ -78,7 +79,7 @@ class Hub:
             or not any(d["id"] == approved.device for d in devices)
         ):
             raise RemoteDenied()
-        projects = self._projects(scope, view)
+        projects = self.projects(scope, view)
         rules = c.app.remote.settings.trusted(c.owner)
         ticket, eligible = self._configuration(scope, view, devices, rules, projects)
         if (
@@ -136,10 +137,11 @@ class Hub:
 
     def read(self, scope, view, grant, devices):
         c = self.c
-        projects = self._projects(scope, view)
+        projects = self.projects(scope, view)
         rules = c.app.remote.settings.trusted(c.owner)
         groups = c.picker.latest(scope, view)
         visible = []
+        inbox = []
         active = c.lease if c.lease and (not grant or grant == c.lease.grant) else None
         source = c.desktop.session if active else None
         current = source.task if source else ""
@@ -150,6 +152,11 @@ class Hub:
             if grant and not rule and not lease:
                 continue
             mode = ("active" if lease.trust else "temporary") if lease else "trusted" if rule else "available"
+            inbox.extend(
+                project_inbox(
+                    c, pid, grant, lease, view, desktop=data if c.desktop.bound(pid) is source else {}
+                )
+            )
             access = lease or rule
             rows = groups.get(pid, [])
             offer = c.picker.status(pid, grant, rule, scope, view, across=True, rows=rows) if grant else None
@@ -188,6 +195,7 @@ class Hub:
         return dict(
             local=not grant,
             projects=visible,
+            inbox=inbox,
             activeProject=active.project if active else "",
             activeTask=current,
             devices=[] if grant else devices,

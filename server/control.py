@@ -19,6 +19,7 @@ from .control_target import _target, live_target, prepare, project_identity, val
 from .desktop import OPS, PC_ONLY, Binding, Desktop
 from .desktop_hub import Hub, check_batch
 from .desktop_pick import Picker
+from .inbox import project_inbox
 from .live import HOST_ERRORS, LOCAL, OPERATIONS, Links
 from .media import key
 from .relay import MESSAGES as RELAY_MESSAGES
@@ -642,6 +643,7 @@ class Control:
 
     def _summary(self, projects, grant, view):
         rows = []
+        counts = dict(approve=0, answer=0, join=0)
         rules = self.app.remote.settings.trusted(self.owner)
         for pid in sorted(projects):
             lease = self._access(pid, grant)
@@ -683,6 +685,8 @@ class Control:
             attention = [t for t, state in pending.items() if state in ("input", "approval")]
             desktop = self.desktop.bound(pid) if not grant or lease else None
             info = desktop.status() if desktop else {}
+            for entry in project_inbox(self, pid, grant, lease, view, desktop=info):
+                counts[entry["action"]] += 1
             hosted = info.get("background") == "available" and "join" in info["capabilities"]
             linked = hosted or info.get("state") in ("ready", "sending")
             if desktop and (info.get("approval") or hosted and desktop.pending):
@@ -706,7 +710,7 @@ class Control:
             )
             row["rev"] = key(json.dumps(row), item.get("id", ""), str(item.get("updated", "")))
             rows.append(row)
-        return {"projects": rows, "hub": True}
+        return {"projects": rows, "hub": True, "inbox": counts}
 
     def _status(self, project, grant, devices, known, view, scope):
         lease = self._access(project, grant)
@@ -754,6 +758,9 @@ class Control:
             live=self.links.data(project, view, permitted, lease, bool(grant)),
             jobs=jobs,
             log=log,
+        )
+        result["inbox"] = project_inbox(
+            self, project, grant, lease, view, desktop=result["desktop"], live=result["live"]
         )
         result["pick"] = self.picker.status(project, grant, rule, scope, view)
         result["auto"] = self.auto.status(project, grant, rule, lease, view, result["desktop"])
@@ -1197,7 +1204,7 @@ class Control:
         with self.lock:
             self._authenticate(op, fields, scope, view, grant, current)
             if op == "summary":
-                return self._summary(self._projects(view), grant, view)
+                return self._summary(self.hub.projects(scope, view), grant, view)
         project = fields.get("project")
         # Reading Tailscale or preparing images may take time. Check view, grant and channel
         # again afterwards, in the same critical section as the requested change.

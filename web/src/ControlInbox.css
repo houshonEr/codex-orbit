@@ -1,0 +1,232 @@
+.ib-open.secondary {
+  gap: 7px;
+  min-height: 40px;
+  padding-inline: 12px;
+  background: var(--card);
+}
+.hb-hero:has(.ib-open) {
+  flex-wrap: wrap;
+}
+.ib-item .ib-view,
+.ib-detail button.secondary,
+.ib-detail button.primary {
+  min-height: 44px;
+}
+.ib-open[data-waiting='true'] {
+  border-color: var(--ct-copper);
+  color: var(--ct-signal);
+}
+.ib-open b,
+.ib-tabs b {
+  font: 600 12px var(--mono);
+  min-width: 21px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  color: var(--teal);
+  background: var(--soft-green);
+}
+.ib-open[data-waiting='true'] b,
+.ib-tabs [data-action='approve'] b,
+.ib-tag {
+  color: var(--ct-signal);
+  background: var(--ct-wash);
+}
+.ib-hero {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.ib-hero .ct-note {
+  display: block;
+  margin-top: 6px;
+}
+.ib-columns {
+  display: grid;
+  grid-template-columns: minmax(220px, 25%) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ct-space);
+}
+.ib-tabs,
+.ib-list,
+.ib-detail,
+.ib-paper {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.ib-main,
+.ib-item,
+.ib-aside {
+  min-width: 0;
+}
+.ib-tabs button,
+.ib-tag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
+}
+.ib-tabs button {
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 14px;
+}
+.ib-tabs b {
+  margin-left: auto;
+}
+.ib-tabs button[aria-pressed='true'],
+.ib-tabs button:hover {
+  color: var(--teal);
+  border-color: var(--teal);
+  background: var(--soft-green);
+}
+.ib-item {
+  padding: 17px 21px;
+  gap: 10px;
+  border-left: 3px solid var(--ct-forest);
+}
+.ib-item[data-action='approve'] {
+  border-left-color: var(--ct-copper);
+  background: linear-gradient(112deg, var(--ct-wash), var(--card) 65%);
+}
+.ib-tag {
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 5px 8px;
+  gap: 5px;
+  white-space: nowrap;
+}
+.ib-item[data-action='answer'] .ib-tag,
+.ib-join {
+  color: var(--teal);
+  background: var(--soft-green);
+}
+.ib-item[data-action='join'] .ib-tag {
+  color: var(--muted);
+  background: var(--surface);
+}
+.ib-item .hb-project {
+  font-weight: 550;
+  font-size: 13px;
+  color: var(--teal);
+  overflow-wrap: anywhere;
+}
+.ib-item h2,
+.ib-paper h1,
+.ib-join h2,
+.ib-detail .ct-note,
+.ib-detail .ct-route {
+  overflow-wrap: anywhere;
+}
+.ib-item h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.48;
+}
+.ib-item .ib-view {
+  font-size: 13px;
+}
+.ib-detail {
+  max-width: 800px;
+  margin-inline: auto;
+}
+.ib-paper {
+  gap: 16px;
+  padding: clamp(16px, 4vw, 30px);
+  border-top: 3px solid var(--ct-forest);
+}
+.ib-paper h1 {
+  font-size: 25px;
+  margin: 0;
+}
+.ib-join,
+.ib-stale {
+  padding: 19px;
+  border-radius: 12px;
+  line-height: 1.75;
+  font-size: 14px;
+}
+.ib-stale {
+  color: var(--ct-signal);
+  background: var(--ct-wash);
+  border: 1px solid var(--ct-copper);
+}
+.ib-stale p,
+.ib-join p {
+  margin: 0;
+  color: var(--ink);
+}
+@container command (max-width:760px) {
+  .ib-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 11px;
+  }
+  .ib-aside.ct-panel {
+    display: contents;
+  }
+  .ib-aside h2,
+  .ib-aside p {
+    display: none;
+  }
+  .ib-tabs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .ib-tabs button {
+    justify-content: center;
+    gap: 3px;
+    font-size: 13px;
+    padding: 5px 1px;
+    background: var(--card);
+  }
+  .ib-tabs svg {
+    display: none;
+  }
+  .ib-tabs b {
+    margin-left: 0;
+    min-width: 0;
+    padding: 2px 3px;
+  }
+  .ib-item {
+    padding: 15px;
+  }
+  .ib-detail .ib-paper {
+    gap: 13px;
+  }
+  .ib-detail .ib-join,
+  .ib-detail .ib-stale {
+    padding: 14px;
+  }
+  .ib-hero .ct-line {
+    gap: 4px;
+  }
+  .ib-hero .secondary,
+  .ct-toolbar .ib-open,
+  .ct-toolbar .hb-back {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+  .ib-hero h1 {
+    font-size: 24px;
+  }
+  .ib-item .ct-note {
+    font-size: 12px;
+  }
+}
+@container command (max-width:345px) {
+  .ib-tabs button {
+    flex-direction: column;
+  }
+  .ib-hero .secondary svg {
+    display: none;
+  }
+  .ct-toolbar .ib-open,
+  .ct-toolbar .hb-back {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+}

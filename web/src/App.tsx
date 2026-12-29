@@ -953,6 +953,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           open: actions.control,
           projects: commands.projects,
           hub: commands.hub,
+          inbox: commands.inbox,
           local: !isMobile,
           board,
         }}

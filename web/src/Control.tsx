@@ -1,7 +1,8 @@
-import { useContext, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import {
   Activity,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   BadgeCheck,
@@ -53,17 +54,28 @@ import {
   type ControlSeed,
   type Question,
   type Status,
+  type InboxItem,
+  matchesInbox,
 } from './controlState'
 import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ControlForm } from './ControlForm'
 import { CommandContext } from './CommandLinks'
 import './control.css'
-import { LiveTasks } from './LiveTasks'
+import { LiveSheet, LiveTasks } from './LiveTasks'
 import { TerminalCard, MessagePermission, ResumePoint } from './LiveTools'
-import { DesktopCard, DesktopPermission, MobileCodex, OfficialGuide } from './Desktop'
+import {
+  DesktopCard,
+  DesktopPermission,
+  MobileCodex,
+  OfficialGuide,
+  DesktopReview,
+  permits,
+  type Selection,
+} from './Desktop'
 import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
+import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 
 export type { ControlSeed } from './controlState'
 
@@ -90,6 +102,12 @@ export default function Control(props: Props) {
       ),
   )
   const [received, receive] = useState<Status>()
+  const [inbox, changeInbox] = useState<InboxFilter>()
+  function showInbox(next?: InboxFilter) {
+    receive(undefined)
+    changeInbox(next)
+    window.scrollTo(0, 0)
+  }
   const [filters, change] = useState<HubFilter>({ project: '', query: '', state: 'all' })
   const [seed, open] = useState<ControlSeed>(() => ({
     ...props.seed,
@@ -101,9 +119,20 @@ export default function Control(props: Props) {
       projects[0]?.id,
   }))
   const project = projects.find((p) => p.id === seed.project)
-  if (hub && route?.hub)
+  if (inbox?.item)
+    return (
+      <InboxDetail
+        key={inbox.item.id}
+        {...props}
+        item={inbox.item}
+        back={() => showInbox({ ...inbox, item: undefined })}
+      />
+    )
+  if (inbox || (hub && route?.hub))
     return (
       <ControlHub
+        inbox={inbox}
+        showInbox={showInbox}
         board={props.board}
         local={props.local}
         filter={filters}
@@ -160,6 +189,7 @@ export default function Control(props: Props) {
         project={project}
         seed={seed}
         received={received}
+        showInbox={showInbox}
         dashboard={
           route?.hub
             ? () => {
@@ -178,11 +208,277 @@ export default function Control(props: Props) {
   )
 }
 
+function InboxDetail({
+  item,
+  back,
+  board,
+  local,
+  refresh,
+  onChange,
+  actions,
+}: Props & { item: InboxItem; back: () => void }) {
+  const control = useControl(item.project, local, onChange, refresh, false, undefined, item)
+  const { status, busy, error, offline, read } = control
+  const [result, receipt] = useState('')
+  const [expired, expire] = useState(false)
+  const project = board.projects.find((p) => p.id === item.project)
+  const task = board.tasks.find((t) => t.id === item.task && t.project === item.project)
+  const valid = project && status && matchesInbox(item, status)
+  useEffect(() => {
+    if (status && !valid) expire(true)
+  }, [status, valid])
+  const gate: Gate | undefined = status && {
+    ...control,
+    status,
+    act: async (op, fields, hint) => {
+      const ok = await control.act(op, fields, hint)
+      if (ok) {
+        receipt(
+          item.action === 'join'
+            ? '已提交接入请求。请返回待办同步最新请求，再逐项核对。'
+            : hint || '决定已提交，请在电脑核对处理结果。',
+        )
+        onChange()
+      }
+      return ok
+    },
+  }
+  return (
+    <div className="content subpage ct-page ib-detail">
+      <div className="ct-between">
+        <button className="secondary" disabled={busy} onClick={back}>
+          <ArrowLeft size={15} />
+          返回待办
+        </button>
+        <button className="icon-btn" aria-label="重新核对待办" disabled={busy} onClick={read}>
+          <RotateCw size={17} />
+        </button>
+      </div>
+      <section className="ct-panel ib-paper">
+        <div className="ct-between">
+          {project && (
+            <span className="ct-route">
+              <ProjectMark project={project} />
+              <b>{project.name}</b>
+            </span>
+          )}
+          <span className="ct-note">
+            {inboxSources[item.source]}
+            {item.created > 0 && ' · ' + when(item.created)}
+          </span>
+        </div>
+        <h1>{item.action === 'join' ? '需先接入' : item.action === 'answer' ? '答复问题' : '核对审批'}</h1>
+        {task && (
+          <p className="ct-note">
+            第 {task.number} 轮 · {task.title}
+          </p>
+        )}
+        {error && (
+          <p className="ct-alert" role="alert">
+            {error}
+          </p>
+        )}
+        {result ? (
+          <p className="ct-receipt" role="status">
+            <CircleCheck size={17} />
+            {result}
+          </p>
+        ) : offline ? (
+          <p role="alert" className="ct-alert">
+            {offline} 将重新核对原请求。
+          </p>
+        ) : !gate ? (
+          <Spinner label="正在核对原请求" />
+        ) : !valid || expired || !project ? (
+          <InboxStale />
+        ) : (
+          <InboxAction item={item} gate={gate} task={task} project={project} actions={actions} />
+        )}
+      </section>
+    </div>
+  )
+}
+function InboxStale() {
+  return (
+    <div className="ib-stale ct-stack" role="alert">
+      <CircleAlert size={25} />
+      <h2>这条待办已失效</h2>
+      <p>原请求已处理，或任务与权限已变化。请返回待办重新选择和核对。</p>
+    </div>
+  )
+}
+function InboxAction({
+  item,
+  gate,
+  project,
+  task,
+  actions,
+}: {
+  item: InboxItem
+  gate: Gate
+  project: Project
+  task?: Task
+  actions: TaskActions
+}) {
+  const { status, desktop, busy, clear } = gate
+  const [selection, select] = useState<Selection>()
+  const [joined, join] = useState(false)
+  const [decision, ask] = useState<{ kind: Decision; request?: string; value?: string }>()
+  const waiting = status.jobs.filter((j) => j.state === 'waiting' && j.question)
+  const job = waiting.length === 1 ? waiting[0] : undefined
+  const q = job?.question
+  const terminal = item.source === 'terminal'
+  const live = task && status.live?.tasks[task.id]
+  const attached = !!(task && desktop && desktop.task === task.id)
+  const proof = JSON.stringify([
+    status.channel,
+    item.action === 'join'
+      ? terminal
+        ? live
+        : desktop?.task
+      : item.source === 'desktop'
+        ? desktop?.approval
+        : [job?.id, q],
+  ])
+  const [original] = useState(proof)
+  if (proof !== original || (!status.local && !gate.enabled)) return <InboxStale />
+  if (item.action === 'join') {
+    if (!task || task.archived || !['terminal', 'background'].includes(item.source)) return <InboxStale />
+    const allowed =
+      gate.can(item.kind === 'approval' ? 'approve' : 'execute') &&
+      (status.local || !status.resumed) &&
+      (terminal
+        ? status.live?.host === 'online' && live === item.kind && !desktop && !status.jobs.some(active)
+        : attached && desktop && permits(gate, 'join', desktop))
+    return (
+      <>
+        <div className="ib-join ct-stack">
+          <h2>
+            <Radio size={17} />
+            {item.kind === 'input' ? '这轮任务正在等你答复' : '这轮任务正在等待审批'}
+          </h2>
+          <p>请先核对并接入{terminal ? '共享终端' : 'Codex 后台'}中的原轮次。接入不会发送答复或批准操作。</p>
+          <p>接入后返回待办，重新打开对应请求，核对内容再决定。</p>
+        </div>
+        {allowed ? (
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => {
+              clear()
+              if (terminal) join(true)
+              else if (desktop) select({ action: 'join', snapshot: desktop })
+            }}
+          >
+            核对接入
+            <ArrowUpRight size={16} />
+          </button>
+        ) : (
+          <p className="ct-note">当前设备无法接入，请在电脑原窗口核对处理。</p>
+        )}
+        {allowed && joined && (
+          <LiveSheet
+            gate={gate}
+            task={task}
+            project={project}
+            linked
+            actions={actions}
+            close={() => join(false)}
+          />
+        )}
+        {allowed && selection && (
+          <DesktopReview
+            gate={gate}
+            project={project}
+            task={task}
+            selection={selection}
+            close={() => select(undefined)}
+          />
+        )}
+      </>
+    )
+  }
+  if (item.source === 'desktop') {
+    if (
+      !desktop?.approval?.detail.trim() ||
+      !attached ||
+      item.action !== 'approve' ||
+      item.kind !== 'approval'
+    )
+      return <InboxStale />
+    const review = (action: 'accept' | 'decline') => {
+      clear()
+      select({ action, snapshot: desktop })
+    }
+    return (
+      <>
+        <div className="ct-pending">
+          <h3>
+            <ShieldCheck size={17} />
+            桌面请求
+          </h3>
+          <pre className="ct-command" dir="ltr">
+            {desktop.approval.detail}
+          </pre>
+          {permits(gate, 'accept', desktop) ? (
+            <div className="ct-actions">
+              <button className="secondary" disabled={busy} onClick={() => review('decline')}>
+                拒绝本次
+              </button>
+              <button className="primary" disabled={busy} onClick={() => review('accept')}>
+                <ShieldCheck size={15} />
+                核对并批准
+              </button>
+            </div>
+          ) : (
+            <p className="ct-note">请在电脑原窗口核对并处理这次请求。</p>
+          )}
+        </div>
+        {selection && (
+          <DesktopReview
+            gate={gate}
+            project={project}
+            task={task}
+            selection={selection}
+            close={() => select(undefined)}
+          />
+        )}
+      </>
+    )
+  }
+  if (
+    !job ||
+    !q ||
+    (!status.local && status.resumed) ||
+    (q.kind === 'input') !== (item.action === 'answer') ||
+    (q.kind === 'input') !== (item.kind === 'input')
+  )
+    return <InboxStale />
+  return (
+    <>
+      {!task && <h2>{job.title}</h2>}
+      <Pending
+        gate={gate}
+        job={job}
+        question={q}
+        submit={(kind, _, value) => {
+          clear()
+          ask({ kind, request: q.id, value })
+        }}
+      />
+      {decision && gate.can(item.action === 'answer' ? 'execute' : 'approve') && (
+        <DecisionSheet gate={gate} project={project} job={job} {...decision} close={() => ask(undefined)} />
+      )}
+    </>
+  )
+}
+
 type Current = Props & {
   project: Project
   choose: (id: string, compose?: boolean) => void
   received?: Status
   dashboard?: () => void
+  showInbox: (f?: InboxFilter) => void
 }
 function ControlProject(props: Current) {
   const { project, local, onChange, refresh } = props
@@ -214,6 +510,7 @@ function Console({
   local,
   choose,
   dashboard,
+  showInbox,
 }: Current & { gate: Gate }) {
   const { enabled, status, busy, notice, error, clear, can, time, desktop } = gate
   const limited = !local && status.resumed
@@ -316,6 +613,7 @@ function Console({
         </div>
       </header>
       <div className="ct-toolbar">
+        {route?.inbox !== undefined && <InboxEntry count={route.inbox} show={showInbox} busy={busy} />}
         {dashboard && (
           <button className="secondary hb-back" disabled={busy} onClick={dashboard}>
             <LayoutGrid size={15} />
