@@ -275,6 +275,18 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 `ProjectFileTurns` 按任务记录区分同标题、同轮次的改动。文件按最近补丁或增删累计排序，点击后进入确切任务的改动页。`tests/project_file_turns.mjs` 覆盖选项清理、请求乱序、重试、累计行数、连续打开详情、只读和窄屏。
 
+### 在画廊选图并核对
+
+`AlbumExport` 按已验证的账号和设备范围按需加载，复用归档索引，支持跨项目选择、预览、排序和移除。窗口关闭、页面隐藏、范围改变或读取被拒绝时释放临时链接。`tests/album_export.mjs` 检查两端选图、核对预览、权限变化、原始 PNG 字节和离线文件。
+
+### 单文件离线图册
+
+`albumPage.ts` 只接收已核对的 PNG 数据、尺寸、版本和轮次数字，生成没有脚本的 HTML。单列、双列、明暗和打印布局由 CSS 实现。`tests/album_page.mjs` 在断网状态核对图片字节、标注范围、导航、打印和移动端布局。
+
+### 生成时的范围与容量
+
+`albumBuild.ts` 按当前视图匹配唯一项目、任务和成果。逐张限时读取归档文件，按实际字节数限制总量，并核对无附加元数据的 PNG 结构和解码尺寸。`tests/album_build.mjs` 在 Node.js 26 下覆盖恰好达到 24 MiB、超出一字节、取消、超时、撤权和损坏图片。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

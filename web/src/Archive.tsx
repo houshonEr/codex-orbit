@@ -1,8 +1,9 @@
 import { ImageCommand } from './CommandLinks'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Bookmark,
+  BookImage,
   CalendarDays,
   ChevronDown,
   CircleAlert,
@@ -48,6 +49,31 @@ import {
 } from './model'
 import { Close, Empty, Modal, ProjectLabel, SaveButton } from './ui'
 import './archive.css'
+import './AlbumExport.css'
+
+function AlbumUnavailable() {
+  const [open, show] = useState(false)
+  return (
+    <>
+      <button className="ae-open" type="button" aria-haspopup="dialog" onClick={() => show(true)}>
+        <CircleAlert size={16} />
+        图册未加载
+      </button>
+      {open && (
+        <Modal className="popup" label="暂时无法制作图册" close={() => show(false)}>
+          <div className="popup-body">
+            <p>请检查网络连接，保存页面中的未提交内容后刷新网页。已有快照仍可在画廊中查看。</p>
+            <button className="secondary" onClick={() => show(false)}>
+              返回画廊
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
+
+const AlbumExport = lazy(() => import('./AlbumExport').catch(() => ({ default: AlbumUnavailable })))
 
 interface Props {
   board: Board
@@ -490,6 +516,18 @@ export function Archive({ board, access, actions, now, local, settings, initial,
           </span>
         )}
         {(!collecting || !library.photos.size) && saved}
+        {scope && !collecting && !!library.photos.size && (
+          <Suspense
+            fallback={
+              <span className="ae-open" aria-hidden="true" style={{ visibility: 'hidden' }}>
+                <BookImage size={16} />
+                制作图册
+              </span>
+            }
+          >
+            <AlbumExport key={scope} board={board} project={filter.project} />
+          </Suspense>
+        )}
         {local && (
           <button className="secondary archive-settings" onClick={settings}>
             <Settings2 size={15} />
