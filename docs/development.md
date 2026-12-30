@@ -131,6 +131,12 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 运行 `python -m unittest tests.test_preserved_http tests.test_switch_failures tests.test_parallel_grants` 核对切换、恢复、权限隔离、写入失败、撤销和到期。浏览器测试使用模拟手机和桌面状态，见 `npm run test:desktop`。
 
+### 执行与队列
+
+`control/hub` 的可选字段 `work` 是只读汇总。`server/work.py` 在控制锁内复用当前账号、设备范围和已分组的最新轮次。手机仅获取有效临时项目，电脑可获取当前账号可见项目。按项目内原顺序返回队列。关联轮次前核对项目、对话、任务及运行状态。队列与待办分别判定可见范围。
+
+运行 `python -m unittest tests.test_work_hub tests.test_preserved_http` 检查隔离、次序、授权到期和跨项目切换。浏览器测试使用 `npm run test:desktop`。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

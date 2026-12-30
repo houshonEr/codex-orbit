@@ -40,6 +40,16 @@
   flex: 1;
   min-width: 0;
 }
+.kp-status {
+  width: fit-content;
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 650;
+  margin-top: 6px;
+}
+.kp-status[data-waiting='true'] {
+  color: var(--ct-signal);
+}
 .kp-head,
 .kp-actions {
   flex-wrap: wrap;

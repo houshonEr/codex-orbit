@@ -7,6 +7,7 @@ import {
   Clock3,
   Layers3,
   LockKeyhole,
+  ListOrdered,
   MonitorSmartphone,
   Radio,
   ScanLine,
@@ -36,6 +37,7 @@ import { Preview, usePreview } from './HubPreview'
 import { Readiness, type ReadinessReport } from './Readiness'
 import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubPins'
 import { TemporaryBanner, TemporaryNote, temporaryMember } from './TemporaryControl'
+import { HubWork, WorkSummary, workGroups, type Work } from './HubWork'
 
 type Turn = {
   task: string
@@ -56,6 +58,7 @@ type Member = {
   ticket: string
 }
 export type Hub = {
+  work?: Work[]
   temporaryProject?: string
   temporaryUntil?: number
   readiness?: ReadinessReport
@@ -148,6 +151,21 @@ function useHub({ local, open, onChange }: Props) {
       reading.current = false
     }
   }, [api, local])
+  useEffect(() => {
+    // Hide a phone's temporary queue at the original computer deadline,
+    // even between polls. Never act on a project while rechecking access.
+    if (local || !fresh || !data?.temporaryUntil || !data.serverTime) return
+    const delay = data.temporaryUntil - data.serverTime
+    if (delay <= 0 || delay > 10000) return
+    const timer = window.setTimeout(() => {
+      if (current.current !== data) return
+      current.current = undefined
+      epoch.current++
+      mark(false)
+      if (!writing.current) serial.current++
+    }, delay)
+    return () => clearTimeout(timer)
+  }, [local, fresh, data])
   useEffect(() => {
     void read()
     const timer = window.setInterval(read, 3500)
@@ -295,6 +313,8 @@ export function ControlHub(props: Props) {
   const [batch, setup] = useState(false)
   const [manage, admin] = useState(false)
   const [checking, inspect] = useState(false)
+  const [scope, showWork] = useState<string>()
+  const workEntry = useRef<HTMLButtonElement>(null)
   const [review, select] = useState<Row>()
   const search = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
@@ -338,6 +358,30 @@ export function ControlHub(props: Props) {
   const temporary = data && temporaryMember(data)
   const temporaryProject = temporary && byId.get(temporary.project)
   const retained = !!temporary && data?.activeProject !== temporary.project
+  const groups = fresh ? workGroups(data, byId) : []
+  const activeWork = groups.find((row) => row.project.id === temporary?.project)?.work
+  const queue = (id: string) => {
+    if (!gate.current()) return
+    showWork(id)
+    void read()
+    window.scrollTo(0, 0)
+  }
+  if (scope !== undefined)
+    return (
+      <HubWork
+        gate={gate}
+        groups={groups}
+        scope={scope}
+        tasks={tasks}
+        back={() => {
+          showWork(undefined)
+          window.scrollTo(0, 0)
+          requestAnimationFrame(() => workEntry.current?.focus({ preventScroll: true }))
+        }}
+        control={(id) => open(id, undefined, true)}
+        inbox={props.showInbox}
+      />
+    )
   const ordinary = (id: string) => {
     if (gate.current()) open(id, undefined, retained && id === temporary?.project)
   }
@@ -441,6 +485,18 @@ export function ControlHub(props: Props) {
         <OrbitPlate />
         <div className="ct-line">
           {inbox && <InboxEntry count={inbox.length} show={props.showInbox} busy={busy} />}
+          {!!groups.length && (
+            <button
+              className="secondary wq-open"
+              ref={workEntry}
+              aria-label="执行与队列"
+              disabled={!fresh || busy}
+              onClick={() => queue('')}
+            >
+              <ListOrdered size={16} />
+              执行与队列<b>{groups.length}</b>
+            </button>
+          )}
           {data?.readiness && (
             <button
               className="secondary rd-open"
@@ -505,6 +561,9 @@ export function ControlHub(props: Props) {
           project={temporaryProject}
           until={temporary.until}
           state={retained ? 'retained' : 'current'}
+          summary={
+            activeWork && <WorkSummary busy={busy} work={activeWork} show={() => queue(temporary.project)} />
+          }
           busy={busy}
           review={() => gate.current() && open(temporary.project, undefined, true)}
         />

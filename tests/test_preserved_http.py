@@ -143,7 +143,10 @@ class PreservedHTTPTests(unittest.TestCase):
             [(j["id"], j["state"]) for j in source["jobs"]], [(first, "running"), (second, "queued")]
         )
         self.assertFalse(self.rows(self.hub())[self.source]["ticket"])
-        row = self.rows(self.call("summary", mobile=True))[self.source]
+        rows = self.rows(self.call("summary", mobile=True))
+        row = rows[self.source]
+        self.assertEqual(row["temporaryUntil"], before["until"])
+        self.assertNotIn("temporaryUntil", rows[self.destination])
         self.assertTrue(row["enabled"] and row["canExecute"] and row["paused"] and row["parked"])
         self.assertEqual((row["running"], row["queued"]), (1, 1))
         self.denied("steer", channel=other["channel"], id=first, text="不能混用授权")

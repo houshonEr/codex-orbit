@@ -1,4 +1,5 @@
 import { ArrowRight, Clock3, Layers3, ShieldCheck } from 'lucide-react'
+import type { ReactNode } from 'react'
 import type { Hub } from './ControlHub'
 import { fullDate, type Project } from './model'
 import './TemporaryControl.css'
@@ -20,10 +21,11 @@ type Banner = Access & {
   state: 'current' | 'retained' | 'parked' | 'other'
   busy: boolean
   canReturn?: boolean
+  summary?: ReactNode
   locate?: () => void
   review?: () => void
 }
-export function TemporaryBanner({ project, until, state, busy, canReturn, locate, review }: Banner) {
+export function TemporaryBanner({ project, until, state, busy, canReturn, locate, review, summary }: Banner) {
   const text =
     state === 'current'
       ? '这台手机可从任务台选择其他已信任项目。切换后保留本项目原有权限，不延长授权。'
@@ -50,6 +52,7 @@ export function TemporaryBanner({ project, until, state, busy, canReturn, locate
           </span>
         </div>
         <p>{text}</p>
+        {summary}
       </div>
       {(review || locate) && (
         <div className="kp-actions">

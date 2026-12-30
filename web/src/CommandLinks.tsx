@@ -18,6 +18,8 @@ import './command-links.css'
 
 type Summary = {
   parked?: boolean
+  temporaryUntil?: number
+  observedAt?: number
   hub?: boolean
   project: string
   trusted?: boolean
@@ -83,6 +85,7 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
   const refresh = useCallback(() => {
     if (!allowed) return
     const serial = ++version.current
+    const started = performance.now()
     pending.current = true
     void api<{ projects: Summary[]; hub?: boolean; inbox?: InboxCount; dialogue?: Dialogue | null }>(
       'control/summary',
@@ -94,7 +97,12 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
           setHub(r.hub === true || r.projects.some((p) => p.hub === true))
           count(r.inbox ? r.inbox.approve + r.inbox.answer + r.inbox.join : undefined)
           reply(r.dialogue)
-          set((prev) => (JSON.stringify(prev) === JSON.stringify(r.projects) ? prev : r.projects))
+          const rows = r.projects.map((row) =>
+            row.parked && row.temporaryUntil
+              ? { ...row, observedAt: document.hidden ? undefined : started }
+              : row,
+          )
+          set((prev) => (JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows))
         }
       })
       .catch(() => {

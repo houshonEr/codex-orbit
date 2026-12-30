@@ -12,6 +12,7 @@ from .inbox import project_inbox
 from .relay import ms
 from .remote import RemoteDenied
 from .settings import DAY, ID, MAX_TRUST, RIGHTS, DesktopTrust
+from .work import work_rows
 
 
 def readiness(c, grant, lease, source, data):
@@ -246,6 +247,7 @@ class Hub:
             readiness=readiness(c, grant, active, source, data),
             projects=visible,
             inbox=inbox,
+            work=work_rows(c, scope, view, grant, projects, groups),
             **c._temporary_info(grant),
             activeProject=active.project if active else "",
             activeTask=current,

@@ -778,6 +778,8 @@ class Control:
                 activeThread=desktop.spec["thread"] if desktop else item.get("thread", ""),
                 canExecute=not grant or bool(lease and not lease.trust and "execute" in lease.rights),
             )
+            if lease and lease is self.parked:
+                row["temporaryUntil"] = lease.until
             row["rev"] = key(json.dumps(row), item.get("id", ""), str(item.get("updated", "")))
             rows.append(row)
         return {"projects": rows, "hub": True, "inbox": counts}

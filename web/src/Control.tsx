@@ -600,6 +600,35 @@ function Console({
     (p) => p.id === (status.temporaryProject || (status.parked ? project.id : '')),
   )
   const temporaryUntil = status.temporaryUntil || (status.parked ? status.until : 0)
+  const retained =
+    enabled &&
+    status.resumed &&
+    temporary &&
+    temporary.id !== project.id &&
+    status.temporaryUntil &&
+    !gate.offline &&
+    !document.hidden &&
+    route?.local === status.local
+      ? route.projects.find(
+          (row) =>
+            row.parked &&
+            row.enabled &&
+            row.project === temporary.id &&
+            row.temporaryUntil === temporaryUntil &&
+            row.observedAt !== undefined &&
+            performance.now() - row.observedAt < 10000,
+        )
+      : undefined
+  const activity =
+    retained &&
+    [
+      retained.waiting > 0 && '待确认 ' + retained.waiting,
+      retained.running > 0 && '执行中 ' + retained.running,
+      retained.queued > 0 && '排队 ' + retained.queued,
+      retained.paused && '队列已暂停',
+    ]
+      .filter(Boolean)
+      .join(' · ')
   const granted = board.projects.find((p) => p.id === linked)
   const known = new Set(route?.projects.filter((p) => p.trusted).map((p) => p.project))
   const automatic = new Set(route?.projects.filter((p) => p.automatic).map((p) => p.project))
@@ -771,6 +800,13 @@ function Console({
           project={temporary}
           until={temporaryUntil}
           state={status.parked ? 'parked' : enabled ? 'retained' : 'other'}
+          summary={
+            activity && (
+              <div className="kp-status" data-waiting={!!retained?.waiting}>
+                {activity}
+              </div>
+            )
+          }
           busy={busy}
           review={status.parked ? undefined : () => choose(temporary.id, false, true)}
           locate={dashboard && (status.parked || !enabled) ? () => dashboard(project.id) : undefined}

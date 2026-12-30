@@ -11,6 +11,9 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
+        '.wq-page,.wq-metrics,.wq-list,.wq-project,.wq-active,.wq-head,.wq-row,.wq-actions,.wq-summary,.wq-filter',
+      ),
+      ...document.querySelectorAll(
         '.kp-banner,.kp-copy,.kp-head,.kp-actions,.kp-note,.hp-shelf,.hp-head,.hp-toggle,.hp-list,.hp-cell,.hp-project,.hp-bottom,.hp-open,.hp-pin,.hp-actions',
       ),
       ...document.querySelectorAll(
@@ -24,7 +27,7 @@ async function check(page, label, scope = page) {
       .map((el) => [el.className, el.clientWidth, el.scrollWidth]),
   )
   assert.deepEqual(overflow, [])
-  if (label?.endsWith('240') || label?.endsWith('250') || label?.endsWith('260') || label?.endsWith('270')) {
+  if (label && /(?:240|250|260|270|280)$/.test(label)) {
     const version = label.slice(-3)
     if (['1', label].includes(process.env['ORBIT_' + version + '_SHOTS'])) {
       const dir = '.local/v' + version
@@ -3186,6 +3189,26 @@ await fixture(async ({ pc, phone, call }) => {
   // or rewrite the list while someone else is working on a task.
   const preview = (page, item) => card(page, item).locator('.pv-trigger')
   const tour = (page) => sheet(page, '任务速览')
+  // A lazy image may switch sources as the slide mounts in WebKit. Wait
+  // for the selected photo, never the outgoing element or placeholder.
+  const decoded = (page, previous = '') =>
+    page.waitForFunction(async (previous) => {
+      const img = document.querySelector('.pv-pictures .photo-img')
+      if (
+        !img?.complete ||
+        !img.naturalWidth ||
+        img.getAttribute('src') === previous ||
+        img.currentSrc !== img.src
+      )
+        return false
+      try {
+        await img.decode()
+        return img.isConnected && img.currentSrc === img.src
+      } catch (error) {
+        if (error.name !== 'EncodingError') throw error
+        return false
+      }
+    }, previous)
   await preview(pc, source).click()
   await tour(pc).getByRole('heading', { name: source.title }).waitFor()
   await pc.keyboard.press('ArrowRight')
@@ -3194,10 +3217,7 @@ await fixture(async ({ pc, phone, call }) => {
   await tour(pc).getByText(source.title, { exact: true }).waitFor()
   await pc.keyboard.press('Escape')
   await preview(pc, tide).click()
-  await tour(pc).locator('.photo-img').waitFor()
-  await tour(pc)
-    .locator('.photo-img')
-    .evaluate((img) => img.decode())
+  await decoded(pc)
   await check(pc, 'peekwide260')
   await button(tour(pc), '定位卡片').click()
   await pc.waitForFunction(() => document.activeElement?.classList.contains('pv-trigger'))
@@ -3210,14 +3230,16 @@ await fixture(async ({ pc, phone, call }) => {
   await mobile.setViewportSize({ width: 390, height: 844 })
   await preview(mobile, tide).click()
   const pane = tour(mobile)
-  await pane.locator('.photo-img').evaluate((img) => img.decode())
+  await decoded(mobile)
   await check(mobile, 'peekphone260')
   const cover = await pane.locator('.photo-img').getAttribute('src')
   await button(pane, '下一张图片').click()
   await pane.getByText('本轮预览 2 / 2').waitFor()
-  await pane.locator('.photo-img').evaluate((img) => img.decode())
-  assert.notEqual(await pane.locator('.photo-img').getAttribute('src'), cover)
+  await decoded(mobile, cover)
+  const second = await pane.locator('.photo-img').getAttribute('src')
+  assert.notEqual(second, cover)
   await button(pane, '上一张图片').click()
+  await decoded(mobile, second)
   assert.equal(await pane.locator('.photo-img').getAttribute('src'), cover)
   await button(pane, '下一项任务').click()
   await pane.getByText(art.title, { exact: true }).waitFor()
@@ -3739,5 +3761,319 @@ await fixture(async ({ pc, phone, call }) => {
   assert.deepEqual(writes, [away, response, back])
   console.log(
     '✓ retained temporary controls, automatic boundary, expiry invalidation, queue and explicit round trip',
+  )
+}, 'control')
+
+// Synthetic work groups. A retained project has a waiting job and two
+// queued jobs. A different project is currently selected on the desktop.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const [sky, sea, hall] = ['星图工作室', '潮汐观测站', '微型博物馆'].map(
+    (name) => board.projects.find((p) => p.name === name).id,
+  )
+  const baseline = await call('control/status', { project: sky })
+  const source = board.tasks.find((t) => t.project === sky && t.state === 'running')
+  const now = Date.now()
+  const until = now + 3600000
+  const rights = ['execute', 'approve', 'interrupt']
+  const writes = []
+  let sampledUntil = until
+  let offline = false,
+    revoked = false,
+    legacy = false,
+    empty = false,
+    count = 2,
+    state = 'waiting',
+    pause = false
+  const entry = {
+    id: 'sample-work-approval',
+    source: 'control',
+    kind: 'approval',
+    project: sky,
+    task: source.id,
+    action: 'approve',
+    created: now - 30000,
+  }
+  const details = {
+    id: 'original-job',
+    mobile: true,
+    state: 'waiting',
+    mode: 'new',
+    title: '确认导出预览图',
+    prompt: '示例工作',
+    task: source.id,
+    thread: source.thread,
+    write: true,
+    text: '已完成预览，等待确认。',
+    created: now - 100000,
+    updated: entry.created,
+    question: { id: 'review-chart', kind: 'file', title: '保存预览图', detail: '保存本轮星图标注。' },
+  }
+  function packet(local) {
+    const projects = [sky, sea, ...(local ? [hall] : [])].filter((id) => !revoked || id !== sky)
+    const activity = {
+      mode: 'new',
+      origin: 'control',
+      state,
+      mobile: true,
+      task: source.id,
+      created: details.created,
+      updated: entry.created,
+    }
+    const rows = Array.from({ length: count }, (_, i) => ({
+      mode: ['fork', 'resume', 'new'][i % 3],
+      created: i === 3 ? 0 : now - 1000 * (20 - i),
+      mobile: i % 2 === 0,
+      // Unknown extra fields from another server version must not be rendered.
+      title: 'private-title-sample',
+      prompt: 'private-instruction-sample',
+      directory: 'private-path-sample',
+    }))
+    return {
+      local,
+      devices: [],
+      setup: '',
+      free: 10,
+      serverTime: Date.now(),
+      temporaryProject: revoked ? '' : sky,
+      temporaryUntil: revoked ? 0 : until,
+      activeProject: sea,
+      activeTask: '',
+      inbox: !revoked && state === 'waiting' ? [entry] : [],
+      readiness: { installed: true, listener: true, selectable: true, lockAccess: true, desktop: null },
+      projects: projects.map((project) => ({
+        project,
+        rights,
+        mode: project === sky ? 'temporary' : project === sea ? 'active' : 'available',
+        until: project === sky ? until : project === sea ? until + 4 * 3600000 : 0,
+        reason: project === sea ? '' : '此项目仍有控制任务或队列。',
+        tasks:
+          project === sky
+            ? [{ task: source.id, state: 'running', current: false, approval: false, selectable: false }]
+            : [],
+        ticket: '',
+      })),
+      work: legacy
+        ? undefined
+        : empty
+          ? []
+          : [
+              { project: sky, active: state ? activity : null, paused: pause, queue: rows },
+              ...(local
+                ? [
+                    {
+                      project: hall,
+                      active: {
+                        ...activity,
+                        task: '',
+                        state: 'running',
+                        origin: 'background',
+                        mode: 'attach',
+                        mobile: false,
+                      },
+                      paused: true,
+                      queue: [
+                        { mode: 'new', mobile: false, created: now - 330000 },
+                        { mode: 'resume', mobile: false, created: now - 80000 },
+                      ],
+                    },
+                  ]
+                : // Simulate a mismatched trusted desktop row to verify client-side scoping.
+                  [
+                    {
+                      project: sea,
+                      active: { ...activity, origin: 'terminal', mode: 'attach', mobile: false },
+                      paused: true,
+                      queue: [],
+                    },
+                  ]),
+            ],
+    }
+  }
+  async function start(page, local) {
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request()
+      const op = req.url().split('/api/control/')[1]
+      const fields = req.postDataJSON()
+      const send = (json) => route.fulfill({ json })
+      if (op === 'summary')
+        return send({
+          hub: true,
+          inbox: { approve: +(!revoked && state === 'waiting'), answer: 0, join: 0 },
+          projects: revoked
+            ? []
+            : [
+                {
+                  project: sky,
+                  enabled: true,
+                  parked: true,
+                  temporaryUntil: sampledUntil,
+                  waiting: Number(state === 'waiting'),
+                  running: Number(state === 'running'),
+                  paused: pause,
+                  queued: count,
+                  canExecute: true,
+                  activeThread: source.thread,
+                },
+              ],
+        })
+      if (op === 'hub') {
+        assert.deepEqual(fields, {})
+        return !local && offline ? route.abort() : send(packet(local))
+      }
+      if (op === 'status')
+        return send({
+          ...baseline,
+          local,
+          project: fields.project,
+          serverTime: Date.now(),
+          until,
+          rights,
+          parked: fields.project === sky,
+          temporaryProject: sky,
+          temporaryUntil: until,
+          enabled: true,
+          resumed: fields.project === sea,
+          channel: 'retained-channel',
+          devices: [],
+          device: '',
+          jobs: fields.project === sky ? [details] : [],
+          inbox: fields.project === sky ? [entry] : [],
+          trust:
+            fields.project === sky ? null : { id: 'remembered', project: sea, rights, until, device: '' },
+          desktop: null,
+        })
+      writes.push(op)
+      return route.abort()
+    })
+    await page.reload()
+    if (local) {
+      await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+      await button(page, '全项目任务台').click()
+    } else await page.locator('.mobile-nav .command-nav').click()
+    await button(page, '执行与队列').waitFor()
+  }
+  const open = (page) => button(page, '执行与队列')
+  const pane = (page) => page.locator('.wq-page')
+  const change = () => button(mobile, '刷新执行与队列').click()
+  const back = (page) => button(page, '返回任务台').click()
+  const top = (page) => page.evaluate(() => window.scrollTo(0, 0))
+  await pc.setViewportSize({ width: 1440, height: 940 })
+  await mobile.setViewportSize({ width: 390, height: 988 })
+  await start(pc, true)
+  await start(mobile, false)
+  await mobile
+    .locator('.wq-summary')
+    .filter({ hasText: /等待确认 · 排队 2/ })
+    .waitFor()
+  await check(mobile, 'workentry280')
+  await pc.getByLabel('筛选任务项目').selectOption(sky)
+  await open(pc).press('Enter')
+  await pc.locator('.wq-project[data-state=running]').waitFor()
+  assert.equal(await pc.locator('.wq-project').count(), 2)
+  await pc.locator('.wq-page .ct-hero .ct-note').click()
+  await check(pc, 'workwide280')
+  const figures = () => pc.locator('.wq-metrics b').allTextContents()
+  assert.deepEqual(await figures(), ['1', '1', '4', '1'])
+  await pc.getByLabel('筛选执行项目').selectOption(hall)
+  assert.equal(await pc.locator('.wq-project').count(), 1)
+  await pc.locator('.wq-project[data-paused=true]').waitFor()
+  await pc.getByText('仅统计所选项目 · 微型博物馆').waitFor()
+  assert.deepEqual(await figures(), ['1', '0', '2', '1'])
+  await pc.getByLabel('筛选执行项目').selectOption(sky)
+  await pc.getByText('仅统计所选项目 · 星图工作室').waitFor()
+  assert.deepEqual(await figures(), ['0', '1', '2', '0'])
+  await pc.getByLabel('筛选执行项目').selectOption('')
+  await pc.getByText('共 2 个项目 · 按项目内顺序排队').waitFor()
+  assert.deepEqual(await figures(), ['1', '1', '4', '1'])
+  await back(pc)
+  assert.equal(await pc.getByLabel('筛选任务项目').inputValue(), sky)
+  await mobile.locator('.wq-summary').click()
+  await mobile.locator('.wq-project[data-state=waiting]').waitFor()
+  assert.equal(await mobile.locator('.wq-project').count(), 1)
+  assert.equal(await mobile.locator('.wq-row').count(), 2)
+  assert(!/private-.+?-sample|潮汐观测站|微型博物馆/.test(await pane(mobile).innerText()))
+  await top(mobile)
+  await check(mobile, 'workphone280')
+  await button(mobile, '查看待办').click()
+  await mobile.locator('.ib-item').first().waitFor()
+  assert.equal(await mobile.getByLabel('筛选待办项目').inputValue(), sky)
+  await check(mobile, 'workinbox280')
+  await button(mobile, '返回控制').click()
+  await button(pane(mobile), '查看控制').click()
+  await mobile.locator('.kp-banner[data-state=parked]').waitFor()
+  await button(mobile, '核对并批准').waitFor()
+  assert.deepEqual(writes, [])
+  await button(mobile, '全项目任务台').click()
+  await mobile.locator('.hb-member').filter({ hasText: '潮汐观测站' }).click()
+  const summary = mobile.locator('.kp-status')
+  await summary.filter({ hasText: /待确认 1 · 排队 2/ }).waitFor()
+  sampledUntil++
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await summary.waitFor({ state: 'hidden' })
+  sampledUntil = until
+  await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  await summary.waitFor()
+  await button(mobile, '全项目任务台').click()
+  await open(mobile).click()
+  state = 'running'
+  pause = true
+  count = 5
+  await change()
+  await mobile.locator('.wq-project[data-state=running][data-paused=true]').waitFor()
+  assert.equal(await button(mobile, '查看待办').count(), 0)
+  await mobile.locator('.wq-row').getByText('时间未知').waitFor()
+  await mobile.locator('.theme-btn').click()
+  await mobile.setViewportSize({ width: 390, height: 1120 })
+  await top(mobile)
+  await check(mobile, 'workqueue280')
+  for (const width of [320, 360, 430, 768, 980]) {
+    await mobile.setViewportSize({ width, height: 815 })
+    await check(mobile)
+  }
+  await mobile.setViewportSize({ width: 390, height: 844 })
+  await back(mobile)
+  await mobile
+    .locator('.wq-summary')
+    .filter({ hasText: /执行中 · 排队 5 · 队列已暂停/ })
+    .waitFor()
+  await open(mobile).click()
+  state = ''
+  count = 0
+  await change()
+  await mobile.locator('.wq-project[data-state=idle][data-paused=true]').waitFor()
+  assert.equal(await mobile.locator('.wq-row').count(), 0)
+  offline = true
+  await change()
+  await mobile.getByText('暂时无法同步执行与队列').waitFor()
+  assert.equal(await mobile.locator('.wq-project').count(), 0)
+  await check(mobile, 'workoffline280')
+  offline = false
+  revoked = true
+  await change()
+  await mobile.getByText('当前没有可见的执行与队列').waitFor()
+  assert(!(await pane(mobile).innerText()).includes('星图工作室'))
+  await back(mobile)
+  assert.equal(await open(mobile).count(), 0)
+  revoked = false
+  state = 'starting'
+  await button(mobile, '同步任务台').click()
+  await open(mobile).click()
+  await mobile.locator('.wq-project[data-state=starting]').waitFor()
+  state = 'stopping'
+  await change()
+  await mobile.locator('.wq-project[data-state=stopping]').waitFor()
+  empty = true
+  await change()
+  await mobile.getByText('当前没有可见的执行与队列').waitFor()
+  await back(mobile)
+  assert.equal(await open(mobile).count(), 0)
+  legacy = true
+  await button(pc, '同步任务台').click()
+  await open(pc).waitFor({ state: 'hidden' })
+  assert.deepEqual(writes, [])
+  console.log(
+    '✓ work overview, temporary-only scope, ordered queue, inbox and manual controls, refresh, offline and expiry',
   )
 }, 'control')
