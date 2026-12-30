@@ -17,6 +17,7 @@ import { HubSync } from './HubSync'
 import { WatchBar, selectable as ready, useSwitchWatch } from './SwitchWatch'
 import { PinButton, usePinned, type PinProps } from './HubPins'
 import { Preview, usePreview } from './HubPreview'
+import { usePreviewLocate } from './PreviewLocate'
 import { switchReason } from './Readiness'
 import { temporaryMember } from './TemporaryControl'
 import type { Board, Task } from './model'
@@ -64,6 +65,7 @@ export function QuickSwitch(props: Props) {
   const [expanded, toggle] = useState(false)
   const [blockedLimit, expand] = useState(limit)
   const preview = usePreview()
+  const location = usePreviewLocate(preview, gate)
   const list = useRef<HTMLDivElement>(null)
   const scroll = useRef<number>(undefined)
   // A keyboard pin can move a card to another section. Keep focus on that
@@ -176,6 +178,11 @@ export function QuickSwitch(props: Props) {
         preview={preview}
         board={board}
         local={false}
+        quick
+        list
+        locate={(row) => {
+          if (location.locate(row)) scroll.current = undefined
+        }}
         rows={visible}
         gate={gate}
         valid={
@@ -247,6 +254,7 @@ export function QuickSwitch(props: Props) {
           <span>{paused ? '已中断' : '进行中'}</span>
           <button
             className="qs-peek"
+            {...location.trigger(row)}
             aria-label={'任务速览 · ' + caption(row)}
             data-return={turnKey(row) === last}
             onClick={(e) => {

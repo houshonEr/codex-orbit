@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useLayoutEffect, useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import {
   Bell,
   Bookmark,
@@ -126,15 +126,34 @@ interface Props {
   choose: (all: boolean) => void
   changeAccount: () => void
   stop: () => void
+  returnTo?: Exclude<View, 'home' | 'project'>
+  noteSection: (view: View) => void
 }
-export default function App({ info, refreshInfo, choose, changeAccount, stop }: Props) {
+export default function App({
+  info,
+  refreshInfo,
+  choose,
+  changeAccount,
+  stop,
+  returnTo,
+  noteSection,
+}: Props) {
   const feed = useFeed()
   const savedKey = feed.view ? 'saved.' + feed.view : 'saved'
   const isMobile = info.role === 'mobile'
   const [offline, setOffline] = useState(false)
   const [board, setBoard] = useState<Board>(empty)
   const previous = useRef<BoardVersion | null>(null)
-  const working = useRef(false)
+  const working = useRef<AbortController | undefined>(undefined)
+  const mounted = useRef(true)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      working.current?.abort()
+      working.current = undefined
+    }
+  }, [])
   const [busy, setBusy] = useState(false)
   const [last, setLast] = useState(0)
   const [now, setNow] = useState(Date.now())
@@ -144,9 +163,12 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   const [view, setView] = useState<View>(() =>
     location.hash === '#control' && feed.view && !feed.computer && info.transport !== 'lan'
       ? 'control'
-      : 'home',
+      : (returnTo ?? 'home'),
   )
-  const [seed, seedControl] = useState<ControlSeed>({})
+  useLayoutEffect(() => {
+    if (isMobile) noteSection(view)
+  }, [isMobile, noteSection, view])
+  const [seed, seedControl] = useState<ControlSeed>(() => (returnTo === 'control' ? { hubOnly: true } : {}))
   const [project, setProject] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -183,10 +205,10 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
   }
   const sync = useCallback(
     async (manual = false) => {
-      if (working.current) return
-      working.current = true
+      if (!mounted.current || working.current) return
       if (manual) setBusy(true)
       const controller = new AbortController()
+      working.current = controller
       const timeout = setTimeout(() => controller.abort(), 20000)
       try {
         const next = await readBoard(
@@ -194,8 +216,12 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           feed.view,
           previous.current,
           controller.signal,
-          setPulse,
+          (value) => {
+            if (working.current === controller) setPulse(value)
+          },
         )
+        // A response can already have been decoded when the device disconnects.
+        if (working.current !== controller) return
         if (next) {
           const { data } = next
           previous.current = next
@@ -213,6 +239,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
         setOffline(false)
         setNow(Date.now())
       } catch (error) {
+        if (working.current !== controller) return
         setPulse('')
         const unauthorized = error instanceof HttpError && [401, 403, 409].includes(error.status)
         if (isMobile || unauthorized) {
@@ -224,6 +251,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
           setReport(undefined)
         }
         if (unauthorized) {
+          noteSection('home')
           window.dispatchEvent(new Event('orbit:relay-reset'))
           await refreshInfo()
           return
@@ -232,11 +260,13 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
         if (manual) notify('无法连接电脑上的星轨服务')
       } finally {
         clearTimeout(timeout)
-        working.current = false
-        if (manual) setTimeout(() => setBusy(false), 380)
+        if (working.current === controller) {
+          working.current = undefined
+          if (manual) setTimeout(() => setBusy(false), 380)
+        }
       }
     },
-    [refreshInfo, feed, isMobile],
+    [refreshInfo, feed, isMobile, noteSection],
   )
   useEffect(() => {
     void sync()

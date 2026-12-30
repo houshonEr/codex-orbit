@@ -11,6 +11,7 @@ import {
   FileDiff,
   Image,
   ListChecks,
+  Maximize2,
   MessagesSquare,
 } from 'lucide-react'
 import { date, when, roles, type Board, type Photo, type Task } from './model'
@@ -18,6 +19,8 @@ import { Cover, ProjectMark } from './ui'
 import type { HubGate, Row } from './ControlHub'
 import { comparisonPairs, CompareLink, PreviewCompare } from './PreviewCompare'
 import { PreviewProgress } from './PreviewProgress'
+import { PreviewZoom, zoomTarget } from './PreviewZoom'
+import { useFeed } from './feed'
 import { Sheet } from './ControlParts'
 import './HubPreview.css'
 
@@ -38,6 +41,7 @@ const keyOf = ({ project, task, turn, member, source }: Row) =>
     member.trustedRights,
     source,
   ])
+export { keyOf as previewKey }
 type Deck = { keys: string[]; key: string; epoch: number }
 export function usePreview() {
   const [deck, set] = useState<Deck>()
@@ -64,12 +68,14 @@ function Picture({
   images,
   index,
   pick,
+  expand,
   children,
 }: {
   task: Task
   images: Photo[]
   index: number
   pick: (id: string) => void
+  expand?: () => void
   children: ReactNode
 }) {
   const photo = images[index]
@@ -80,8 +86,16 @@ function Picture({
         {photo && (
           <figcaption>
             {roles[photo.role]}
-            {photo.snapshot ? ' · V' + photo.snapshot.version : ''}
+            {photo.snapshot ? ' · V' + photo.snapshot.version : ' · 未归档'}
           </figcaption>
+        )}
+        {expand && (
+          <button className="pz-open" onClick={expand}>
+            <span>
+              <Maximize2 size={13} />
+              查看大图
+            </span>
+          </button>
         )}
       </figure>
       {images.length > 1 && (
@@ -199,6 +213,7 @@ export function Preview({
   list,
   local,
   locate,
+  quick,
 }: {
   board: Board
   preview: ReturnType<typeof usePreview>
@@ -208,12 +223,15 @@ export function Preview({
   valid: boolean
   local: boolean
   locate?: (row: Row) => void
+  quick?: boolean
 }) {
   const { deck, close } = preview
   const { epoch, data, sampled } = gate
+  const { view } = useFeed()
   const [id, pick] = useState('')
   const [comparison, compare] = useState('')
-  const [missing, warn] = useState(false)
+  const [missing, warn] = useState<false | 'photo' | 'pair'>(false)
+  const [zoom, expand] = useState('')
   const [review, inspect] = useState(false)
   const scroll = useRef<{ top: number; trigger: string } | undefined>(undefined)
   const back = useRef<HTMLDivElement>(null)
@@ -254,33 +272,48 @@ export function Preview({
     images.findIndex((p) => p.id === id),
   )
   const photo = images[imageIndex]
+  const shot = useMemo(() => zoomTarget(board, view, target, photo), [board, view, target, photo])
   const pairs = useMemo(() => (target ? comparisonPairs(board, target, photo) : []), [target, board, photo])
   // Keep the chosen archive records pinned even when another version arrives.
   // A missing exact match closes the view; never substitute another baseline.
   const pair = pairs.find((p) => (comparison ? p.key === comparison : p.previous))
   const comparing = !!comparison && !!pair
   const checking = ready && review
-  const nested = comparing || checking
+  const large = !!zoom && shot?.key === zoom
+  const nested = comparing || checking || large
   function remember(trigger: string) {
     scroll.current = { top: back.current?.closest('.popup-body')?.scrollTop ?? 0, trigger }
     pick(images[imageIndex]?.id ?? '')
   }
-  function leave(failed = false) {
+  function leave(failed: false | 'photo' | 'pair' = false) {
     inspect(false)
     compare('')
+    expand('')
     warn(failed)
   }
+  // Browser Back must step out of the picture first. Keep only a navigation
+  // flag, never the image, project, turn or authorization on the history stack.
   useLayoutEffect(() => {
-    if (comparison && !comparing) leave(true)
-    if (!comparison && !review && scroll.current && back.current) {
+    if (!zoom) return
+    const back = () => leave()
+    window.addEventListener('popstate', back)
+    return () => {
+      window.removeEventListener('popstate', back)
+      if (history.state?.orbitPreviewPhoto) history.back()
+    }
+  }, [zoom])
+  useLayoutEffect(() => {
+    if (comparison && !comparing) leave('pair')
+    if (zoom && !large) leave('photo')
+    if (!comparison && !review && !zoom && scroll.current && back.current) {
       const body = back.current.closest('.popup-body')
       if (body) body.scrollTop = scroll.current.top
       const trigger = body?.querySelector<HTMLButtonElement>(scroll.current.trigger)
       scroll.current = undefined
       trigger?.focus({ preventScroll: true })
     }
-  }, [comparison, comparing, review])
-  useEffect(() => {
+  }, [comparison, comparing, review, zoom, large])
+  useLayoutEffect(() => {
     if (!ready || nested) return
     const move = (e: KeyboardEvent) => {
       if (
@@ -302,8 +335,8 @@ export function Preview({
   }, [ready, nested, index, visible, select])
   return (
     <Sheet
-      title={checking ? '本轮计划与改动' : comparing ? '成果图对照' : '任务速览'}
-      icon={checking ? ListChecks : BookOpen}
+      title={large ? '成果大图' : checking ? '本轮计划与改动' : comparing ? '成果图对照' : '任务速览'}
+      icon={large ? Maximize2 : checking ? ListChecks : BookOpen}
       wide
       busy={false}
       backOnEscape={nested}
@@ -315,7 +348,7 @@ export function Preview({
             返回速览
           </button>
         ) : ready ? (
-          <div className="pv-nav">
+          <div className="pv-nav" data-quick={quick}>
             <button
               className="secondary"
               aria-label="上一项任务"
@@ -335,18 +368,32 @@ export function Preview({
             >
               <ArrowRight size={17} />
             </button>
+            {quick && locate && (
+              <button className="secondary pv-back" onClick={close}>
+                返回列表
+              </button>
+            )}
             <button className="secondary pv-find" onClick={() => (locate ? locate(row) : close())}>
               {locate ? (list ? '定位当前行' : '定位卡片') : '返回列表'}
             </button>
           </div>
         ) : (
           <button className="secondary" onClick={close}>
-            {locate ? '返回任务台' : '返回列表'}
+            {locate && !quick ? '返回任务台' : '返回列表'}
           </button>
         )
       }
     >
-      {checking ? (
+      {large && shot && row ? (
+        <PreviewZoom
+          key={shot.key}
+          target={shot}
+          project={row.project.name}
+          turn={row.task.number}
+          current={gate.current}
+          unavailable={(expired) => (expired ? expire(true) : leave('photo'))}
+        />
+      ) : checking ? (
         <PreviewProgress key={keyOf(row)} row={row} current={gate.current} unavailable={() => expire(true)} />
       ) : comparing && pair ? (
         <PreviewCompare
@@ -355,9 +402,9 @@ export function Preview({
           pairs={pairs}
           choose={(key) => {
             if (gate.current()) compare(key)
-            else leave(true)
+            else leave('pair')
           }}
-          unavailable={() => leave(true)}
+          unavailable={() => leave('pair')}
         />
       ) : ready ? (
         <>
@@ -374,6 +421,18 @@ export function Preview({
               task={row.task}
               images={images}
               index={imageIndex}
+              expand={
+                shot
+                  ? () => {
+                      if (!gate.current()) return
+                      remember('.pz-open')
+                      if (history.state?.orbitPreviewPhoto) history.replaceState(null, '')
+                      history.pushState({ orbitPreviewPhoto: true }, '')
+                      expand(shot.key)
+                      warn(false)
+                    }
+                  : undefined
+              }
               pick={(next) => {
                 pick(next)
                 warn(false)
@@ -392,20 +451,24 @@ export function Preview({
               )}
               {missing && (
                 <p className="pv-no-pair" role="status">
-                  原快照已变化或无法读取，已退出对照。
+                  原快照已变化或无法读取，已退出{missing === 'photo' ? '大图' : '对照'}。
                 </p>
               )}
             </Picture>
           </Page>
           <div ref={back} className="pv-hint">
             <Eye size={15} />
-            {locate ? '只读浏览 · 仅限打开时筛选的任务' : '只读速览 · 返回列表后再选择要接管的任务'}
+            {quick
+              ? '只读速览 · 定位仅高亮当前行，不会切换任务'
+              : locate
+                ? '只读浏览 · 仅限打开时筛选的任务'
+                : '只读速览 · 返回列表后再选择要接管的任务'}
           </div>
         </>
       ) : (
         <p className="ct-alert" role="alert">
           <CircleAlert size={17} />
-          连接、任务或权限已变化，请返回{locate ? '任务台' : '列表'}重新查看。
+          连接、任务或权限已变化，请返回{locate && !quick ? '任务台' : '列表'}重新查看。
         </p>
       )}
     </Sheet>

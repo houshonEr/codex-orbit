@@ -1,0 +1,86 @@
+.si-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.si-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 9px 12px;
+}
+.si-row[data-target='true'] {
+  border-radius: 11px 11px 0 0;
+  background: color-mix(in srgb, var(--soft-green) 70%, var(--card));
+}
+.si-row + .si-row {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.si-row > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--teal);
+  font-weight: 550;
+}
+.si-row b {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.si-row[data-target='true'] b {
+  color: var(--card);
+  background: var(--teal);
+  border-color: var(--teal);
+}
+.si-row em {
+  font-style: normal;
+}
+.si-row strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 620;
+}
+.si-row time {
+  color: var(--ink);
+}
+.si-check > p {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 12px;
+  color: var(--ct-signal);
+  border-top: 1px solid var(--line);
+}
+.si-check > p svg {
+  flex: none;
+  margin-top: 2px;
+}
+@media (max-width: 365px) {
+  .si-row,
+  .si-check > p {
+    padding: 8px 9px;
+  }
+  .si-row > div {
+    gap: 5px;
+  }
+  .si-row b {
+    padding-inline: 4px;
+  }
+  .si-row strong {
+    font-size: 13px;
+  }
+}

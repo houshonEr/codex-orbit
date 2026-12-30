@@ -1,0 +1,51 @@
+.pv-nav[data-quick] .pv-back {
+  margin-left: auto;
+}
+.pv-nav[data-quick] .pv-find {
+  margin-left: 0;
+}
+:is(.qs-card, .hb-card, .hl-row):has(button[data-located='true']) {
+  background: linear-gradient(110deg, var(--soft-green), var(--card));
+  box-shadow:
+    inset 0 0 0 2px var(--teal),
+    0 2px 10px #13342816;
+}
+:is(.qs-switch, .hb-card, .hl-row) button[data-located='true'] {
+  color: var(--teal);
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+@media (max-width: 450px) {
+  .ct-sheet .pv-nav[data-quick] .secondary {
+    padding-inline: 6px;
+  }
+  .pv-nav[data-quick] {
+    gap: 5px;
+  }
+}
+@media (max-width: 365px) {
+  .pv-nav[data-quick] {
+    display: grid;
+    grid-template-columns: 1fr auto auto auto auto 1fr;
+    justify-items: center;
+    column-gap: 8px;
+  }
+  .pv-nav[data-quick] button:first-child {
+    grid-column: 2;
+  }
+  .pv-nav[data-quick] span {
+    grid-column: 3/5;
+  }
+  .pv-nav[data-quick] .pv-back,
+  .pv-nav[data-quick] .pv-find {
+    grid-row: 2;
+    width: 100%;
+    margin-left: 0;
+  }
+  .pv-nav[data-quick] .pv-back {
+    grid-column: 1/4;
+  }
+  .pv-nav[data-quick] .pv-find {
+    grid-column: 4/-1;
+  }
+}

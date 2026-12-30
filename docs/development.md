@@ -287,6 +287,22 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 `albumBuild.ts` 按当前视图匹配唯一项目、任务和成果。逐张限时读取归档文件，按实际字节数限制总量，并核对无附加元数据的 PNG 结构和解码尺寸。`tests/album_build.mjs` 在 Node.js 26 下覆盖恰好达到 24 MiB、超出一字节、取消、超时、撤权和损坏图片。
 
+### 速览返回位置
+
+`PreviewLocate` 通过速览冻结的轮次、授权与当前读取批次匹配目标按钮，无需依赖 DOM 序号。`tests/preview_locate.mjs` 覆盖翻页、同名、固定、移动筛选、刷新重排与撤权。
+
+### 速览大图
+
+`PreviewZoom` 在打开前核对项目、轮次及唯一快照。大图按视窗尺寸适配，缩放基于整图。`tests/preview_zoom.mjs` 覆盖缩放、拖动、触摸、返回、前进、连续 Escape、重复标识、记录替换与访问失效。
+
+### 核对同名轮次
+
+`SwitchIdentity` 在有效的确认页核对当前任务和本次目标。只查找项目范围内可见且可选的同名候选。`tests/switch_identity.mjs` 覆盖同名任务、时间重合、已中断、权限变化、精确提交和两种入口。
+
+### 短时重连
+
+`PhoneReturn` 只在已验证的 Tailscale 手机页面内临时记忆栏目，两种时钟共同限定返回期限。控制页只回到任务台。离开的看板会取消读取，丢弃迟到的返回。`tests/phone_return.mjs` 检查主动放弃、重复断开、过期、验证变化、拒绝访问、返回任务台与零控制写入。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

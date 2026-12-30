@@ -36,6 +36,7 @@ import {
 import './ControlHub.css'
 import { usePreviousTurn, type Recent } from './recentTurns'
 import { Preview, usePreview } from './HubPreview'
+import { usePreviewLocate } from './PreviewLocate'
 import { Readiness, type ReadinessReport } from './Readiness'
 import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubPins'
 import { TemporaryBanner, TemporaryNote, temporaryMember } from './TemporaryControl'
@@ -45,6 +46,7 @@ import { HubStart } from './HubStart'
 import { ControlGuide } from './ControlGuide'
 import { useSwitchReceipt } from './SwitchReceipt'
 import { SwitchRights, accessStamp, sameSwitchAccess } from './SwitchRights'
+import { useSwitchIdentity } from './SwitchIdentity'
 import { HubSync, hubDeadline, useHubEvents, type SyncPhase } from './HubSync'
 import { exactTurn } from './CommandLinks'
 import type { TurnTarget } from './controlState'
@@ -446,6 +448,7 @@ export function ControlHub(props: Props) {
   const dialogue = useDialogue(data?.dialogue)
   const saved = usePinned(props, gate)
   const preview = usePreview()
+  const location = usePreviewLocate(preview, gate)
   const layout = useHubList()
   const inbox = dialogue ? [dialogue, ...(data?.inbox ?? [])] : data?.inbox
   if (props.inbox)
@@ -823,6 +826,7 @@ export function ControlHub(props: Props) {
                       <h2>
                         <button
                           className="pv-trigger"
+                          {...location.trigger(row)}
                           type="button"
                           aria-label={
                             '任务速览 · ' + project.name + ' · 第 ' + task.number + ' 轮 · ' + task.title
@@ -957,16 +961,7 @@ export function ControlHub(props: Props) {
           gate={gate}
           valid={fresh && !busy}
           local={local}
-          locate={(row) => {
-            if (!gate.current()) return
-            const target = grid.current?.querySelectorAll<HTMLButtonElement>('.pv-trigger')[rows.indexOf(row)]
-            preview.close()
-            requestAnimationFrame(() => {
-              if (!target?.isConnected || target.disabled) return
-              target.focus({ preventScroll: true })
-              target.scrollIntoView({ block: 'center' })
-            })
-          }}
+          locate={location.locate}
         />
       )}
       {batch && data && local && (
@@ -1015,7 +1010,7 @@ export function Switch({
   row,
   data,
   close,
-  active,
+  active: previous,
 }: {
   gate: Gate
   row: Row
@@ -1063,6 +1058,13 @@ export function Switch({
   }, [valid])
   const paused = turn.state === 'interrupted'
   const title = paused ? '定位已中断的任务' : '确认接管任务'
+  const { active, identity } = useSwitchIdentity(
+    row,
+    data,
+    previous,
+    valid && !receipt ? latestTask : undefined,
+    gate.sampled,
+  )
   return (
     <Sheet
       title={title}
@@ -1096,22 +1098,30 @@ export function Switch({
       ) : (
         <>
           <div className="xr-target">
-            <div className="ct-route">
-              <ProjectMark project={project} />
-              <strong>
-                {project.name} · 第 {task.number} 轮
-              </strong>
-            </div>
-            <div className="pk-preview pk-selected">
-              <strong>{task.title}</strong>
-              <p className="ct-note">{task.step || task.brief?.focus || task.summary}</p>
-            </div>
+            {identity ?? (
+              <>
+                <div className="ct-route">
+                  <ProjectMark project={project} />
+                  <strong>
+                    {project.name} · 第 {task.number} 轮
+                  </strong>
+                </div>
+                <div className="pk-preview pk-selected">
+                  <strong>{task.title}</strong>
+                  <p className="ct-note">{task.step || task.brief?.focus || task.summary}</p>
+                </div>
+              </>
+            )}
             <SwitchRights hub={data} member={latest} />
           </div>
           <div className="xr-effects">
             {active && active.task.id !== task.id ? (
               <p>
-                将从「{active.project.name}」的「{active.task.title}」切换到所选任务。
+                {!identity && (
+                  <>
+                    将从「{active.project.name}」的「{active.task.title}」切换到所选任务。
+                  </>
+                )}
                 {active.turn.state === 'interrupted' ? '原任务会保持中断。' : '原任务不会暂停。'}
                 {active.project.id !== project.id &&
                   !leavingTemp &&

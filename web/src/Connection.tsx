@@ -7,6 +7,7 @@ import { Brand, Empty, Spinner } from './ui'
 import { SignIn } from './Account'
 import { MobileSignIn } from './Remote'
 import App from './App'
+import { PhoneReturn, ReturnNotice } from './PhoneReturn'
 
 const pairing = location.hash.match(/^#pair=([\w-]{24,64})$/)?.[1] || ''
 if (pairing) history.replaceState(null, '', location.pathname)
@@ -17,6 +18,8 @@ const stampOf = (info?: Info) => info?.account?.stamp || info?.view || ''
 
 export default function Connection() {
   const [info, setInfo] = useState<Info>()
+  const [memory] = useState(() => new PhoneReturn())
+  const [returnTo, startAt] = useState<ReturnType<PhoneReturn['take']>>()
   const [status, changeStatus] = useState<'connecting' | 'connected' | 'offline' | 'denied' | 'stopped'>(
     'connecting',
   )
@@ -39,42 +42,51 @@ export default function Connection() {
     [computer, stamp, phone, lite],
   )
 
-  const refreshInfo = useCallback(async (scheduled = false) => {
-    if (stopped.current || (scheduled && request.current)) return
-    request.current?.abort()
-    const controller = new AbortController()
-    request.current = controller
-    const timeout = setTimeout(() => controller.abort(), 12000)
-    try {
-      const data = await api<Info>('info', undefined, controller.signal)
-      if (request.current !== controller || stopped.current) return
-      const prev = latest.current
-      if (prev && (stampOf(prev) !== stampOf(data) || prev.role !== data.role)) {
-        setLibrary(undefined)
-        const entering =
-          prev.role === 'guest' &&
-          data.role === 'mobile' &&
-          prev.transport === 'tailnet' &&
-          data.transport === 'tailnet'
-        if (!entering) clearTask()
+  const refreshInfo = useCallback(
+    async (scheduled = false) => {
+      if (stopped.current || (scheduled && request.current)) return
+      request.current?.abort()
+      const controller = new AbortController()
+      request.current = controller
+      const timeout = setTimeout(() => controller.abort(), 12000)
+      try {
+        const data = await api<Info>('info', undefined, controller.signal)
+        if (request.current !== controller || stopped.current) return
+        const prev = latest.current
+        if (prev && (stampOf(prev) !== stampOf(data) || prev.role !== data.role)) {
+          setLibrary(undefined)
+          const entering =
+            prev.role === 'guest' &&
+            data.role === 'mobile' &&
+            prev.transport === 'tailnet' &&
+            data.transport === 'tailnet'
+          if (!entering) clearTask()
+        }
+        if (data.account?.state === 'login') setSwitching(false)
+        startAt(memory.take(prev, data))
+        latest.current = data
+        setInfo(data)
+        changeStatus('connected')
+        if (document.hidden && data.role === 'mobile') document.documentElement.dataset.shield = 'on'
+        else delete document.documentElement.dataset.shield
+      } catch (error) {
+        if (request.current !== controller || stopped.current) return
+        const denied = error instanceof HttpError && [401, 403, 409].includes(error.status)
+        memory.disconnect(latest.current, denied)
+        startAt(undefined)
+        setInfo(undefined)
+        changeStatus(denied ? 'denied' : 'offline')
+        delete document.documentElement.dataset.shield
+      } finally {
+        clearTimeout(timeout)
+        if (request.current === controller) request.current = undefined
       }
-      if (data.account?.state === 'login') setSwitching(false)
-      latest.current = data
-      setInfo(data)
-      changeStatus('connected')
-      if (document.hidden && data.role === 'mobile') document.documentElement.dataset.shield = 'on'
-      else delete document.documentElement.dataset.shield
-    } catch (error) {
-      if (request.current !== controller || stopped.current) return
-      setInfo(undefined)
-      changeStatus(error instanceof HttpError && [401, 403].includes(error.status) ? 'denied' : 'offline')
-      delete document.documentElement.dataset.shield
-    } finally {
-      clearTimeout(timeout)
-      if (request.current === controller) request.current = undefined
-    }
-  }, [])
+    },
+    [memory],
+  )
   const stop = () => {
+    memory.forget()
+    startAt(undefined)
     delete document.documentElement.dataset.shield
     stopped.current = true
     request.current?.abort()
@@ -103,6 +115,8 @@ export default function Connection() {
       if (stopped.current || latest.current?.role !== 'mobile') return
       request.current?.abort()
       request.current = undefined
+      memory.disconnect(latest.current)
+      startAt(undefined)
       setInfo(undefined)
       changeStatus('offline')
       delete document.documentElement.dataset.shield
@@ -124,7 +138,7 @@ export default function Connection() {
       window.removeEventListener('online', resume)
       window.removeEventListener('offline', disconnected)
     }
-  }, [refreshInfo])
+  }, [memory, refreshInfo])
   useEffect(() => {
     if (status === 'stopped') return
     const interval = pending ? 1000 : !connected || info?.role !== 'local' ? 4000 : 8000
@@ -190,6 +204,7 @@ export default function Connection() {
           <button className="primary" onClick={() => void refreshInfo()}>
             <RefreshCw size={16} /> 重新连接
           </button>
+          {!denied && <ReturnNotice memory={memory} />}
         </Empty>
       </main>
     )
@@ -220,6 +235,8 @@ export default function Connection() {
       <App
         key={[info.role, info.transport, computer ? 'computer' : 'scoped', stamp].join('.')}
         info={info}
+        returnTo={returnTo}
+        noteSection={memory.remember}
         refreshInfo={refreshInfo}
         choose={choose}
         changeAccount={() => {

@@ -246,9 +246,13 @@ await fixture(async ({ pc, phone, call }) => {
   await p.evaluate(() => window.dispatchEvent(new Event('offline')))
   await link.waitFor({ state: 'detached' })
   await refresh()
-  // A full mobile disconnect drops the control page and its in-memory target.
-  await p.locator('.orbit-hero').waitFor()
+  // Reconnection returns only to the read-only hub, never the in-memory target.
+  await p.locator('.hb-page').waitFor()
   assert.equal(await link.count(), 0)
+  assert.equal(await parked.count(), 0)
+  await active.waitFor()
+  assert.equal(await p.locator('.dt-card,.kp-return,.ct-compose').count(), 0)
+  assert.deepEqual(writes, [])
   await enter()
   await review()
   automatic = true
