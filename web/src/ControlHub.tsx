@@ -690,6 +690,7 @@ export function ControlHub(props: Props) {
         <TemporaryBanner
           project={temporaryProject}
           until={temporary.until}
+          now={data?.serverTime ? data.serverTime + Math.max(0, performance.now() - gate.sampled) : undefined}
           state={retained ? 'retained' : 'current'}
           summary={
             activeWork && <WorkSummary busy={busy} work={activeWork} show={() => queue(temporary.project)} />
@@ -1126,7 +1127,14 @@ export function Switch({
             data.activeTask === task.id && <p>重新定位当前对话并核对原轮次。</p>
           )}
           {temporary && temporaryProject && (returning || temporary.project !== project.id) && (
-            <TemporaryNote project={temporaryProject} until={temporary.until} returning={returning} />
+            <TemporaryNote
+              project={temporaryProject}
+              until={temporary.until}
+              now={
+                data.serverTime ? data.serverTime + Math.max(0, performance.now() - gate.sampled) : undefined
+              }
+              returning={returning}
+            />
           )}
           {paused && (
             <div className="ct-alert">

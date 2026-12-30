@@ -31,6 +31,13 @@ await fixture(async ({ phone, call }) => {
   let statusReads = 0
   let current = source
   let cycle = 1
+  // The expiry is an absolute server deadline. Keep the first post-expiry
+  // read in flight until the disabled receipt UI has been inspected.
+  let expiry = 0
+  let release
+  const respond = new Promise((resolve) => {
+    release = resolve
+  })
   let offline = false
   let boardChanged = false
   let legacy = false
@@ -164,7 +171,10 @@ await fixture(async ({ phone, call }) => {
     }
     if (op === 'hub') {
       assert.deepEqual(fields, {})
-      return offline ? route.abort() : send(hub())
+      if (offline) return route.abort()
+      const value = hub()
+      if (expiry && value.serverTime >= expiry) await respond
+      return send(value)
     }
     sent.push({ op, fields })
     if (op === 'trust/switch') {
@@ -327,10 +337,14 @@ await fixture(async ({ phone, call }) => {
   })
   await state('scope')
   await check((h) => {
-    h.projects[1].until = h.serverTime + 550
+    expiry ||= h.serverTime + 950
+    h.projects[1].until = expiry
   })
   await state('received')
   await state('unverified')
+  release()
+  await state('scope')
+  expiry = 0
   offline = true
   await online()
   await state('offline')

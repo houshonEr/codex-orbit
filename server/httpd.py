@@ -610,7 +610,7 @@ class Handler(BaseHTTPRequestHandler):
             if scope and app.accounts.current() != scope:
                 return False
             if grant:
-                if path in ("/api/control/hub", "/api/control/trust/switch"):
+                if control:
                     viewer = app.remote.viewer(grant, raw)
                     return viewer is not None
                 return app.remote.authenticated(grant, raw)

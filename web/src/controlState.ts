@@ -238,6 +238,7 @@ export function currentOffer(status: Status, now: number) {
 }
 
 export type Status = {
+  draftScope?: string
   alongside?: AlongsideOffer | null
   parked?: boolean
   temporaryProject?: string

@@ -1,0 +1,234 @@
+.tf-picker,
+.tf-panel,
+.tf-item,
+.tf-selected {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.tf-picker {
+  container: threads / inline-size;
+}
+.tf-header,
+.tf-search,
+.tf-title,
+.tf-facts,
+.tf-selected > span:first-child,
+.tf-filters button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.tf-header .ct-choice {
+  flex: 1;
+}
+.tf-header .tf-toggle {
+  min-height: 43px;
+  padding-inline: 12px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.tf-header .tf-toggle[aria-expanded='true'] {
+  color: var(--teal);
+  border-color: var(--ct-forest);
+  background: var(--soft-green);
+}
+.tf-panel {
+  background: linear-gradient(130deg, var(--surface), var(--card));
+  border: 1px solid var(--ct-forest);
+  border-radius: 14px;
+  padding: 12px;
+}
+.tf-search {
+  gap: 0;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--teal);
+  padding-inline: 12px 4px;
+}
+.tf-search:focus-within {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+.tf-search svg,
+.tf-title svg,
+.tf-selected svg {
+  flex-shrink: 0;
+}
+.ct-sheet .tf-search input[type='text'] {
+  height: 40px;
+  background: none;
+  padding: 0 10px;
+  border: 0;
+  outline: none;
+  font-size: 16px;
+}
+.tf-search button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+}
+.tf-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.tf-filters button {
+  padding: 6px 2px;
+  justify-content: center;
+  font-size: 13px;
+  min-height: 37px;
+  border-radius: 8px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.tf-filters button[aria-pressed='true'] {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: var(--contrast);
+}
+.tf-filters small {
+  font: 12px var(--mono);
+}
+.tf-list {
+  max-height: clamp(200px, 35dvh, 350px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 3px;
+  margin: -3px;
+}
+.tf-item,
+.tf-selected {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+  gap: 6px;
+  text-align: left;
+  padding: 11px 13px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tf-item:disabled {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 62%, var(--card));
+  opacity: 1;
+}
+.tf-item:disabled .tf-facts span {
+  color: var(--ct-signal);
+}
+.tf-item + .tf-item {
+  margin-top: 7px;
+}
+.tf-item:not(:disabled):hover,
+.tf-item[aria-pressed='true'],
+.tf-selected {
+  background: linear-gradient(115deg, var(--soft-green), var(--card));
+  border-color: var(--ct-forest);
+}
+.tf-item:not(:disabled):hover {
+  border-color: var(--teal);
+}
+.tf-title {
+  justify-content: space-between;
+  color: inherit;
+}
+.tf-title b,
+.tf-selected > span:first-child {
+  font-size: 15px;
+  font-weight: 600;
+}
+.tf-selected > span:first-child,
+.tf-title svg,
+.tf-facts strong {
+  color: var(--teal);
+}
+.tf-facts {
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  gap: 4px 10px;
+}
+.tf-facts em {
+  font-style: normal;
+  color: var(--ct-signal);
+  padding: 1px 6px;
+  background: var(--ct-wash);
+  border: 1px solid var(--ct-copper);
+  border-radius: 6px;
+}
+.tf-facts time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.tf-brief,
+.tf-selected p {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  font-weight: 450;
+}
+.tf-empty,
+.tf-more {
+  width: 100%;
+  padding: 14px 0;
+  font-size: 13px;
+  text-align: center;
+  color: var(--teal);
+}
+.tf-panel .ct-note {
+  font-size: 12px;
+  line-height: 1.55;
+}
+@container threads (max-width:400px) {
+  .tf-header .tf-toggle {
+    font-size: 12px;
+    padding-inline: 9px;
+    gap: 5px;
+  }
+  .tf-panel {
+    padding: 9px;
+  }
+  .tf-filters {
+    gap: 4px;
+  }
+  .tf-filters button {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .tf-item {
+    padding: 9px 10px;
+  }
+  .tf-facts {
+    gap: 4px 7px;
+    font-size: 11.5px;
+  }
+  .tf-title b {
+    font-size: 14px;
+  }
+  .tf-brief {
+    font-size: 12px;
+  }
+}
+@container threads (max-width:315px) {
+  .tf-filters button {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tf-facts time {
+    margin-left: 0;
+  }
+}

@@ -9,6 +9,7 @@ export function Sheet({
   busy,
   error,
   wide,
+  backOnEscape,
   children,
   footer,
 }: {
@@ -18,6 +19,7 @@ export function Sheet({
   busy: boolean
   error?: string
   wide?: boolean
+  backOnEscape?: boolean
   children: ReactNode
   footer: ReactNode
 }) {
@@ -25,7 +27,12 @@ export function Sheet({
     if (!busy) close()
   }
   return (
-    <Modal label={title} className={'popup ct-sheet' + (wide ? ' ct-wide' : '')} close={leave}>
+    <Modal
+      label={title}
+      backOnEscape={backOnEscape}
+      className={'popup ct-sheet' + (wide ? ' ct-wide' : '')}
+      close={leave}
+    >
       <div className="popup-inside">
         <header>
           <h2>

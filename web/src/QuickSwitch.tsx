@@ -5,6 +5,7 @@ import {
   Eye,
   History,
   ListFilter,
+  Pin,
   Radio,
   RotateCw,
   Search,
@@ -12,18 +13,19 @@ import {
 } from 'lucide-react'
 import { hubRows, Switch, useHub, type Row } from './ControlHub'
 import { HubSync } from './HubSync'
+import { PinButton, usePinned, type PinProps } from './HubPins'
 import { Preview, usePreview } from './HubPreview'
 import { switchReason } from './Readiness'
 import { temporaryMember } from './TemporaryControl'
 import type { Board, Task } from './model'
 import { Changes, FinishedCard, finishedTurn } from './Away'
 import type { Status } from './controlState'
-import { Sheet } from './ControlParts'
+import { Choice, Sheet } from './ControlParts'
 import { ProjectMark } from './ui'
 import { recentIndex, type Recent } from './recentTurns'
 import './QuickSwitch.css'
 
-type Props = {
+type Props = PinProps & {
   board: Board
   recent: Recent
   showResult: (task: Task) => void
@@ -35,14 +37,20 @@ const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ''
 const caption = ({ project, task }: Row) => project.name + ' · 第 ' + task.number + ' 轮 · ' + task.title
 const filters = { all: '全部', running: '进行中', interrupted: '已中断' }
 const limit = 16
+const turnKey = ({ task }: Row) =>
+  JSON.stringify([task.project, task.id, task.thread, task.number, task.started])
 
 export function QuickSwitch(props: Props) {
   const { recent, board, close } = props
   const gate = useHub({ ...props, local: false })
+  const saved = usePinned({ ...props, local: false }, gate)
   const { data, fresh, busy, read, error } = gate
   const [review, select] = useState<Row>()
   const [query, search] = useState('')
   const [state, filter] = useState<keyof typeof filters>('all')
+  const [scope, choose] = useState('')
+  const [only, narrow] = useState(false)
+  const [focusPin, focus] = useState('')
   const [size, more] = useState(limit)
   const [clearing, ask] = useState<Recent['keys']>()
   useEffect(() => {
@@ -56,6 +64,16 @@ export function QuickSwitch(props: Props) {
   const preview = usePreview()
   const list = useRef<HTMLDivElement>(null)
   const scroll = useRef<number>(undefined)
+  // A keyboard pin can move a card to another section. Keep focus on that
+  // exact turn, or return to the filters if it left this view.
+  useLayoutEffect(() => {
+    if (!focusPin) return
+    const target =
+      list.current?.querySelector<HTMLButtonElement>('[data-pin-return="true"] .hp-pin:enabled') ??
+      input.current
+    target?.focus()
+    focus('')
+  }, [focusPin])
   useLayoutEffect(() => {
     if (preview.deck || scroll.current === undefined) return
     const body = list.current?.closest('.popup-body')
@@ -68,6 +86,14 @@ export function QuickSwitch(props: Props) {
   const now = data?.serverTime ?? 0
   const projects = new Map(board.projects.map((p) => [p.id, p]))
   const tasks = new Map(board.tasks.map((t) => [t.id, t]))
+  const choices =
+    fresh && data
+      ? data.projects.flatMap((member) => {
+          const p = projects.get(member.project)
+          return p && p.id !== 'unassigned' && (!now || member.until > now) ? [p] : []
+        })
+      : []
+  const unavailable = !!scope && !choices.some((p) => p.id === scope)
   const all = data
     ? hubRows(data, projects, tasks, gate.epoch).filter((r) => !now || r.member.until > now)
     : []
@@ -104,13 +130,24 @@ export function QuickSwitch(props: Props) {
       )
     : []
   const words = norm(query)
+  const inScope = (id: string) => !scope || (!unavailable && scope === id)
   const matches = candidates.filter(
-    (r) => (state === 'all' || state === r.turn.state) && norm(caption(r)).includes(words),
+    (r) =>
+      inScope(r.project.id) &&
+      (!only || saved.has(r)) &&
+      (state === 'all' || state === r.turn.state) &&
+      norm(caption(r)).includes(words),
   )
   const ready = (r: Row) => r.turn.selectable && !!r.member.ticket
-  const found = matches.filter(ready)
-  const blocked = matches.filter((r) => !ready(r))
-  const showBlocked = !found.length || expanded
+  // Pinned turns keep their manual order and their previous-turn delta. A
+  // blocked pin must never inherit the actions of its former, ready row.
+  const pinned = saved.rows(matches)
+  const pinCount = saved.rows(all).length
+  const pinnedReady = pinned.filter(ready)
+  const unpinned = matches.filter((r) => !saved.has(r))
+  const found = unpinned.filter(ready)
+  const blocked = unpinned.filter((r) => !ready(r))
+  const showBlocked = (!found.length && !pinnedReady.length) || expanded
   const latest = recent.keys.flatMap((_, i) => found.filter((r) => recentIndex(recent.keys, r) === i))
   const rest = found
     .filter((r) => recentIndex(recent.keys, r) < 0)
@@ -120,8 +157,9 @@ export function QuickSwitch(props: Props) {
         b.task.updated - a.task.updated,
     )
   const completed =
-    fresh && data && state === 'all'
+    fresh && data && state === 'all' && !only
       ? recent.keys.flatMap((key) => {
+          if (!inScope(key.project)) return []
           const row = finishedTurn(key, data, projects.get(key.project), tasks.get(key.task), now)
           return row &&
             norm(row.project.name + ' · 第 ' + row.task.number + ' 轮 · ' + row.task.title).includes(words)
@@ -129,7 +167,7 @@ export function QuickSwitch(props: Props) {
             : []
         })
       : []
-  const visible = [...latest, ...rest.slice(0, size)]
+  const visible = [...pinnedReady, ...latest, ...rest.slice(0, size)]
   if (preview.deck)
     return (
       <Preview
@@ -153,16 +191,44 @@ export function QuickSwitch(props: Props) {
     ask(undefined)
     notify(false)
   }
+  const pin = (row: Row) => (
+    <span className="qs-pin" data-pin-return={turnKey(row) === focusPin}>
+      <PinButton
+        row={row}
+        saved={saved}
+        changed={(keyboard) => {
+          ask(undefined)
+          notify(false)
+          if (keyboard) focus(turnKey(row))
+        }}
+      />
+    </span>
+  )
+  const held = (row: Row) => (
+    <div key={row.task.id} className="qs-held" data-pinned={saved.has(row)}>
+      <div className="qs-identity">
+        <strong>{row.project.name}</strong>
+        <span>第 {row.task.number} 轮</span>
+        {saved.has(row) && <span className="qs-badge">暂不可接管</span>}
+        {pin(row)}
+      </div>
+      <b>{row.task.title}</b>
+      <p>{switchReason(row.member.reason)}</p>
+    </div>
+  )
   const item = (row: Row) => {
+    if (!ready(row)) return held(row)
     const { task, turn, project } = row
     const paused = turn.state === 'interrupted'
     const prior = recent.keys[recentIndex(recent.keys, row)]
     return (
-      <div key={task.id} className="qs-card" data-paused={paused}>
+      <div key={task.id} className="qs-card" data-paused={paused} data-pinned={saved.has(row)}>
         <span className="qs-identity">
           <ProjectMark project={project} />
           <strong>{project.name}</strong>
           <span>第 {task.number} 轮</span>
+          {prior && saved.has(row) && <span className="qs-badge">最近接管</span>}
+          {pin(row)}
         </span>
         <b>{task.title}</b>
         {prior && <Changes task={task} board={board} prior={prior} />}
@@ -171,11 +237,11 @@ export function QuickSwitch(props: Props) {
           <button
             className="qs-peek"
             aria-label={'任务速览 · ' + caption(row)}
-            data-return={task.id === last}
+            data-return={turnKey(row) === last}
             onClick={(e) => {
               if (!gate.current() || row.epoch !== gate.epoch) return
               scroll.current = e.currentTarget.closest('.popup-body')?.scrollTop ?? 0
-              remember(task.id)
+              remember(turnKey(row))
               ask(undefined)
               preview.show(visible, row)
             }}
@@ -187,10 +253,10 @@ export function QuickSwitch(props: Props) {
             className="qs-row"
             aria-label={'选择任务 · ' + caption(row)}
             title={caption(row)}
-            data-return={task.id === last}
+            data-return={turnKey(row) === last}
             onClick={() => {
               if (!gate.current() || row.epoch !== gate.epoch) return
-              remember(task.id)
+              remember(turnKey(row))
               ask(undefined)
               gate.clear()
               select(row)
@@ -203,6 +269,25 @@ export function QuickSwitch(props: Props) {
       </div>
     )
   }
+  const history = latest.length > 0 || completed.length > 0
+  const pinnedHistory = pinnedReady.some((row) => recentIndex(recent.keys, row) >= 0)
+  const controls =
+    clearing === recent.keys ? (
+      <div>
+        <button onClick={() => ask(undefined)}>取消</button>
+        <button
+          onClick={() => {
+            recent.update([])
+            ask(undefined)
+            notify(true)
+          }}
+        >
+          确认清空
+        </button>
+      </div>
+    ) : (
+      <button onClick={() => ask(recent.keys)}>清空最近</button>
+    )
   return (
     <Sheet
       title="跨项目切换"
@@ -233,10 +318,13 @@ export function QuickSwitch(props: Props) {
               </span>
               <b>{current.task.title}</b>
             </div>
+            {current.turn.state === current.task.state && pin(current)}
           </div>
         )}
         <HubSync phase={gate.phase} fresh={fresh}>
-          速览只看进展。选择任务并确认后才会切换。
+          {pinCount
+            ? '速览只看进展。选择任务并确认后才会切换。'
+            : '点图钉可固定 4 项。选择任务并确认后才会切换。'}
         </HubSync>
         {!fresh ? (
           gate.offline ? (
@@ -276,6 +364,26 @@ export function QuickSwitch(props: Props) {
                   </button>
                 )}
               </label>
+              <Choice
+                title="筛选切换项目"
+                selected={unavailable ? 'removed' : scope}
+                select={(id) => {
+                  choose(id)
+                  reset()
+                }}
+              >
+                <option value="">全部项目</option>
+                {unavailable && (
+                  <option value="removed" disabled>
+                    项目已失效
+                  </option>
+                )}
+                {choices.map((p) => (
+                  <option value={p.id} key={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Choice>
               <div role="group" className="qs-tabs" aria-label="按执行状态筛选">
                 {(Object.keys(filters) as (keyof typeof filters)[]).map((s) => (
                   <button
@@ -290,35 +398,61 @@ export function QuickSwitch(props: Props) {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                className="qs-only"
+                aria-pressed={only}
+                disabled={!only && !pinCount}
+                onClick={() => {
+                  narrow(!only)
+                  reset()
+                }}
+              >
+                <Pin size={14} aria-hidden="true" />
+                仅看固定
+              </button>
             </div>
             {cleared && (
               <p className="ct-note" role="status">
                 最近记录已清空。原任务、固定列表和授权保持不变。
               </p>
             )}
-            {(latest.length > 0 || completed.length > 0) && (
+            {!!pinned.length && (
+              <section aria-label="已固定">
+                <div className="qs-head">
+                  <h3>
+                    <Pin size={15} />
+                    已固定 · {pinned.length}
+                  </h3>
+                  {pinnedHistory && !history ? (
+                    controls
+                  ) : (
+                    <small>
+                      {current && saved.has(current) ? '含当前任务' : '与任务台共享'} · 共 {pinCount}/
+                      {saved.limit}
+                    </small>
+                  )}
+                </div>
+                <div className="qs-cards">{pinned.map(item)}</div>
+                <small role="status">
+                  {pinnedHistory && !history && clearing === recent.keys
+                    ? '清空全部最近记录，固定任务和授权不变。'
+                    : saved.full
+                      ? '已固定 4 项，先取消一项再添加。刷新后清空。'
+                      : pinnedHistory
+                        ? '最近接管的固定任务只显示在这里，刷新后清空。'
+                        : '固定只在本次控制页保留，刷新后清空。'}
+                </small>
+              </section>
+            )}
+            {history && (
               <section aria-label="最近接管">
                 <div className="qs-head">
                   <h3>
                     <History size={15} />
                     最近接管
                   </h3>
-                  {clearing === recent.keys ? (
-                    <div>
-                      <button onClick={() => ask(undefined)}>取消</button>
-                      <button
-                        onClick={() => {
-                          recent.update([])
-                          ask(undefined)
-                          notify(true)
-                        }}
-                      >
-                        确认清空
-                      </button>
-                    </div>
-                  ) : (
-                    <button onClick={() => ask(recent.keys)}>清空最近</button>
-                  )}
+                  {controls}
                 </div>
                 {latest.length > 0 && <div className="qs-cards">{latest.map(item)}</div>}
                 {completed.length > 0 && (
@@ -363,7 +497,7 @@ export function QuickSwitch(props: Props) {
             )}
             {blocked.length > 0 && (
               <section className="qs-blocked" aria-label="暂不可接管">
-                {found.length > 0 ? (
+                {found.length + pinnedReady.length > 0 ? (
                   <button className="secondary" aria-expanded={showBlocked} onClick={() => toggle(!expanded)}>
                     {showBlocked ? '收起' : '查看'}暂不可接管的任务 · {blocked.length}
                   </button>
@@ -372,15 +506,7 @@ export function QuickSwitch(props: Props) {
                 )}
                 {showBlocked && (
                   <>
-                    {blocked.slice(0, blockedLimit).map((row) => (
-                      <div key={row.task.id}>
-                        <span>
-                          {row.project.name} · 第 {row.task.number} 轮
-                        </span>
-                        <b>{row.task.title}</b>
-                        <p>{switchReason(row.member.reason)}</p>
-                      </div>
-                    ))}
+                    {blocked.slice(0, blockedLimit).map(held)}
                     {blocked.length > blockedLimit && (
                       <button className="secondary" onClick={() => expand((n) => n + limit)}>
                         查看更多受限任务
@@ -392,12 +518,22 @@ export function QuickSwitch(props: Props) {
             )}
             {!matches.length && !completed.length && (
               <div className="qs-empty" role="status">
-                <strong>{candidates.length ? '没有符合筛选条件的任务' : '暂无其他可切换任务'}</strong>
-                {candidates.length ? (
+                <strong>
+                  {unavailable
+                    ? '该项目已不在当前授权范围'
+                    : only
+                      ? '没有符合筛选条件的其他固定任务'
+                      : candidates.length
+                        ? '没有符合筛选条件的任务'
+                        : '暂无其他可切换任务'}
+                </strong>
+                {candidates.length || scope || only || query || state !== 'all' ? (
                   <button
                     className="secondary"
                     onClick={() => {
                       search('')
+                      choose('')
+                      narrow(false)
                       filter('all')
                       reset()
                     }}

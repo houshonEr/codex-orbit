@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import {
   ArrowRight,
   ChevronDown,
@@ -19,15 +19,8 @@ import { useFeed } from './feed'
 import { pad, when, type Board, type Project } from './model'
 import { ProjectMark } from './ui'
 import { Choice, Sheet } from './ControlParts'
-import {
-  active,
-  latestThreads,
-  modes,
-  type Mode,
-  type Gate,
-  type ControlSeed,
-  type Preview,
-} from './controlState'
+import { sameTurn, ThreadCheck, ThreadFinder, threadList } from './ThreadFinder'
+import { active, modes, type Mode, type Gate, type ControlSeed, type Preview } from './controlState'
 
 const effortLabels: Record<string, string> = {
   '': '跟随电脑',
@@ -183,14 +176,18 @@ export function ControlForm({
 }) {
   const { imageUrl } = useFeed()
   const { status, time, busy, act } = gate
-  const tasks = useMemo(() => latestThreads(board.tasks, project.id), [board.tasks, project.id])
+  const entries = useMemo(
+    () => threadList(board.tasks, project.id, status.jobs),
+    [board.tasks, project.id, status.jobs],
+  )
   const images = useMemo(
     () => board.archive?.items.filter((i) => i.project === project.id) ?? [],
     [board.archive, project.id],
   )
   const source = board.tasks.find((t) => t.project === project.id && t.id === seed.task)
   const [mode, setMode] = useState<Mode>(seed.mode ?? (seed.task ? 'resume' : 'new'))
-  const [thread, setThread] = useState(() => source?.thread ?? '')
+  const [origin, setOrigin] = useState(() => entries.find((e) => e.task.thread === source?.thread)?.task)
+  const [changedTurn, invalidate] = useState(false)
   const [prompt, write] = useState(seed.prompt || '')
   const [writable, allow] = useState(false)
   const [model, changeModel] = useState('')
@@ -203,10 +200,18 @@ export function ControlForm({
   const [loading, load] = useState(false)
   const [issue, warn] = useState('')
   const [showGallery, setGallery] = useState(false)
-  const [ticket, confirm] = useState<
-    Preview & { queue: boolean; thread: string; source: string; task: string }
-  >()
-  const selected = mode === 'new' ? undefined : tasks.find((t) => t.thread === thread)
+  const [ticket, confirm] = useState<Preview & { queue: boolean; thread: string; task: string }>()
+  const candidate = origin && entries.find((e) => e.task.thread === origin.thread)
+  const stale =
+    !!origin &&
+    (!candidate || !sameTurn(candidate.task, origin) || candidate.task.archived !== origin.archived)
+  // Never silently advance a reviewed selection to a newer turn, even if a
+  // later poll happens to show the old source again.
+  useEffect(() => {
+    if (stale) invalidate(true)
+  }, [stale])
+  const invalid = stale || changedTurn
+  const selected = mode === 'new' || invalid ? undefined : candidate?.task
   const snapshot = images.find((i) => i.id === image)
   const src = snapshot ? imageUrl(snapshot.id, 'large') : upload
   const file = useRef<HTMLInputElement>(null)
@@ -216,17 +221,19 @@ export function ControlForm({
   const targetError =
     mode === 'new'
       ? ''
-      : !selected
-        ? '请选择要继续的原始对话。'
-        : selected.archived
-          ? '原对话已归档，请先在电脑上恢复。'
-          : selected.state === 'running' || selected.thread === inUse?.thread
-            ? '此对话正在执行。请在控制页核对桌面接管或追加指令等可用操作。'
-            : ''
+      : invalid
+        ? '原对话的最新轮次已变化，请重新选择。已保留草稿。'
+        : !selected
+          ? '请选择要继续的原始对话。'
+          : selected.archived
+            ? '原对话已归档，请先在电脑上恢复。'
+            : candidate?.reason
+              ? '此对话正在执行。请在控制页核对桌面接管或追加指令等可用操作。'
+              : ''
   const text = prompt.trim() + (box ? '\n\n' + describe(box) : '')
   const imageError = image && !snapshot ? '原快照已不可用，请重新选择。' : ''
   const blocked = !!targetError || !!imageError || !prompt.trim() || text.length > 6000 || busy || loading
-  const canChoose = !prompt && !image && !upload && !thread && mode === 'new' && !loading && !busy
+  const canChoose = !prompt && !image && !upload && !origin && mode === 'new' && !loading && !busy
   function clearImage() {
     mark(null)
     pick('')
@@ -255,6 +262,7 @@ export function ControlForm({
     const data = await gate.preview({
       mode,
       task,
+      ...(selected && { expectedThread: selected.thread }),
       prompt: text,
       image,
       upload,
@@ -263,7 +271,7 @@ export function ControlForm({
       effort,
       queue,
     })
-    if (data) confirm({ ...data, queue, task, thread: selected?.thread ?? '', source: selected?.title ?? '' })
+    if (data) confirm({ ...data, queue, task, thread: selected?.thread ?? '' })
   }
   if (ticket) {
     const expired = time >= ticket.until
@@ -274,11 +282,13 @@ export function ControlForm({
       ticket.task !== (selected?.id ?? '')
     const problem = expired
       ? '预览已过期，请返回重新预览。'
-      : changed
-        ? '原对话或图片已变化，请返回重新核对。'
-        : !ticket.queue && occupied
-          ? '项目已忙碌或暂停，请返回后加入队列。'
-          : ''
+      : ticket.task && invalid
+        ? '原对话的最新轮次已变化，请返回修改并重新选择。'
+        : changed
+          ? '原对话或图片已变化，请返回重新核对。'
+          : !ticket.queue && occupied
+            ? '项目已忙碌或暂停，请返回后加入队列。'
+            : ''
     return (
       <Sheet
         key="confirm"
@@ -328,7 +338,7 @@ export function ControlForm({
           {modes[mode]}
           {ticket.queue ? ' · 按队列执行' : ''}
         </div>
-        {ticket.source && <p className="ct-note">沿用对话 · {ticket.source}</p>}
+        {ticket.task && candidate && !changed && <ThreadCheck entry={candidate} />}
         <div className="ct-preview">{ticket.prompt}</div>
         {src && (
           <div className="ct-attach">
@@ -431,38 +441,29 @@ export function ControlForm({
         </div>
         {mode !== 'new' && (
           <>
-            <Choice
-              title="原始对话"
-              selected={thread}
-              select={(id) => {
+            <ThreadFinder
+              entries={entries}
+              selected={invalid ? undefined : candidate}
+              pick={(item) => {
                 gate.clear()
-                setThread(id)
+                setOrigin(item)
+                invalidate(false)
               }}
-            >
-              <option value="">选择原始对话</option>
-              {tasks.map((t) => (
-                <option value={t.thread} key={t.thread}>
-                  第 {t.number} 轮 · {t.title}
-                </option>
-              ))}
-            </Choice>
-            {targetError ? (
+            />
+            {targetError && origin ? (
               <div className="ct-alert">
                 <CircleAlert size={15} />
                 {targetError}
               </div>
             ) : (
-              <p className="ct-note">
-                {mode === 'resume'
-                  ? '从原对话的最新进度继续。'
-                  : '从原对话的最新进度创建分支，仍使用同一项目目录。'}
-                {selected && (
-                  <>
-                    {' '}
-                    第 {selected.number} 轮 · {selected.title}
-                  </>
-                )}
-              </p>
+              <>
+                {candidate && <ThreadCheck entry={candidate} />}
+                <p className="ct-note">
+                  {mode === 'resume'
+                    ? '从原对话的最新进度继续。'
+                    : '从原对话的最新进度创建分支，仍使用同一项目目录。'}
+                </p>
+              </>
             )}
           </>
         )}

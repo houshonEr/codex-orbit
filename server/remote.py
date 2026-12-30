@@ -49,11 +49,17 @@ class Grant:
     version: int
 
 
+@dataclass(eq=False, repr=False, frozen=True)
+class Viewer:
+    # Session-local identity. Switch receipts still compare object identity.
+    tag: str = field(default_factory=lambda: secrets.token_hex(16))
+
+
 @dataclass
 class Session:
     grant: Grant
     deadline: float
-    viewer: object = field(default_factory=object, repr=False, compare=False)
+    viewer: Viewer = field(default_factory=Viewer, repr=False, compare=False)
 
 
 @dataclass
@@ -310,7 +316,7 @@ class Remote:
     def authenticated(self, grant: Grant, raw_cookie: str | None) -> bool:
         return self.viewer(grant, raw_cookie) is not None
 
-    def viewer(self, grant: Grant, raw_cookie: str | None) -> object | None:
+    def viewer(self, grant: Grant, raw_cookie: str | None) -> Viewer | None:
         """Identity for session-local UI state. This marker cannot authorize any request."""
         token = remote_token(raw_cookie)
         with self._mutex:

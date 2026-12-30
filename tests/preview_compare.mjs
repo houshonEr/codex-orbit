@@ -222,6 +222,13 @@ await fixture(async ({ pc, phone, call }) => {
   await pc.keyboard.press('Escape')
   await pc.waitForFunction(() => document.activeElement?.classList.contains('pv-compare-link'))
   await preview(pc).getByRole('heading', { name: moon.title }).waitFor()
+  // A repeated native dialog cancellation can become non-cancelable.
+  // Escape must leave just the comparison, keeping the preview open.
+  for (let round = 0; round < 4; round++) {
+    await open(pc, prior, newest)
+    await pc.keyboard.press('Escape')
+    await preview(pc).locator('.pv-compare-link:focus').waitFor()
+  }
   await button(preview(pc), '定位卡片').click()
   await pc.waitForFunction(() => document.activeElement?.classList.contains('pv-trigger'))
   await enter(mobile, false)

@@ -189,6 +189,61 @@ class ControlHTTPTests(unittest.TestCase):
             ]
         )
 
+    def test_selected_source_for_preview(self):
+        self.enable()
+        task = self.view.details[self.image["task"]]
+        latest = max(
+            (t for t in self.view.manifest["tasks"] if t["thread"] == task["thread"]),
+            key=lambda t: (t["number"], t["updated"]),
+        )
+        body = self.fields | dict(
+            mode="resume",
+            task=latest["id"],
+            expectedThread=task["thread"],
+        )
+        for mode in ("resume", "fork"):
+            result = self.call("preview", mobile=True, **(body | dict(mode=mode)))
+            self.assertTrue(result["ticket"])
+        count = len(self.app.control.drafts)
+        for extra in (
+            dict(expectedThread="other"),
+            dict(expectedThread=None),
+            dict(expectedThread=""),
+            dict(mode="new", task=""),
+        ):
+            code, data, _ = self.request(
+                BASE + "preview",
+                data=body | extra | dict(project=self.project, channel=self.channel),
+                headers=self.headers,
+                **self.phone,
+            )
+            self.assertEqual(code, 400)
+            self.assertNotIn("ticket", data)
+        self.assertEqual(len(self.app.control.drafts), count)
+
+    def test_later_turn_before_preview_cannot_silently_change_the_selection(self):
+        task = self.view.details[self.image["task"]]
+        rows = self.view.manifest["tasks"]
+        latest = max(
+            (t for t in rows if t["thread"] == task["thread"]), key=lambda t: (t["number"], t["updated"])
+        )
+        # Simulate a second client finishing a new turn after the form opened.
+        rows.insert(0, latest | dict(id="newer-sample", number=latest["number"] + 1))
+        try:
+            for mode in ("resume", "fork"):
+                fields = self.fields | dict(
+                    mode=mode,
+                    task=latest["id"],
+                    expectedThread=task["thread"],
+                    project=self.project,
+                    channel=self.pc,
+                )
+                with self.assertRaisesRegex(ValueError, "原对话已更新"):
+                    self.app.control.act("preview", fields, self.scope, self.view, None, lambda: True)
+            self.assertFalse(self.app.control.drafts)
+        finally:
+            rows.pop(0)
+
     def test_approval_roundtrip_stale_request_and_replay(self):
         self.enable()
         draft = self.call(

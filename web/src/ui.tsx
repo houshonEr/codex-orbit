@@ -47,11 +47,13 @@ import {
 } from './model'
 
 export function Modal({
+  backOnEscape,
   className = '',
   close,
   label,
   children,
 }: {
+  backOnEscape?: boolean
   className?: string
   close: () => void
   label: string
@@ -75,6 +77,24 @@ export function Modal({
       onClick={(e) => {
         if (pointer.current && e.currentTarget === e.target) close()
       }}
+      onKeyDown={
+        backOnEscape
+          ? (e) => {
+              // Repeated Escape can trigger a non-cancelable native close.
+              // Let inner pickers, input methods and native option lists go first.
+              if (
+                e.key !== 'Escape' ||
+                e.defaultPrevented ||
+                e.nativeEvent.isComposing ||
+                e.target instanceof HTMLSelectElement
+              )
+                return
+              e.preventDefault()
+              e.stopPropagation()
+              if (!e.repeat) close()
+            }
+          : undefined
+      }
       onCancel={(e) => {
         e.preventDefault()
         e.stopPropagation()

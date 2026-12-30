@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import {
   Activity,
   ArrowUpRight,
@@ -33,6 +33,7 @@ import { useFeed } from './feed'
 import { ProjectMark } from './ui'
 import { Choice, Sheet } from './ControlParts'
 import { LiveRoute, queueRisk } from './LiveTools'
+import { DraftBar, useSteerDraft } from './SteerDraft'
 import './Desktop.css'
 
 type Setup = { gate: Gate; project: Project; candidates: Task[] }
@@ -590,13 +591,27 @@ export function DesktopReview({
       (m) => m.task === snapshot.task && m.text === message && !['gone', 'failed'].includes(m.state),
     )
   const [review, verify] = useState(false)
-  const valid = permits(gate, action, snapshot) && (action === 'disconnect' || task?.id === snapshot.task)
+  const steering = action === 'steer' && !gate.status.local
+  const { draft, binding } = useSteerDraft(gate, steering ? task : undefined)
+  const [original, invalidate] = useState(binding)
+  const valid =
+    permits(gate, action, snapshot) &&
+    (action === 'disconnect' || task?.id === snapshot.task) &&
+    (!steering || original === binding)
+  useLayoutEffect(() => {
+    if (steering && !valid) {
+      invalidate('')
+      edit('')
+      verify(false)
+    }
+  }, [steering, valid])
   const editing = compose && !review
   const plain = !message.startsWith('/') && !/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(text)
   const ready = valid && !busy && !duplicate && (!compose || (!!message && text.length <= 500 && plain))
   async function send() {
     if (!ready) return
     if (editing) return verify(true)
+    if (steering) draft?.drop()
     const args = {
       task: snapshot.task,
       confirm: true,
@@ -716,6 +731,7 @@ export function DesktopReview({
                   </span>
                   <textarea
                     rows={4}
+                    autoComplete={steering ? 'off' : undefined}
                     aria-label={queued ? '留言内容' : '桌面指令'}
                     maxLength={500}
                     placeholder="例如，请先检查手机上的画面再导出。"
@@ -726,6 +742,22 @@ export function DesktopReview({
                 </label>
               ) : (
                 <div className="ct-preview">{message}</div>
+              )}
+              {editing && steering && draft && (
+                <DraftBar
+                  draft={draft}
+                  text={text}
+                  busy={busy}
+                  ready={ready}
+                  close={close}
+                  restore={(value) => {
+                    verify(false)
+                    edit(value)
+                  }}
+                />
+              )}
+              {review && steering && draft?.saved && (
+                <p className="ct-note">确认追加时将清除本轮另存的草稿。</p>
               )}
               {duplicate && <p role="alert">已有相同留言，先核对原生队列。</p>}
               {queued ? (
@@ -919,6 +951,7 @@ function BackgroundPanel({
 
 export function DesktopCard(props: Props) {
   const { gate, project, candidates, task, actions, grant } = props
+  const { draft } = useSteerDraft(gate, task)
   const { status, enabled, busy, clear } = gate
   const { desktop, local } = status
   const [setup, setSetup] = useState(false)
@@ -1127,6 +1160,11 @@ export function DesktopCard(props: Props) {
                   </button>
                 )}
               </div>
+            )}
+            {can('steer') && draft?.saved && draft.available && (
+              <p role="status" className="sd-saved">
+                已暂存本轮草稿，点「追加指令」取回。
+              </p>
             )}
             {!needsReview && progress && progress !== task?.title && (
               <div className="ct-progress">

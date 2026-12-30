@@ -1,18 +1,22 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type KeyboardEvent } from 'react'
 import { Pin, PinOff, ChevronDown, ArrowUpRight, X, Check, Filter, Radio, AlertCircle } from 'lucide-react'
 import type { HubGate, Row, Hub } from './ControlHub'
-import type { Board } from './model'
+import type { Board, Task } from './model'
 import { ProjectMark } from './ui'
 import './HubPins.css'
 
 const limit = 4
-type Key = { project: string; task: string; number: number }
+type Key = Pick<Task, 'project' | 'thread' | 'number' | 'started'> & { task: string }
 type Pins = { keys: Key[]; collapsed: boolean; only: boolean }
 export const emptyPins: Pins = { keys: [], collapsed: false, only: false }
 export type PinProps = { pins: Pins; setPins: Dispatch<SetStateAction<Pins>> }
 
-const same = (p: Key, row: Row) =>
-  p.project === row.project.id && p.task === row.task.id && p.number === row.task.number
+const same = (p: Key, t: Task) =>
+  p.project === t.project &&
+  p.task === t.id &&
+  p.thread === t.thread &&
+  p.number === t.number &&
+  p.started === t.started
 const allowed = (local: boolean, m: Hub['projects'][number]) =>
   local || ['temporary', 'active', 'trusted'].includes(m.mode)
 const matches = (row: Row, local: boolean) => allowed(local, row.member) && row.task.state === row.turn.state
@@ -52,8 +56,7 @@ export function usePinned(
       const t = board.tasks.find((t) => t.id === p.task)
       return (
         t &&
-        t.project === p.project &&
-        t.number === p.number &&
+        same(p, t) &&
         !t.archived &&
         (t.state === 'running' || t.state === 'interrupted') &&
         board.projects.some((project) => project.id === p.project)
@@ -61,24 +64,25 @@ export function usePinned(
     })
     if (keep.length !== keys.length) setPins((prev) => (prev.keys === keys ? without(prev, keep) : prev))
   }, [keys, data, fresh, board, local, setPins])
-  const has = (row: Row) => keys.some((p) => same(p, row))
+  const has = (row: Row) => keys.some((p) => same(p, row.task))
   const toggle = (row: Row) => {
     if (!gate.current() || row.epoch !== gate.epoch || !matches(row, local)) return
     setPins((prev) => {
-      const remaining = prev.keys.filter((p) => !same(p, row))
+      const remaining = prev.keys.filter((p) => !same(p, row.task))
       if (remaining.length !== prev.keys.length) return without(prev, remaining)
       if (remaining.length >= limit) return prev
+      const { project, id: task, number, thread, started } = row.task
       return {
         ...prev,
         collapsed: false,
-        keys: [...remaining, { project: row.project.id, task: row.task.id, number: row.task.number }],
+        keys: [...remaining, { project, task, number, thread, started }],
       }
     })
   }
   const rows = (all: Row[]) =>
     fresh
       ? keys.flatMap((p) => {
-          const row = all.find((r) => same(p, r))
+          const row = all.find((r) => same(p, r.task))
           return row && matches(row, local) ? [row] : []
         })
       : []
@@ -89,6 +93,7 @@ export function usePinned(
     toggle,
     rows,
     enabled,
+    limit,
     full: keys.length >= limit,
     canPin: (row: Row) => enabled && matches(row, local) && (keys.length < limit || has(row)),
     collapse: () => setPins((prev) => ({ ...prev, collapsed: !prev.collapsed })),
@@ -100,7 +105,15 @@ export function usePinned(
   }
 }
 type Saved = ReturnType<typeof usePinned>
-export function PinButton({ row, saved }: { row: Row; saved: Saved }) {
+export function PinButton({
+  row,
+  saved,
+  changed,
+}: {
+  row: Row
+  saved: Saved
+  changed?: (keyboard: boolean) => void
+}) {
   const pinned = saved.has(row)
   const label = pinned ? '取消固定' : '固定任务'
   const title = !pinned && saved.full ? '已固定 4 项，请先移除一项。' : label + ' · ' + caption(row)
@@ -110,7 +123,10 @@ export function PinButton({ row, saved }: { row: Row; saved: Saved }) {
       aria-label={label + ' · ' + caption(row)}
       title={title}
       aria-pressed={pinned}
-      onClick={() => saved.toggle(row)}
+      onClick={(event) => {
+        changed?.(event.detail === 0)
+        saved.toggle(row)
+      }}
       disabled={!saved.canPin(row)}
     >
       <Pin size={14} fill={pinned ? 'currentColor' : 'none'} />

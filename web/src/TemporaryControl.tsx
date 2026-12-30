@@ -1,4 +1,4 @@
-import { ArrowRight, Clock3, Layers3, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Clock3, Layers3, ShieldCheck, ChevronDown, Timer } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Hub } from './ControlHub'
 import { fullDate, type Project } from './model'
@@ -16,7 +16,31 @@ export function temporaryMember(hub: Hub) {
       (!hub.temporaryUntil || m.until === hub.temporaryUntil),
   )
 }
-type Access = { project: Project; until: number }
+type Access = { project: Project; until: number; now?: number }
+
+// Informational only. Expiry and cancellation are managed by the computer.
+// Use the same clock as the caller's access checks, never a phone's wall clock.
+export function ExpiryNotice({ until, now }: Pick<Access, 'until' | 'now'>) {
+  if (!Number.isSafeInteger(until) || !now || !Number.isFinite(now)) return null
+  const left = until - now
+  if (left <= 0 || left > 600_000) return null
+  const bucket = left <= 60_000 ? '1 分钟内到期' : '约 ' + Math.ceil(left / 60_000) + ' 分钟后到期'
+  return (
+    <details key={until} className="kp-expiry" data-urgent={left <= 120_000}>
+      <summary>
+        <Timer size={16} aria-hidden="true" />
+        <strong>临时控制 · {bucket}</strong>
+        <span>
+          到期影响
+          <ChevronDown size={14} aria-hidden="true" />
+        </span>
+      </summary>
+      <p>
+        此授权下排队中的星轨任务将取消，正在执行的星轨任务会请求中断。已接入的共享终端会断开。桌面原对话不会因此暂停。切换项目不延长授权。
+      </p>
+    </details>
+  )
+}
 type Banner = Access & {
   state: 'current' | 'retained' | 'parked' | 'other'
   busy: boolean
@@ -29,6 +53,7 @@ type Banner = Access & {
 export function TemporaryBanner({
   project,
   until,
+  now,
   state,
   busy,
   canReturn,
@@ -64,6 +89,7 @@ export function TemporaryBanner({
         </div>
         {!compact && <p>{text}</p>}
         {summary}
+        <ExpiryNotice until={until} now={now} />
       </div>
       {(review || locate) && (
         <div className="kp-actions">
@@ -89,7 +115,7 @@ export function TemporaryBanner({
     </section>
   )
 }
-export function TemporaryNote({ project, until, returning }: { returning: boolean } & Access) {
+export function TemporaryNote({ project, until, returning, now }: { returning: boolean } & Access) {
   return (
     <div className="kp-note">
       <ShieldCheck size={17} />
@@ -103,6 +129,7 @@ export function TemporaryNote({ project, until, returning }: { returning: boolea
             ? '切回本项目的桌面对话，已有任务和队列保留。'
             : '已有任务、队列和审批仍可按原权限处理。'}
         </p>
+        <ExpiryNotice until={until} now={now} />
       </div>
     </div>
   )

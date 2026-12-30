@@ -195,6 +195,22 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 `PreviewProgress` 按需加载原任务详情，对照项目、任务、会话、轮次、状态和数据版本。过时请求不能覆盖当前视图。`tests/preview_progress.mjs` 包含无版本字段的详情、乱序回复、筛选、旧轮次撤下和滚动恢复。
 
+### 跨项目固定任务
+
+`QuickSwitch` 与任务台使用相同的 `usePinned` 和控制页状态，按项目、对话、任务、轮次核对身份。仅看固定和项目筛选在面板内独立生效。`tests/switch_pins.mjs` 覆盖去重、组合筛选、撤销和只提交用户确认的切换。
+
+### 暂存追加指令
+
+`SteerDraft` 把用户明确暂存的文字绑定到原项目、对话和轮次。手机状态的 `draftScope` 只核对当前访问及控制授权，由服务端核实正常的信任轮换，撤销、换设备和重新授权不能继承。该字段不接受为请求凭据。`tests/test_steer_draft.py` 与 `tests/steer_draft.mjs` 检查切回、断线、到期、授权变化、旧版和不覆盖输入。
+
+### 按轮次查找原对话
+
+`ThreadFinder` 与原下拉列表共用最新轮次。新表单在续聊或创建分支时随预览传递 `expectedThread`，服务端在生成预览前校验原对话及其最新轮次。未传该字段的旧版调用保留原语义。`tests/thread_finder.mjs` 和 `tests/test_control_http.py` 分别覆盖选择后变化和请求到达前已有更新的情况。
+
+### 临时控制到期提醒
+
+`ExpiryNotice` 在原控制页和切换确认中显示相对时间，沿用电脑时间及任务台读取起点。到期处理仍由 `Control._disable` 负责。`tests/grant_deadline.mjs` 覆盖手机时钟偏移、期限更换、过期、触摸和键盘，不向电脑发起控制操作。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

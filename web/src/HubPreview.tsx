@@ -301,6 +301,7 @@ export function Preview({
       icon={checking ? ListChecks : BookOpen}
       wide
       busy={false}
+      backOnEscape={nested}
       close={nested ? () => leave() : close}
       footer={
         nested ? (

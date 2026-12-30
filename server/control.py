@@ -27,7 +27,7 @@ from .policy import Policy, check_manage
 from .receipts import WINDOW, Deliveries, reference
 from .relay import MESSAGES as RELAY_MESSAGES
 from .relay import content, ms
-from .remote import Grant, RemoteDenied
+from .remote import Grant, RemoteDenied, Viewer
 from .settings import DAY, RIGHTS, DesktopTrust
 from .source import OTHER
 from .text import clean, shorten
@@ -183,6 +183,7 @@ class Lease:
     trust: DesktopTrust | None = None
     selectable: bool = False
     lock_access: bool = False
+    draft_epoch: int = 0
 
     def fresh(self):
         return time.monotonic() < self.deadline and ms() < self.until
@@ -236,6 +237,7 @@ class Control:
         self.closed = False
         self.owner = ""
         self.channel = _token()
+        self._draft_origins: dict[str, tuple[str, str]] = {}
         # A directory-scoped full grant outlives desktop focus changes. Worker
         # validity reads this stable reference even outside the scheduler lock.
         self.temporary: Lease | None = None
@@ -382,6 +384,7 @@ class Control:
             raise CodexError("stale")
         if rule:
             self.app.remote.settings.change_trust(self.owner, project, rule)
+            self._draft_origins.pop(project, None)
             self.auto.clear(project)
             self.picker.clear()
             self._log(project, "撤销本项目设备信任")
@@ -418,6 +421,12 @@ class Control:
         )
         self.app.remote.bind_trust(lease.grant, project, None, rule)
         self._log(project, f"记住本项目桌面接管权限 · {days} 天")
+
+    def _draft_origin(self, project, rule):
+        # Only a successful, explicit task switch may bridge a rotating trust id.
+        # An independently issued rule is distinct even with identical dates and rights.
+        expected, origin = self._draft_origins.get(project, ("", ""))
+        return origin if expected == rule.id else key("draft-origin", self.channel, rule.id)
 
     def _resume_trust(self, fields, scope, view, grant, *, replacing=None, selection=None, across=False):
         project = fields["project"]
@@ -470,6 +479,10 @@ class Control:
             prepared = self.desktop.prepare(selection, candidate, mobile=True, picking=True)
         # No change to the source grant or window on setup or persistence failure.
         self.app.remote.bind_trust(grant, project, rule, rule_next)
+        if selection:
+            self._draft_origins[project] = (rule_next.id, self._draft_origin(project, rule))
+        else:
+            self._draft_origins.pop(project, None)
         self.auto.offers.clear()
         self.picker.clear()
         if replacing and replacing.trust:
@@ -491,6 +504,7 @@ class Control:
         owner = scope.principal if scope and not self.closed and not self.app.stopping.is_set() else ""
         if self.owner != owner:
             self.owner, self.channel = owner, _token()
+            self._draft_origins.clear()
             self.auto.offers.clear()
             self.hub.setup = None
             self.policy = Policy(self)
@@ -530,6 +544,8 @@ class Control:
         self.deliveries.prune(allowed)
         if allowed is not None:
             self.paused.intersection_update(allowed)
+            for project in self._draft_origins.keys() - allowed:
+                self._draft_origins.pop(project)
         self.drafts = {
             k: d
             for k, d in self.drafts.items()
@@ -796,7 +812,7 @@ class Control:
             rows.append(row)
         return {"projects": rows, "hub": True, "inbox": counts}
 
-    def _status(self, project, grant, devices, known, view, scope):
+    def _status(self, project, grant, devices, known, view, scope, *, viewer=None):
         lease = self._access(project, grant)
         rule = self._trust(project, grant, view)
         permitted = not grant or bool(lease and not lease.trust)
@@ -845,6 +861,41 @@ class Control:
             jobs=jobs,
             log=log,
         )
+        if (
+            grant
+            and isinstance(viewer, Viewer)
+            and lease
+            and lease is self.lease
+            and lease.fresh()
+            and "execute" in lease.rights
+            and (not lease.trust or lease.trust == rule)
+        ):
+            # A read-only equality test for this browser's in-memory text. This
+            # value is never accepted in a request and cannot replace a channel.
+            authority = lease.channel
+            if lease.trust:
+                authority = key(
+                    self._draft_origin(project, rule),
+                    rule.root,
+                    str(rule.created),
+                    str(rule.until),
+                    *sorted(rule.rights),
+                )
+            result["draftScope"] = key(
+                "steer-draft",
+                self.channel,
+                viewer.tag,
+                grant.principal,
+                grant.device,
+                grant.mode,
+                str(grant.version),
+                project,
+                authority,
+                str(lease.selectable),
+                str(lease.lock_access),
+                str(lease.draft_epoch),
+                *sorted(lease.rights),
+            )
         result["receipts"] = self.deliveries.for_project(project, result["channel"])
         if not grant:
             result["alongside"] = self.alongside.read(project, scope, view, devices)
@@ -1240,6 +1291,7 @@ class Control:
             ):
                 raise RemoteDenied()
             self.auto.pause(fields["project"])
+            self._draft_origins[fields["project"]] = (rule.id, _token())
             self._disable(target)
             self._log(fields["project"], "结束本次接管，保留设备信任", bool(lease))
             return
@@ -1259,6 +1311,10 @@ class Control:
                 fields = dict(fields, text=text)
             self.desktop.mutate(op, fields, lease, scope, view)
             if op in ("desktop/allow", "desktop/locked") and not fields["allowed"]:
+                # A temporary lease can outlive disabling and re-enabling its
+                # desktop permissions, including while the phone is elsewhere.
+                if self.temporary and self.temporary.project == fields["project"]:
+                    self.temporary.draft_epoch += 1
                 self._forget(fields["project"])
                 if self.focus and self.focus.project == fields["project"]:
                     self._disable(self.focus)
@@ -1303,6 +1359,17 @@ class Control:
         known = fields.pop("known", "") if op == "status" else ""
         if not isinstance(known, str) or len(known) > 64:
             raise ValueError("请检查控制页版本。")
+        # Older callers select a conversation. New forms also pin the exact
+        # latest turn displayed before a resume or fork preview was requested.
+        expected_thread = ""
+        if op == "preview" and "expectedThread" in fields:
+            expected_thread = fields.pop("expectedThread")
+            if (
+                not isinstance(expected_thread, str)
+                or not expected_thread
+                or fields.get("mode") not in ("resume", "fork")
+            ):
+                raise ValueError("请选择要继续的原始对话。")
         track = reference(op, fields)
         _check_fields(op, fields)
         with self.lock:
@@ -1327,6 +1394,8 @@ class Control:
         )
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
+            if expected_thread and (spec["thread"] != expected_thread or spec["latest"] != spec["task"]):
+                raise ValueError("原对话已更新，请重新选择最新轮次。")
         if (
             op
             in (
@@ -1390,4 +1459,6 @@ class Control:
                 return self._preview(spec, lease, fields["queue"])
             elif op != "status":
                 self._mutate(op, fields, scope, view, lease, track)
-            return self._status(project, grant, [] if grant else self.devices, known, view, scope)
+            return self._status(
+                project, grant, [] if grant else self.devices, known, view, scope, viewer=viewer
+            )

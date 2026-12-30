@@ -60,6 +60,8 @@ import {
 import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ControlForm } from './ControlForm'
 import { CommandContext } from './CommandLinks'
+import { SteerDrafts, useDraftStatus } from './SteerDraft'
+import { useFeed } from './feed'
 import './control.css'
 import './ControlFocus.css'
 import { LiveSheet, LiveTasks } from './LiveTasks'
@@ -76,13 +78,13 @@ import {
 import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
-import { emptyPins } from './HubPins'
+import { emptyPins, type PinProps } from './HubPins'
 import { useRecent, type Recent } from './recentTurns'
 import { Alongside, useAccessContext } from './Alongside'
 import { currentOffer } from './controlState'
 import { QuickSwitch } from './QuickSwitch'
 import { ArrowRightLeft } from 'lucide-react'
-import { TemporaryBanner } from './TemporaryControl'
+import { TemporaryBanner, ExpiryNotice } from './TemporaryControl'
 import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 import { DialogueReply } from './DialogueReply'
@@ -101,6 +103,16 @@ type Props = {
 }
 
 export default function Control(props: Props) {
+  const { view } = useFeed()
+  if (props.local) return <ControlPage {...props} />
+  return (
+    <SteerDrafts key={view}>
+      <ControlPage {...props} />
+    </SteerDrafts>
+  )
+}
+
+function ControlPage(props: Props) {
   const route = useContext(CommandContext)
   const trusted = route?.projects.filter((p) => p.trusted) ?? []
   const projects = props.board.projects.filter((p) => p.id !== 'unassigned')
@@ -242,6 +254,8 @@ export default function Control(props: Props) {
       <ControlProject
         key={project.id + '-' + revision}
         recent={recent}
+        pins={pins}
+        setPins={setPins}
         switchTo={(id, result, viewOnly = false) => {
           if (!result && !viewOnly) return
           setManual(viewOnly)
@@ -563,17 +577,18 @@ function InboxAction({
   )
 }
 
-type Current = Props & {
-  inspected?: () => void
-  recent: Recent
-  switchTo: (id: string, result?: Status, viewOnly?: boolean) => void
-  manual: boolean
-  project: Project
-  choose: (id: string, compose?: boolean, manual?: boolean) => void
-  received?: Status
-  dashboard?: (focus?: string) => void
-  showInbox: (f?: InboxFilter) => void
-}
+type Current = Props &
+  PinProps & {
+    inspected?: () => void
+    recent: Recent
+    switchTo: (id: string, result?: Status, viewOnly?: boolean) => void
+    manual: boolean
+    project: Project
+    choose: (id: string, compose?: boolean, manual?: boolean) => void
+    received?: Status
+    dashboard?: (focus?: string) => void
+    showInbox: (f?: InboxFilter) => void
+  }
 function ControlProject(props: Current) {
   const { project, local, onChange, refresh } = props
   const route = useContext(CommandContext)
@@ -583,6 +598,7 @@ function ControlProject(props: Current) {
   // different desktop turn. Ordinary project navigation keeps its own policy.
   const control = useControl(project.id, local, onChange, refresh, selected && !props.manual, props.received)
   const { status, offline, read } = control
+  useDraftStatus(status, offline, control.time)
   if (control.ledger !== undefined)
     return <ReceiptDesk gate={control} project={project} board={props.board} />
   if (!status && control.delivery)
@@ -638,6 +654,8 @@ function Console({
   choose,
   dashboard,
   recent,
+  pins,
+  setPins,
   switchTo,
   onChange,
   showInbox,
@@ -843,6 +861,7 @@ function Console({
         compact={focused}
         project={temporary}
         until={temporaryUntil}
+        now={time}
         state={status.parked ? 'parked' : enabled ? 'retained' : 'other'}
         summary={
           activity && (
@@ -920,6 +939,8 @@ function Console({
           }}
           board={board}
           recent={recent}
+          pins={pins}
+          setPins={setPins}
           onChange={onChange}
           open={switchTo}
           close={() => quick(false)}
@@ -928,6 +949,7 @@ function Console({
 
       {!focused && toolbar}
       {!focused && temporaryNotice}
+      {enabled && !status.resumed && !status.parked && <ExpiryNotice until={status.until} now={time} />}
       <Recheck gate={gate} project={project} />
       {!permitted && (canPick(gate) || status.pick?.phase) ? (
         <div className="ct-grid pk-grid">
