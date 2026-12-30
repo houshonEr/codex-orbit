@@ -202,26 +202,38 @@ export function LiveSheet({
           ) : stage === 'inspect' ? (
             <>
               <div className="lv-guide">
-                {status.desktop?.supported && !occupied && !status.jobs.some((j) => j.state === 'queued') && (
+                {status.parked && (
                   <div>
                     <Monitor size={17} />
                     <div>
-                      <b>桌面接管</b>
-                      <p>
-                        {status.local
-                          ? '授权手机后，可核对原窗口及本机 Codex 后台服务。'
-                          : status.desktop.selectable
-                            ? '已获准选择这条对话。连接后会核对原窗口及本机 Codex 后台服务。'
-                            : '请在电脑点「连接桌面任务」或开启「允许手机选任务」。无需另开共享终端。'}
-                      </p>
-                      {(status.local || (status.desktop.selectable && can('execute'))) && gate.enabled && (
-                        <button className="text-link" disabled={busy} onClick={() => step('desktop')}>
-                          连接桌面任务 <ArrowUpRight size={15} />
-                        </button>
-                      )}
+                      <b>桌面接管已切出</b>
+                      <p>需要切回时，请在全项目任务台选择可用的轮次并确认。此处仍可按原授权处理普通任务。</p>
                     </div>
                   </div>
                 )}
+                {!status.parked &&
+                  status.desktop?.supported &&
+                  !occupied &&
+                  !status.jobs.some((j) => j.state === 'queued') && (
+                    <div>
+                      <Monitor size={17} />
+                      <div>
+                        <b>桌面接管</b>
+                        <p>
+                          {status.local
+                            ? '授权手机后，可核对原窗口及本机 Codex 后台服务。'
+                            : status.desktop.selectable
+                              ? '已获准选择这条对话。连接后会核对原窗口及本机 Codex 后台服务。'
+                              : '请在电脑点「连接桌面任务」或开启「允许手机选任务」。无需另开共享终端。'}
+                        </p>
+                        {(status.local || (status.desktop.selectable && can('execute'))) && gate.enabled && (
+                          <button className="text-link" disabled={busy} onClick={() => step('desktop')}>
+                            连接桌面任务 <ArrowUpRight size={15} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 <div>
                   <Smartphone size={17} />
                   <div>
@@ -428,6 +440,7 @@ export function LiveTasks({ gate, project, tasks, inspect, actions }: Props) {
             <span className="ct-muted">按轮次接入</span>
           </div>
           {!status.local &&
+            !status.parked &&
             !gate.desktop &&
             status.desktop?.supported &&
             !status.desktop.selectable &&

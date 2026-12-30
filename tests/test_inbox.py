@@ -25,6 +25,7 @@ class InboxTests(unittest.TestCase):
             active={},
             channel="private-channel",
             lease=self.lease,
+            _access=lambda pid, grant: self.c.lease if pid == "p" else None,
             _valid=Mock(return_value=True),
             desktop=SimpleNamespace(bound=Mock(return_value=None)),
             links=SimpleNamespace(online=Mock(return_value=False), tasks={}),
@@ -55,6 +56,7 @@ class InboxTests(unittest.TestCase):
         )
         row = SimpleNamespace(
             lease=self.lease,
+            _access=lambda pid, grant: self.c.lease if pid == "p" else None,
             task="t",
             action=None,
             joining=False,

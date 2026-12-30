@@ -15,7 +15,8 @@ import {
   LockKeyhole,
 } from 'lucide-react'
 import type { Hub } from './ControlHub'
-import { desktopRights } from './controlState'
+import { desktopRights, rights } from './controlState'
+import { temporaryMember } from './TemporaryControl'
 import { fullDate, when, type Project, type Task } from './model'
 import { Choice, OrbitPlate } from './ControlParts'
 import { ProjectMark } from './ui'
@@ -73,6 +74,7 @@ const reasons: Record<string, string> = {
   '请在电脑开启执行、手机选任务与锁屏接管。': '请在电脑核对执行、手机选任务与锁屏接管权限。',
   '电脑指定的对话不能由手机替换。': '请在电脑核对已指定的对话，手机不能替换它。',
   '此项目仍有控制任务或队列。': '此项目仍有控制任务或队列，请在项目控制页核对进度。',
+  '正在核对上一次操作。': '正在核对上一次操作，请稍后再检查。不要重复提交。',
   '无法核验项目目录。': '请在电脑检查项目目录与当前 Codex 工作区是否一致。',
 }
 const grantSteps =
@@ -94,6 +96,7 @@ function advice(
   if (m.until && m.until <= (data.serverTime ?? Date.now()))
     return ['wait', '当前授权已到期。请刷新检查，核对是否仍有可用的项目信任。']
   if (
+    data.temporaryProject === undefined &&
     data.local &&
     !active &&
     m.mode === 'trusted' &&
@@ -140,6 +143,17 @@ function advice(
   if (m.reason === '正在核对上一次操作。') return ['wait', '正在核对上次操作，请稍候再检查。']
   if (m.mode === 'blocked' || m.reason)
     return ['fix', reasons[m.reason] ?? '请在电脑核对项目目录、当前授权和任务状态。']
+  const temporary = temporaryMember(data)
+  if (temporary?.project === m.project && !active) {
+    if (!m.rights.includes('execute'))
+      return ['fix', '原临时授权不含执行权限。仍可按原权限查看和处理任务，无法切回桌面。']
+    if (data.local)
+      return ['idle', '原临时授权仍有效。请在同一台获授权手机上核对可选轮次，电脑不会自动切回。']
+    if (!m.tasks.length) return ['idle', '原临时授权仍有效。暂无可切回的桌面轮次，可继续处理普通控制。']
+    if (!m.ticket || !m.tasks.some((t) => t.selectable))
+      return ['fix', '本项目暂不可切回桌面。请核对执行、手机选任务、锁屏接管权限和任务占用情况。']
+    return ['idle', '可在任务台选取轮次并确认切回，沿用原临时授权和有效期。']
+  }
   if (active && (!report.selectable || !report.lockAccess || !m.rights.includes('execute')))
     return ['fix', '本次不能由手机自由选取并锁屏接管。请在电脑检查选取、锁屏与执行权限，或由电脑指定原对话。']
   if (!m.tasks.length) return ['idle', '暂未找到最新进行中或已中断的轮次。请在电脑核对 Codex 原对话。']
@@ -218,7 +232,9 @@ export function Readiness({ data, report, projects, tasks, selected, fresh, offl
     )
   const interrupted = latest.filter(({ turn }) => turn.state === 'interrupted').length
   const trusted = member?.trustedUntil ?? 0
-  const enabled = member?.mode === 'trusted' || active
+  const temp = temporaryMember(data)
+  const checkingTemp = !!temp && temp.project === member?.project
+  const enabled = member?.mode === 'trusted' || active || checkingTemp
   const ready = desk?.state === 'ready' || desk?.state === 'paused'
   const actions =
     ready && desk && status === 'live'
@@ -348,7 +364,7 @@ export function Readiness({ data, report, projects, tasks, selected, fresh, offl
               {member && enabled ? (
                 <>
                   <div className="rd-line">
-                    <span>{active ? '本次授权至' : '信任至'}</span>
+                    <span>{checkingTemp ? '临时授权至' : active ? '本次授权至' : '信任至'}</span>
                     <b>{fullDate(member.until)}</b>
                   </div>
                   {active && !!trusted && (
@@ -360,7 +376,11 @@ export function Readiness({ data, report, projects, tasks, selected, fresh, offl
                   <div className="rd-grants">
                     {member.rights.map((r) => (
                       <span key={r}>
-                        {active && r === 'execute' && !report.selectable ? '追加 · 恢复' : desktopRights[r]}
+                        {checkingTemp
+                          ? rights[r]
+                          : active && r === 'execute' && !report.selectable
+                            ? '追加 · 恢复'
+                            : desktopRights[r]}
                       </span>
                     ))}
                   </div>
@@ -370,8 +390,18 @@ export function Readiness({ data, report, projects, tasks, selected, fresh, offl
                       手机选取{report.selectable ? '已开' : '未开'} · 锁屏接管
                       {report.lockAccess ? '已开' : '未开'}
                     </div>
+                  ) : checkingTemp ? (
+                    <p className="ct-note">
+                      临时控制已保留。原任务、队列与审批仍按原权限处理，不会自动切换桌面。
+                    </p>
                   ) : (
                     <p className="ct-note">已设置信任。连接后核对本次授权与锁屏许可。</p>
+                  )}
+                  {temp && !checkingTemp && (
+                    <p className="ct-note">
+                      「{projects.get(temp.project)?.name || '原项目'}」的临时控制保留至{' '}
+                      {fullDate(temp.until)}。切换不会延长授权。
+                    </p>
                   )}
                 </>
               ) : (

@@ -64,8 +64,7 @@ class Policy:
         projects = c.hub.projects(scope, view)
         labels = {p["id"]: p["name"] for p in view.manifest["projects"] if p["id"] in projects}
         present = {item["id"] for item in devices}
-        lease = c.lease
-        control = (
+        control = tuple(
             (
                 lease.project,
                 lease.grant,
@@ -75,13 +74,14 @@ class Policy:
                 lease.deadline,
                 lease.trust,
             )
+            for lease in (c.temporary, c.focus)
             if lease
-            else None
         )
         rows, roots = {}, {}
         for pid in sorted(projects & rules.keys()):
             rule = rules[pid]
-            bound = bool(lease and lease.project == pid)
+            lease = c._access(pid, None)
+            bound = bool(lease)
             # Keep missing folders visible for local revocation. Never transfer
             # trust or extend a grant into a replacement project directory.
             try:
@@ -167,7 +167,7 @@ class Policy:
                 raise CodexError("busy")
         c.app.remote.edit_projects(scope, devices, peers, device, rules, changes, approved)
         if ending:
-            c._disable()
+            c._disable(lease)
         c.hub.setup = None
         c.picker.clear()
         label = {"revoke": "撤销项目设备信任", "restrict": "收窄手机接管权限", "renew": "延长项目设备信任"}

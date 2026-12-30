@@ -171,6 +171,8 @@ class Lease:
     until: int
     channel: str = field(default_factory=_token)
     trust: DesktopTrust | None = None
+    selectable: bool = False
+    lock_access: bool = False
 
     def fresh(self):
         return time.monotonic() < self.deadline and ms() < self.until
@@ -224,7 +226,10 @@ class Control:
         self.closed = False
         self.owner = ""
         self.channel = _token()
-        self.lease: Lease | None = None
+        # A directory-scoped full grant outlives desktop focus changes. Worker
+        # validity reads this stable reference even outside the scheduler lock.
+        self.temporary: Lease | None = None
+        self.focus: Lease | None = None
         self.devices = []
         self.links = Links(self)
         self.desktop = Desktop(self)
@@ -241,6 +246,21 @@ class Control:
         self.paused: set[str] = set()
         self.history = deque(maxlen=80)
         self.log = deque(maxlen=240)
+
+    @property
+    def lease(self):
+        """The only grant that can bind a desktop window."""
+        return self.focus or self.temporary
+
+    @property
+    def parked(self):
+        return self.temporary if self.focus else None
+
+    def _temporary_info(self, grant):
+        lease = self.temporary
+        if not lease or grant and lease.grant != grant:
+            return dict(temporaryProject="", temporaryUntil=0)
+        return dict(temporaryProject=lease.project, temporaryUntil=lease.until)
 
     def _log(self, project, label, mobile=False):
         self.log.appendleft((project, dict(created=ms(), label=label, mobile=mobile)))
@@ -259,7 +279,8 @@ class Control:
             and credential_revision(spec["home"]) == spec["revision"]
             and (
                 not lease
-                or self.lease is lease
+                or (self.temporary is lease or self.focus is lease)
+                and spec["project"] == lease.project
                 and lease.fresh()
                 and self._still_trusted(lease)
                 and (spec["root"], spec["rootId"]) == lease.identity
@@ -287,14 +308,20 @@ class Control:
             # A worker that has not yet started its turn also checks valid() before sending.
             pass
 
-    def _disable(self):
-        lease = self.lease
-        if not lease:
+    def _disable(self, lease):
+        """End exactly one grant. Dropping focus never resumes a window."""
+        if not lease or lease not in (self.temporary, self.focus):
             return
-        self.auto.clear(lease.project)
-        self.lease = None
-        self.desktop.reset()
-        self.links.allowed = None
+        self.auto.offers.clear()
+        self.picker.clear()
+        if lease is self.lease:
+            self.desktop.disconnect()
+        if lease is self.temporary:
+            self.temporary = None
+        else:
+            self.focus = None
+        if self.links.allowed is lease:
+            self.links.allowed = None
         self._log(lease.project, "结束手机控制")
         self.receipts = {k: v for k, v in self.receipts.items() if k[0] != lease.channel}
         self.deliveries.clear(lease.channel)
@@ -349,7 +376,7 @@ class Control:
             self._log(project, "撤销本项目设备信任")
 
     def _save_trust(self, fields):
-        lease = self.lease
+        lease = self.temporary
         days = fields["days"]
         project = fields["project"]
         if type(days) is not int or days not in (30, 90):
@@ -362,8 +389,8 @@ class Control:
             or type(fields["until"]) is not int
             or lease.until != fields["until"]
             or "execute" not in lease.rights
-            or self.desktop.selectable is not lease
-            or self.desktop.lock_lease is not lease
+            or not lease.selectable
+            or not lease.lock_access
             or not self.desktop.supported
             or not lease.fresh()
         ):
@@ -381,14 +408,21 @@ class Control:
         self.app.remote.bind_trust(lease.grant, project, None, rule)
         self._log(project, f"记住本项目桌面接管权限 · {days} 天")
 
-    def _resume_trust(self, fields, scope, view, grant, *, replacing=None):
+    def _resume_trust(self, fields, scope, view, grant, *, replacing=None, selection=None, across=False):
         project = fields["project"]
         if not grant or not self.desktop.supported:
             raise RemoteDenied()
         rule = self._trust(project, grant, view)
         if not rule or rule.id != fields["id"]:
             raise RemoteDenied()
-        if replacing and (not replacing.trust or replacing.grant != grant or replacing.project == project):
+        if replacing and (
+            replacing.grant != grant
+            or replacing.project == project
+            or not replacing.trust
+            and not (across and selection)
+        ):
+            raise RemoteDenied()
+        if self.temporary and project == self.temporary.project:
             raise RemoteDenied()
         if self.lease is not replacing:
             raise ValueError("已有手机控制正在使用，请先结束本次接管或等待授权到期。")
@@ -398,13 +432,11 @@ class Control:
         # Consume the displayed id once. Even after a restart a delayed tap cannot
         # revive an ended lease. The new lease never inherits a window or command.
         rule_next = replace(rule, id=secrets.token_hex(12), paused=False)
-        self.auto.clear(project)
+        if selection and rule.automatic:
+            rule_next = replace(rule_next, pin=self.auto._pin(project, selection["task"]), attempted=False)
         now, start = ms(), time.monotonic()
         until = min(now + 480 * 60_000, rule.until)
-        self.app.remote.bind_trust(grant, project, rule, rule_next)
-        if replacing:
-            self._disable()
-        self.lease = Lease(
+        candidate = Lease(
             grant,
             project,
             identity,
@@ -412,9 +444,30 @@ class Control:
             start + (until - now) / 1000,
             until,
             trust=rule_next,
+            selectable=True,
+            lock_access=True,
         )
-        self.desktop.lock_lease = self.desktop.selectable = self.lease
+        if not candidate.fresh():
+            raise RemoteDenied()
+        if selection:
+            if (
+                selection["project"] != project
+                or identity != (selection["root"], selection["rootId"])
+                or not self._valid(selection, None)
+            ):
+                raise CodexError("changed")
+            prepared = self.desktop.prepare(selection, candidate, mobile=True, picking=True)
+        # No change to the source grant or window on setup or persistence failure.
+        self.app.remote.bind_trust(grant, project, rule, rule_next)
+        self.auto.offers.clear()
+        self.picker.clear()
+        if replacing and replacing.trust:
+            self._disable(replacing)
+        self.focus = candidate
         self._log(project, "可信设备续接桌面控制", True)
+        if selection:
+            self.desktop.activate(prepared)
+            self._log(project, "手机选择正在执行的桌面任务", True)
 
     def _same_root(self, lease, scope, view):
         try:
@@ -433,7 +486,7 @@ class Control:
             self.desktop.reset()
             self.links.reset()
             self.checkpoints.clear()
-            self.lease = None
+            self.temporary = self.focus = None
             self.devices = []
             for job in self.active.values():
                 self._revoke(job)
@@ -450,18 +503,18 @@ class Control:
         if view is not None:
             projects = self._projects(view)
             allowed = projects if allowed is None else projects & allowed
-        lease = self.lease
-        if lease and (
-            not lease.fresh()
-            or not self._still_trusted(lease)
-            or lease.grant.principal != owner
-            or allowed is not None
-            and lease.project not in allowed
-            or not self.app.remote.valid_grant(lease.grant)
-            or view is not None
-            and not self._same_root(lease, scope, view)
-        ):
-            self._disable()
+        for lease in (self.temporary, self.focus):
+            if lease and (
+                not lease.fresh()
+                or not self._still_trusted(lease)
+                or lease.grant.principal != owner
+                or allowed is not None
+                and lease.project not in allowed
+                or not self.app.remote.valid_grant(lease.grant)
+                or view is not None
+                and not self._same_root(lease, scope, view)
+            ):
+                self._disable(lease)
         self.deliveries.prune(allowed)
         if allowed is not None:
             self.paused.intersection_update(allowed)
@@ -477,7 +530,9 @@ class Control:
             if (allowed is not None and job.project not in allowed) or not self._valid(job.spec, job.lease):
                 self._cancel(job, "原授权或项目已变更。")
         for job in self.active.values():
-            if (allowed is not None and job.project not in allowed) or not self._valid(job.spec, job.lease):
+            if (allowed is not None and job.project not in allowed) or not self._valid(
+                job.spec, job.lease or job.attached_by
+            ):
                 self._revoke(job)
 
     @staticmethod
@@ -650,9 +705,9 @@ class Control:
                 self._finish(job, "failed", "未能启动本轮任务，请检查项目和官方组件。")
 
     def _access(self, project, grant):
-        lease = self.lease
-        if lease and lease.project == project and (not grant or lease.grant == grant):
-            return lease
+        for lease in (self.temporary, self.focus):
+            if lease and lease.project == project and (not grant or lease.grant == grant):
+                return lease
         return None
 
     def _summary(self, projects, grant, view):
@@ -709,6 +764,7 @@ class Control:
             row = dict(
                 project=pid,
                 enabled=bool(lease),
+                parked=bool(lease and lease is self.parked),
                 trusted=trusted,
                 automatic=bool(rule and rule.automatic and not rule.paused),
                 hub=True,
@@ -759,6 +815,8 @@ class Control:
             )
             if rule
             else None,
+            **self._temporary_info(grant),
+            parked=bool(lease and lease is self.parked),
             resumed=bool(lease and lease.trust),
             enabled=bool(lease),
             devices=devices,
@@ -1086,7 +1144,7 @@ class Control:
             or job.item["id"] != fields["id"]
             or job.revoked
             or job.item["state"] == "stopping"
-            or not self._valid(job.spec, job.lease)
+            or not self._valid(job.spec, job.lease or job.attached_by)
         ):
             raise CodexError("stale")
         match = ""
@@ -1152,8 +1210,7 @@ class Control:
             self._save_trust(fields)
         elif op == "trust/forget":
             self._forget(fields["project"], fields["id"])
-            if self._access(fields["project"], None):
-                self._disable()
+            self._disable(self._access(fields["project"], None))
         elif op == "trust/end":
             target = self._access(fields["project"], None)
             rule = self._trust(fields["project"], lease.grant if lease else None, view)
@@ -1167,7 +1224,7 @@ class Control:
             ):
                 raise RemoteDenied()
             self.auto.pause(fields["project"])
-            self._disable()
+            self._disable(target)
             self._log(fields["project"], "结束本次接管，保留设备信任", bool(lease))
             return
         elif op in OPS:
@@ -1187,8 +1244,8 @@ class Control:
             self.desktop.mutate(op, fields, lease, scope, view)
             if op in ("desktop/allow", "desktop/locked") and not fields["allowed"]:
                 self._forget(fields["project"])
-                if self.lease and self.lease.trust:
-                    self._disable()
+                if self.focus and self.focus.project == fields["project"]:
+                    self._disable(self.focus)
         elif self.desktop.bound(fields["project"]) and op in (
             "attach",
             "recover",
@@ -1293,13 +1350,14 @@ class Control:
                     raise RemoteDenied()
                 if self._trust(project, None, view):
                     raise ValueError("本项目已记住接管权限。要更换授权，请先撤销设备信任。")
-                self.lease = candidate
+                self.temporary = candidate
                 self._log(project, "开启手机控制")
             elif op == "disable":
-                if self.lease and self.lease.project != project:
+                target = self._access(project, None)
+                if self.lease and not target:
                     raise ValueError("请前往当前获授权项目关闭手机控制。")
                 self._forget(project)
-                self._disable()
+                self._disable(target)
             elif op in ("trust/pick", "trust/switch"):
                 self.picker.choose(fields, scope, view, grant, across=op == "trust/switch")
             elif op == "trust/return":

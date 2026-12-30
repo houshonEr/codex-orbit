@@ -264,7 +264,7 @@ class Links:
         c = self.control
         project = fields["project"]
         if op == "native/allow":
-            target = c.lease
+            target = c.temporary
             if not target or target.project != project or "execute" not in target.rights:
                 raise ValueError("请先为本项目开启执行任务权限。")
             if (

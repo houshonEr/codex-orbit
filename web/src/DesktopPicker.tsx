@@ -30,7 +30,14 @@ const phases: Record<Exclude<TaskPick['phase'], ''>, [string, string, number]> =
   manual: ['需要手动核对', '请检查下方的桌面状态，再决定是否继续。', 1],
 }
 export function canPick(gate: Gate) {
-  return !gate.status.local && !!gate.status.pick?.ticket && !!gate.status.pick.tasks.length
+  const { status } = gate
+  const leavesTemporary =
+    status.temporaryProject &&
+    status.temporaryProject !== status.project &&
+    status.pick?.fromProject === status.temporaryProject
+  return (
+    !status.parked && !leavesTemporary && !status.local && !!status.pick?.ticket && !!status.pick.tasks.length
+  )
 }
 function activity(t: Task) {
   return t.step || t.brief?.focus || t.summary

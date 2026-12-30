@@ -39,7 +39,7 @@ class Picker:
                 grouped.setdefault(item["project"], []).append(item)
         return grouped
 
-    def _allowed(self, project, grant, rule, scope, view):
+    def _allowed(self, project, grant, rule, scope, view, *, across):
         c = self.c
         desk, lease = c.desktop, c.lease
         source = desk.session
@@ -51,27 +51,31 @@ class Picker:
             or any(j.project == project for j in c.queue)
         ):
             return False
-        if lease:
+        if lease and (lease.grant != grant or not lease.fresh()):
+            return False
+        target = c._access(project, grant)
+        if target:
+            # A stored rule can never add rights to an existing temporary grant.
             if (
-                lease.grant != grant
-                or not lease.fresh()
-                or "execute" not in lease.rights
-                or desk.selectable is not lease
-                or desk.lock_lease is not lease
+                not target.fresh()
+                or "execute" not in target.rights
+                or not target.selectable
+                or not target.lock_access
             ):
                 return False
-            if lease.project != project:
-                # Never displace a full grant or terminate work in another project.
-                if (
-                    not lease.trust
-                    or lease.project in c.active
-                    or any(j.project == lease.project for j in c.queue)
-                    or scope.projects is not None
-                    and lease.project not in scope.projects
-                ):
-                    return False
-        if (not lease or lease.project != project) and (not rule or "execute" not in rule.rights):
+        elif not rule or "execute" not in rule.rights:
             return False
+        if lease and lease.project != project:
+            # Only the full project hub explicitly confirms preserving or
+            # returning to a temporary grant. A regular task never loses its slot.
+            if not across and (not lease.trust or target is not None and target is c.parked):
+                return False
+            if scope.projects is not None and lease.project not in scope.projects:
+                return False
+            if lease.trust and (
+                lease.project in c.active or any(j.project == lease.project for j in c.queue)
+            ):
+                return False
         if source and (
             source.lease is not lease
             or source.action
@@ -97,7 +101,7 @@ class Picker:
             fromProject="",
             fromTask="",
         )
-        if not self._allowed(project, grant, rule, scope, view):
+        if not self._allowed(project, grant, rule, scope, view, across=across):
             if grant and (rule or c._access(project, grant)):
                 offers.pop(project, None)
             return result if route else None
@@ -123,6 +127,7 @@ class Picker:
             grant,
             rule,
             lease,
+            c.temporary,
             source,
             source.permission if source else None,
             source.task if source else "",
@@ -161,8 +166,16 @@ class Picker:
             raise CodexError("changed")
         self.clear()
         if not lease:
-            c._resume_trust(dict(project=project, id=rule.id), scope, view, grant, replacing=c.lease)
-            lease = c.lease
+            c._resume_trust(
+                dict(project=project, id=rule.id),
+                scope,
+                view,
+                grant,
+                replacing=c.lease,
+                selection=spec,
+                across=across,
+            )
+            return
         c.desktop.select(spec, lease)
 
 

@@ -113,15 +113,21 @@ class Desktop:
     def __init__(self, control):
         self.control = control
         self.supported = available()
-        self.selectable = None
-        self.lock_lease = None
         self.session = None
         self.worker = None
         self.mutex = threading.Lock()
 
+    @property
+    def selectable(self):
+        lease = self.control.lease
+        return lease if lease and lease.selectable else None
+
+    @property
+    def lock_lease(self):
+        lease = self.control.lease
+        return lease if lease and lease.lock_access else None
+
     def reset(self):
-        self.selectable = None
-        self.lock_lease = None
         self.disconnect()
 
     def disconnect(self):
@@ -138,8 +144,8 @@ class Desktop:
 
     def status(self, project, lease, mobile):
         row = self.bound(project)
-        selectable = bool(lease and self.selectable is lease)
-        access = bool(lease and self.lock_lease is lease)
+        selectable = bool(lease and lease.selectable)
+        access = bool(lease and lease.lock_access)
         if not row or not lease or row.lease is not lease:
             return dict(
                 supported=self.supported,
@@ -158,7 +164,7 @@ class Desktop:
             )
         return row.status() | dict(mobile=row.mobile, selectable=selectable, lockAccess=access)
 
-    def _bind(self, spec, lease, *, mobile, picking=False):
+    def prepare(self, spec, lease, *, mobile, picking=False):
         row = Binding(self, spec, lease)
         row.mobile = mobile
         if picking:
@@ -170,31 +176,42 @@ class Desktop:
             worker.start()
         except RuntimeError:
             raise CodexError("failed") from None
+        # The worker cannot pass Binding.valid() until Control.lock is
+        # released. If a settings write fails, it exits without opening a window.
+        return row, worker
+
+    def activate(self, prepared):
         self.disconnect()
-        self.session, self.worker = row, worker
+        self.session, self.worker = prepared
 
     def select(self, spec, lease):
         c = self.control
         pid, task = spec["project"], spec["task"]
-        if not c._valid(spec, lease) or self.selectable is not lease or self.lock_lease is not lease:
+        if not c._valid(spec, lease) or not lease.selectable or not lease.lock_access:
             raise CodexError("changed")
         row = self.session
+        same = row and row.task == task and row.lease is lease
+        prepared = None if same else self.prepare(spec, lease, mobile=True, picking=True)
         c.auto.remember(pid, task)
         c.auto.clear(pid)
-        if row and row.task == task:
+        if same:
             # Preserve a PC-owned binding, original window anchor and approval history.
             row.permission_changed()
             row.route = Route(row, interrupted=spec.get("interrupted", False))
             row.receipt = None
         else:
-            self._bind(spec, lease, mobile=True, picking=True)
+            if lease is c.parked:
+                # Explicit return from a trusted project. The temporary grant
+                # and all its jobs have remained valid throughout the switch.
+                c._disable(c.focus)
+            self.activate(prepared)
         c._log(pid, "手机选择正在执行的桌面任务", True)
 
     def mutate(self, op, fields, actor, scope, view, *, automatic=False, route=None):
         c = self.control
         pid, task = fields["project"], fields.get("task")
         row = self.bound(pid)
-        target = c.lease
+        target = c._access(pid, None)
         if op in ("desktop/connect", "desktop/allow", "desktop/locked"):
             if not self.supported:
                 raise ValueError("此版本未安装 Windows 桌面连接组件。")
@@ -210,8 +227,9 @@ class Desktop:
                 raise CodexError("stale")
             if op == "desktop/locked":
                 enabled = fields["allowed"]
-                if enabled != (self.lock_lease is target):
-                    self.lock_lease = target if enabled else None
+                if enabled != target.lock_access:
+                    target.lock_access = enabled
+                    c.picker.clear()
                     if row:
                         row.permission_changed()
                     c._log(pid, "允许锁屏接管" if enabled else "关闭锁屏接管")
@@ -219,16 +237,18 @@ class Desktop:
             if op == "desktop/allow":
                 if "execute" not in target.rights:
                     raise ValueError("手机选取桌面任务需要执行权限。")
-                self.selectable = target if fields["allowed"] else None
-                if row and row.mobile and not self.selectable:
+                target.selectable = fields["allowed"]
+                c.picker.clear()
+                if row and row.mobile and not target.selectable:
                     self.disconnect()
                 job = c.active.get(pid)
-                if not self.selectable and job and job.desktop_selected and job.attached_by is target:
+                if not target.selectable and job and job.desktop_selected and job.attached_by is target:
                     c._revoke(job)
-                c._log(pid, "允许手机选择桌面任务" if self.selectable else "关闭手机选择桌面任务")
+                c._log(pid, "允许手机选择桌面任务" if target.selectable else "关闭手机选择桌面任务")
                 return
             if (
-                self.session
+                target is not c.lease
+                or self.session
                 or pid in c.active
                 or any(j.project == pid for j in c.queue)
                 or task in c.links.tasks
@@ -238,10 +258,10 @@ class Desktop:
             if not c._valid(spec, target):
                 raise CodexError("changed")
             c.auto.remember(pid, task, manual=not automatic)
-            self._bind(spec, target, mobile=bool(actor))
+            self.activate(self.prepare(spec, target, mobile=bool(actor)))
             c._log(pid, "自动连接原桌面任务" if automatic else "连接指定桌面对话", bool(actor))
             return
-        if not row or row.task != task or target is not row.lease:
+        if not row or row.task != task or target is not row.lease or target is not c.lease:
             raise CodexError("stale")
         if row.joining:
             raise CodexError("busy")
@@ -394,7 +414,12 @@ class Binding:
 
     def valid(self):
         with self.c.lock:
-            return self.service.session is self and self.c._valid(self.spec, self.lease) and _bound(self.spec)
+            return (
+                self.service.session is self
+                and self.c.lease is self.lease
+                and self.c._valid(self.spec, self.lease)
+                and _bound(self.spec)
+            )
 
     def status(self):
         if self.data["capabilities"] and time.monotonic() - self.stamp > 9:
@@ -650,6 +675,11 @@ class Binding:
                 self.c._log(self.spec["project"], LABEL[kind] + " · " + message)
 
     def run(self):
+        # A prepared worker may be discarded if committing trust failed. Don't
+        # leave it waiting behind the still-active desktop reader in that case.
+        with self.c.lock:
+            if self.service.session is not self:
+                return
         adapter = None
         # Rebinding must not overlap a previous window operation still winding down.
         with self.service.mutex:

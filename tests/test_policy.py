@@ -100,7 +100,7 @@ class PolicyTests(unittest.TestCase):
         return Settings(self.settings.path).trusted(OWNER)
 
     def connect(self, *, temporary=False):
-        self.c.lease = Lease(
+        lease = Lease(
             self.approved,
             A,
             (),
@@ -109,7 +109,11 @@ class PolicyTests(unittest.TestCase):
             self.now + 60000,
             trust=None if temporary else self.initial[A],
         )
-        return self.c.lease
+        if temporary:
+            self.c.temporary = lease
+        else:
+            self.c.focus = lease
+        return lease
 
     def test_strict_parameter_shapes(self):
         valid = self.request()
@@ -290,7 +294,7 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(CodexError):
                 self.apply(self.request(action), self.approved)
         desktop = self.c.desktop.session = SimpleNamespace(wake=Mock(), delivery=None, task=key("task"))
-        self.c.desktop.lock_lease = self.c.desktop.selectable = lease
+        lease.lock_access = lease.selectable = True
         job = self.c.active[OTHER] = SimpleNamespace(lease=None, attached_by=None, engine=Mock())
         self.apply(self.request())
         self.assertIsNone(self.c.lease)

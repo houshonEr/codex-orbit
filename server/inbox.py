@@ -83,7 +83,7 @@ def project_inbox(c, project, grant, lease, view, *, desktop=None, live=None):
 
     if grant and (not lease or lease.grant != grant or grant.principal != c.owner):
         return []
-    if lease and (c.lease is not lease or lease.project != project or not lease.fresh()):
+    if lease and (c._access(project, grant) is not lease or lease.project != project or not lease.fresh()):
         return []
     full = not grant or not lease.trust
     job = c.active.get(project)

@@ -76,6 +76,7 @@ import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
 import { emptyPins } from './HubPins'
+import { TemporaryBanner } from './TemporaryControl'
 import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 import { DialogueReply } from './DialogueReply'
@@ -101,7 +102,11 @@ export default function Control(props: Props) {
         route?.hub &&
         !props.local &&
         props.seed.suggested &&
-        !(trusted.length === 1 && trusted[0].automatic)
+        !(
+          trusted.length === 1 &&
+          trusted[0].automatic &&
+          !route.projects.some((p) => p.parked || (p.enabled && p.project !== trusted[0].project))
+        )
       ),
   )
   const [received, receive] = useState<Status>()
@@ -212,15 +217,19 @@ export default function Control(props: Props) {
         showInbox={showInbox}
         dashboard={
           route?.hub
-            ? () => {
+            ? (focus?: string) => {
                 receive(undefined)
+                if (focus) {
+                  change({ project: focus, query: '', state: 'all' })
+                  setPins((p) => ({ ...p, only: false }))
+                }
                 showHub(true)
                 window.scrollTo(0, 0)
               }
             : undefined
         }
-        choose={(id, compose = false) => {
-          setManual(false)
+        choose={(id, compose = false, manual = false) => {
+          setManual(manual)
           receive(undefined)
           open({ project: id, compose })
         }}
@@ -507,9 +516,9 @@ function InboxAction({
 type Current = Props & {
   manual: boolean
   project: Project
-  choose: (id: string, compose?: boolean) => void
+  choose: (id: string, compose?: boolean, manual?: boolean) => void
   received?: Status
-  dashboard?: () => void
+  dashboard?: (focus?: string) => void
   showInbox: (f?: InboxFilter) => void
 }
 function ControlProject(props: Current) {
@@ -579,13 +588,18 @@ function Console({
   const { enabled, status, busy, notice, error, clear, can, time, desktop } = gate
   const limited = !local && status.resumed
   const trusted = trustedPhone(gate)
-  const picker = <DesktopPicker gate={gate} project={project} board={board} />
+  const picker = !status.parked && <DesktopPicker gate={gate} project={project} board={board} />
   const routing = picking(status.pick)
   const [form, compose] = useState<ControlSeed | undefined>(() =>
     !limited && seed.compose && !desktop && can('execute') && !notice && !error ? seed : undefined,
   )
   const route = useContext(CommandContext)
-  const linked = status.other || route?.projects.find((p) => p.enabled && p.project !== project.id)?.project
+  const linked =
+    status.other || route?.projects.find((p) => p.enabled && !p.parked && p.project !== project.id)?.project
+  const temporary = board.projects.find(
+    (p) => p.id === (status.temporaryProject || (status.parked ? project.id : '')),
+  )
+  const temporaryUntil = status.temporaryUntil || (status.parked ? status.until : 0)
   const granted = board.projects.find((p) => p.id === linked)
   const known = new Set(route?.projects.filter((p) => p.trusted).map((p) => p.project))
   const automatic = new Set(route?.projects.filter((p) => p.automatic).map((p) => p.project))
@@ -680,7 +694,7 @@ function Console({
         {route?.inbox !== undefined && <InboxEntry count={route.inbox} show={showInbox} busy={busy} />}
         <ReceiptEntry gate={gate} />
         {dashboard && (
-          <button className="secondary hb-back" disabled={busy} onClick={dashboard}>
+          <button className="secondary hb-back" disabled={busy} onClick={() => dashboard()}>
             <LayoutGrid size={15} />
             全项目任务台
           </button>
@@ -695,13 +709,19 @@ function Console({
           {candidates.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
-              {project.id === p.id && status.auto?.paused
-                ? ' · 接管暂停'
-                : automatic.has(p.id)
-                  ? ' · 自动接管'
-                  : known.has(p.id)
-                    ? ' · 已信任'
-                    : ''}
+              {(
+                p.id === project.id
+                  ? status.parked
+                  : route?.projects.some((entry) => entry.project === p.id && entry.parked)
+              )
+                ? ' · 临时控制已保留'
+                : project.id === p.id && status.auto?.paused
+                  ? ' · 接管暂停'
+                  : automatic.has(p.id)
+                    ? ' · 自动接管'
+                    : known.has(p.id)
+                      ? ' · 已信任'
+                      : ''}
             </option>
           ))}
         </Choice>
@@ -710,9 +730,11 @@ function Console({
             {enabled && !local && (
               <span className="ct-meta">
                 <Clock3 size={14} />
-                {limited
-                  ? when(status.until) + ' 到期'
-                  : Math.ceil((status.until - time) / 60000) + ' 分钟后到期'}
+                {status.parked
+                  ? '临时控制 · ' + when(status.until) + ' 到期'
+                  : limited
+                    ? when(status.until) + ' 到期'
+                    : Math.ceil((status.until - time) / 60000) + ' 分钟后到期'}
               </span>
             )}
             {limited ? (
@@ -744,6 +766,19 @@ function Console({
           </div>
         )}
       </div>
+      {temporary && temporaryUntil > time && (status.parked || temporary.id !== project.id) && (
+        <TemporaryBanner
+          project={temporary}
+          until={temporaryUntil}
+          state={status.parked ? 'parked' : enabled ? 'retained' : 'other'}
+          busy={busy}
+          review={status.parked ? undefined : () => choose(temporary.id, false, true)}
+          locate={dashboard && (status.parked || !enabled) ? () => dashboard(project.id) : undefined}
+          canReturn={
+            !!(status.desktop?.selectable && status.desktop.lockAccess && status.rights.includes('execute'))
+          }
+        />
+      )}
       <Recheck gate={gate} project={project} />
       {!permitted && (canPick(gate) || status.pick?.phase) ? (
         <div className="ct-grid pk-grid">
@@ -815,14 +850,14 @@ function Console({
           )}
           <div className="ct-grid">
             <div className="ct-stack ct-main">
-              {trusted && status.auto?.enabled && !status.pick?.phase && !canPick(gate) && (
+              {!status.parked && trusted && status.auto?.enabled && !status.pick?.phase && !canPick(gate) && (
                 <AutoProgress
                   gate={gate}
                   task={board.tasks.find((t) => t.project === project.id && t.id === status.auto?.task)}
                 />
               )}
               {picker}
-              {!routing && (desktop || !canPick(gate)) && (
+              {!status.parked && !routing && (desktop || !canPick(gate)) && (
                 <DesktopCard
                   gate={gate}
                   project={project}
@@ -1036,7 +1071,7 @@ function AccessCard({
           手机控制
         </h2>
         <span className="ct-state" data-lit={enabled}>
-          {enabled ? (status.resumed ? '仅桌面接管' : '已授权') : '未开启'}
+          {enabled ? (status.parked ? '临时控制已保留' : status.resumed ? '仅桌面接管' : '已授权') : '未开启'}
         </span>
       </div>
       {enabled ? (
@@ -1074,7 +1109,11 @@ function AccessCard({
         </>
       ) : status.other ? (
         <>
-          <p className="ct-note">另一项目已开放手机控制。请先关闭，再授权当前项目。</p>
+          <p className="ct-note">
+            {status.temporaryProject && trustedPhone(gate)
+              ? '同一台手机可在全项目任务台选择可用任务。临时授权保留至原到期时间。'
+              : '另一项目已开放手机控制。请先关闭，再授权当前项目。'}
+          </p>
           <button className="secondary" disabled={busy} onClick={() => choose(status.other)}>
             前往已授权项目
             <ArrowUpRight size={15} />
@@ -1200,7 +1239,8 @@ function AccessSheet({
           </div>
           <div className="ct-alert">
             <CircleAlert size={16} />
-            关闭后将请求中断手机发起的任务，并取消它的所有排队项。电脑发起的任务保留。
+            关闭后将请求中断本项目中手机发起的任务，并取消它在本项目的排队项。电脑发起的任务保留。
+            {status.parked && '其他项目的桌面接管不受影响。'}
             {trustedPhone(gate) && '同时移除此项目的手机信任。'}
           </div>
         </>

@@ -446,20 +446,23 @@ class HubHTTPTests(unittest.TestCase):
         self.assertEqual(self.hub(mobile=False)["activeProject"], self.source)
         self.assertEqual(self.call()["desktop"]["task"], self.task)
 
-    def test_no_switch_over_full_grant_or_pc_selected_conversation(self):
+    def test_temporary_grant_refreshes_offers_but_pc_selected_conversation_blocks_switch(self):
         self.batch(projects=[self.destination])
         cross = self.choice(self.destination, self.other)
         self.env.change("review")
         (other,) = self.running_tasks() - {self.task}
         self.temporary()
-        rows = self.rows(self.hub())
-        self.assertFalse(rows[self.destination]["ticket"])
+        fresh = self.choice(self.destination, self.other)
+        self.assertNotEqual(fresh["ticket"], cross["ticket"])
         self.post("trust/switch", cross, denied=True)
         same = self.choice(task=other)
         self.call("desktop/connect", **self.binding())
         self.wait(lambda d: d["lockReady"])
         self.post("trust/switch", same, denied=True)
-        current = self.rows(self.hub())[self.source]
+        self.post("trust/switch", fresh, denied=True)
+        rows = self.rows(self.hub())
+        self.assertFalse(rows[self.destination]["ticket"])
+        current = rows[self.source]
         self.assertFalse(self.turns(current)[other]["selectable"])
         self.assertFalse(self.call()["resumed"])
         self.assertEqual(self.call()["desktop"]["task"], self.task)

@@ -168,13 +168,7 @@ class Hub:
             return ""
         if c.lease and c.lease.grant != grant:
             return "另一设备正在使用手机控制。"
-        if not lease and c.lease and not c.lease.trust:
-            return "请先在电脑结束原项目的临时控制。"
-        if lease and (
-            "execute" not in lease.rights
-            or c.desktop.selectable is not lease
-            or c.desktop.lock_lease is not lease
-        ):
+        if lease and ("execute" not in lease.rights or not lease.selectable or not lease.lock_access):
             return "请在电脑开启执行、手机选任务与锁屏接管。"
         if not lease and not rule:
             return "项目未获授权。"
@@ -252,6 +246,7 @@ class Hub:
             readiness=readiness(c, grant, active, source, data),
             projects=visible,
             inbox=inbox,
+            **c._temporary_info(grant),
             activeProject=active.project if active else "",
             activeTask=current,
             devices=[] if grant else devices,

@@ -208,6 +208,9 @@ export type Receipt = {
   updated: number
 }
 export type Status = {
+  parked?: boolean
+  temporaryProject?: string
+  temporaryUntil?: number
   receipts?: Receipt[]
   inbox?: InboxItem[]
   pick?: TaskPick | null
@@ -320,6 +323,7 @@ export function useControl(
       const last = previous.current
       if (
         data.enabled !== last?.enabled ||
+        data.parked !== last?.parked ||
         data.resumed !== last?.resumed ||
         data.channel !== last?.channel ||
         data.trust?.id !== last?.trust?.id
@@ -477,6 +481,8 @@ export function useControl(
       delivery ||
       !status ||
       status !== previous.current ||
+      status.parked ||
+      (!!status.temporaryProject && !status.enabled) ||
       status.pick?.phase ||
       (status.pick?.fromProject && status.pick.fromProject !== project) ||
       status.other ||
@@ -560,6 +566,20 @@ export function useControl(
 
   async function request(op: string, fields: object, hint: string, receipt?: string) {
     if (writes.current || !status || ledger !== undefined) return
+    // A retained temporary grant may run ordinary jobs, but moving desktop
+    // control across its boundary requires a fresh hub selection.
+    const last = previous.current
+    if (
+      ((status.parked || last?.parked) && (op === 'desktop/connect' || op === 'trust/pick')) ||
+      (op === 'trust/resume' && (status.temporaryProject || last?.temporaryProject)) ||
+      (op === 'trust/pick' &&
+        status.temporaryProject &&
+        status.pick?.fromProject === status.temporaryProject &&
+        status.temporaryProject !== project)
+    ) {
+      fail('请回全项目任务台选择要接管的任务。临时授权不变。')
+      return
+    }
     if (
       item &&
       (!fresh.current ||
@@ -592,6 +612,8 @@ export function useControl(
         latest?.ticket !== ticket ||
         latest.fromProject !== status.pick.fromProject ||
         latest.fromTask !== status.pick.fromTask ||
+        last?.temporaryProject !== status.temporaryProject ||
+        last?.temporaryUntil !== status.temporaryUntil ||
         !latest.tasks.includes(task) ||
         picking(latest)
       ) {
@@ -715,7 +737,7 @@ export function useControl(
       lost.delete(scope)
       remember(undefined)
     },
-    desktop: status?.desktop?.state !== 'off' ? status?.desktop : undefined,
+    desktop: !status?.parked && status?.desktop?.state !== 'off' ? status?.desktop : undefined,
     enabled,
     busy,
     notice,

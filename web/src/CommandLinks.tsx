@@ -17,6 +17,7 @@ import { backgroundAlerts } from './Signals'
 import './command-links.css'
 
 type Summary = {
+  parked?: boolean
   hub?: boolean
   project: string
   trusted?: boolean
@@ -36,6 +37,7 @@ type Summary = {
 function preferredProject(projects: Summary[]) {
   return (
     projects.find((p) => p.waiting) ||
+    projects.find((p) => p.enabled && !p.parked && p.desktop) ||
     projects.find((p) => p.available && p.enabled) ||
     projects.find((p) => p.enabled) ||
     projects.find((p) => p.trusted && p.running) ||
@@ -163,7 +165,7 @@ export function CommandStrip() {
     active &&
     [
       active.waiting > 0 && active.waiting + ' 项待确认',
-      active.desktop && '桌面接管',
+      active.parked ? '临时控制已保留' : active.desktop && '桌面接管',
       active.trusted &&
         !active.enabled &&
         (active.automatic ? '已开启自动接管' : local ? '已信任手机' : '可恢复桌面接管'),

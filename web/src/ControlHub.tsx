@@ -35,6 +35,7 @@ import './ControlHub.css'
 import { Preview, usePreview } from './HubPreview'
 import { Readiness, type ReadinessReport } from './Readiness'
 import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubPins'
+import { TemporaryBanner, TemporaryNote, temporaryMember } from './TemporaryControl'
 
 type Turn = {
   task: string
@@ -55,6 +56,8 @@ type Member = {
   ticket: string
 }
 export type Hub = {
+  temporaryProject?: string
+  temporaryUntil?: number
   readiness?: ReadinessReport
   dialogue?: Dialogue | null
   serverTime?: number
@@ -69,7 +72,17 @@ export type Hub = {
   free: number
 }
 export type Row = { project: Project; member: Member; turn: Turn; task: Task; source: string; epoch: number }
-const sourceOf = (hub: Hub) => JSON.stringify([hub.activeProject, hub.activeTask])
+const sourceOf = (hub: Hub) => {
+  const temp = temporaryMember(hub)
+  return JSON.stringify([
+    hub.activeProject,
+    hub.activeTask,
+    hub.temporaryProject,
+    hub.temporaryUntil,
+    temp?.until,
+    temp?.rights,
+  ])
+}
 const visible = () => !document.hidden && document.visibilityState === 'visible'
 type Batch = {
   ticket: string
@@ -322,6 +335,12 @@ export function ControlHub(props: Props) {
     )
   const tasks = new Map(board.tasks.map((t) => [t.id, t]))
   const members = (data?.projects ?? []).filter((m) => byId.has(m.project))
+  const temporary = data && temporaryMember(data)
+  const temporaryProject = temporary && byId.get(temporary.project)
+  const retained = !!temporary && data?.activeProject !== temporary.project
+  const ordinary = (id: string) => {
+    if (gate.current()) open(id, undefined, retained && id === temporary?.project)
+  }
   if (checking && data?.readiness)
     return (
       <Readiness
@@ -376,7 +395,12 @@ export function ControlHub(props: Props) {
     if (!gate.current() || row.epoch !== gate.epoch) return
     clear()
     if (rowAction(row, local).action) select(row)
-    else open(row.project.id, undefined, fromPin && !local)
+    else
+      open(
+        row.project.id,
+        undefined,
+        (fromPin && !local) || (retained && row.project.id === temporary?.project),
+      )
   }
   const update = (changes: Partial<HubFilter>) => change({ ...filter, ...changes })
   function move(e: KeyboardEvent) {
@@ -476,6 +500,15 @@ export function ControlHub(props: Props) {
         </p>
       )}
       {!data && !error && <Spinner label="正在核对项目信任和任务状态" />}
+      {fresh && temporary && temporaryProject && (
+        <TemporaryBanner
+          project={temporaryProject}
+          until={temporary.until}
+          state={retained ? 'retained' : 'current'}
+          busy={busy}
+          review={() => gate.current() && open(temporary.project, undefined, true)}
+        />
+      )}
       <PinShelf saved={saved} rows={pinned} choose={chooseRow} local={local} />
       {!local && data && <PhoneTrust data={data} projects={byId} />}
       <div className="hb-grid">
@@ -641,10 +674,10 @@ export function ControlHub(props: Props) {
           </h2>
           <Choice
             title="切换控制项目"
-            locked={busy}
+            locked={busy || !fresh}
             selected=""
             select={(id) => {
-              if (id) open(id)
+              if (id) ordinary(id)
             }}
           >
             <option value="">选择项目进入控制页</option>
@@ -657,7 +690,12 @@ export function ControlHub(props: Props) {
           {members.map((m) => {
             const p = byId.get(m.project)!
             return (
-              <button key={p.id} className="hb-member" disabled={busy} onClick={() => open(p.id)}>
+              <button
+                key={p.id}
+                className="hb-member"
+                disabled={busy || !fresh}
+                onClick={() => ordinary(p.id)}
+              >
                 <ProjectMark project={p} />
                 <span>
                   <b>{p.name}</b>
@@ -665,7 +703,7 @@ export function ControlHub(props: Props) {
                     {m.reason || (m.until ? '到期 · ' + fullDate(m.until) : m.tasks.length + ' 个任务')}
                   </small>
                 </span>
-                <small>{modes[m.mode]}</small>
+                <small>{retained && temporary?.project === m.project ? '临时保留' : modes[m.mode]}</small>
               </button>
             )
           })}
@@ -707,6 +745,7 @@ export function ControlHub(props: Props) {
           data={data}
           close={close}
           active={active}
+          temporaryProject={temporaryProject}
           sourceProject={byId.get(data.activeProject)}
           latestTask={tasks.get(review.task.id)}
         />
@@ -717,6 +756,7 @@ export function ControlHub(props: Props) {
 
 function Switch({
   latestTask,
+  temporaryProject,
   sourceProject,
   gate,
   row,
@@ -731,9 +771,13 @@ function Switch({
   active?: Row
   sourceProject?: Project
   latestTask?: Task
+  temporaryProject?: Project
 }) {
   const { task, project, member, turn } = row
   const latest = data.projects.find((m) => m.project === project.id)
+  const temporary = temporaryMember(data)
+  const leavingTemp = !!temporary && temporary.project === data.activeProject
+  const returning = !!temporary && temporary.project === project.id && !leavingTemp
   const valid =
     gate.fresh &&
     row.epoch === gate.epoch &&
@@ -789,14 +833,26 @@ function Switch({
             <p>
               将从「{active.project.name}」的「{active.task.title}」切换到所选任务。
               {active.turn.state === 'interrupted' ? '原任务会保持中断。' : '原任务不会暂停。'}
-              {active.project.id !== project.id && '原项目的本次手机控制将结束。'}
+              {active.project.id !== project.id &&
+                !leavingTemp &&
+                (temporary ? '原项目只结束本次桌面接管，长期信任保留。' : '原项目的本次手机控制将结束。')}
             </p>
           ) : data.activeProject && data.activeProject !== project.id ? (
-            <p>切换后将结束「{sourceProject?.name || '原项目'}」的本次手机控制。原任务执行状态不变。</p>
+            <p>
+              {leavingTemp
+                ? '将切换到所选桌面任务。'
+                : temporary
+                  ? '「' + (sourceProject?.name || '原项目') + '」只结束本次桌面接管，长期信任保留。'
+                  : '切换后将结束「' + (sourceProject?.name || '原项目') + '」的本次手机控制。'}
+              原任务执行状态不变。
+            </p>
           ) : data.activeTask && data.activeTask !== task.id ? (
             <p>切换到所选任务时，原任务执行状态不变。</p>
           ) : (
             data.activeTask === task.id && <p>重新定位当前对话并核对原轮次。</p>
+          )}
+          {temporary && temporaryProject && (returning || temporary.project !== project.id) && (
+            <TemporaryNote project={temporaryProject} until={temporary.until} returning={returning} />
           )}
           {paused && (
             <div className="ct-alert">

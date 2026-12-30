@@ -95,7 +95,9 @@ export function DesktopPermission({ gate, project }: Pick<Props, 'gate' | 'proje
     return status.desktop.lockAccess ? (
       <p className="ct-note">
         <LockKeyhole size={15} />
-        本设备已获锁屏接管许可，操作范围以原对话和上方权限为准。
+        {status.parked
+          ? '锁屏接管许可仍在有效期内，需要回到任务台选取任务并确认。'
+          : '本设备已获锁屏接管许可，操作范围以原对话和上方权限为准。'}
       </p>
     ) : null
   return (
@@ -165,7 +167,9 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
             : '单独允许这台手机在 Windows 锁定时操作原对话。'
           : selectable
             ? '手机可在有效期内选择本项目的桌面对话。'
-            : '只需接管一条对话时，在电脑连接该任务即可。'}
+            : status.parked
+              ? '请在手机任务台选择本项目的任务后再切回。'
+              : '只需接管一条对话时，在电脑连接该任务即可。'}
       </p>
       {intent && (
         <Sheet
@@ -225,12 +229,14 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
                     </div>
                   </div>
                   <p>
-                    {selectable
-                      ? '已允许手机选任务。锁屏后，手机可在此项目选择一条正在运行的桌面对话。'
-                      : '请在电脑点「连接桌面任务」指定一条对话。' +
-                        (status.rights.includes('execute')
-                          ? '想在锁屏后再选，可另行开启「允许手机选任务」。'
-                          : '')}
+                    {status.parked
+                      ? '保留的临时授权不会自动切回桌面。请在手机任务台选择本项目的可用任务并确认。'
+                      : selectable
+                        ? '已允许手机选任务。锁屏后，手机可在此项目选择一条正在运行的桌面对话。'
+                        : '请在电脑点「连接桌面任务」指定一条对话。' +
+                          (status.rights.includes('execute')
+                            ? '想在锁屏后再选，可另行开启「允许手机选任务」。'
+                            : '')}
                   </p>
                   <div className="ct-alert">
                     <CircleAlert size={16} />
@@ -340,6 +346,7 @@ export function DesktopConnect({ gate, project, candidates, close }: Setup & { c
   const device = status.devices.find((d) => d.id === grant.device)
   const valid =
     enabled &&
+    !status.parked &&
     status.desktop?.supported &&
     status.desktop.state === 'off' &&
     (status.local

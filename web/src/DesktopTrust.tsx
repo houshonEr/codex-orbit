@@ -31,7 +31,7 @@ const instructions: Record<AutoAccess['state'], [string, string]> = {
   choose: ['请选择桌面任务', '有多条任务正在运行。手动连接一条对话，之后只跟随这一轮。'],
   idle: ['等待桌面任务', '首次接管时，仅在本项目有唯一执行中的任务时自动连接。'],
   stale: ['原轮次已结束或不可用', '不会改接其他任务。请手动连接，指定新的轮次。'],
-  busy: ['暂时无法接管', '已有控制在使用，请结束该控制或等待它到期。'],
+  busy: ['暂时无法接管', '请在全项目任务台核对可选任务，或等待当前操作完成。'],
   resume: ['正在恢复桌面权限', '仅恢复本项目的桌面控制，最长 8 小时。'],
   connect: ['正在连接原轮次', '核对项目和执行中的任务，不会新建对话。'],
   watch: ['等待手机打开控制页', '请在可信手机上打开本项目的远程控制页，保持该页面在前台。'],
@@ -111,10 +111,13 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
   const mode = review?.mode ?? primary
   const automatic = status.auto?.enabled
   const change = mode === 'allow' || mode === 'deny'
-  const blocked = waiting && !!(status.enabled || status.other || other)
+  const blocked = waiting && !!(status.enabled || status.other || other || status.temporaryProject)
   const [title, label, hint] = choices[mode]
   const access = trust?.rights ?? status.rights
   const stamp = JSON.stringify([
+    status.temporaryProject,
+    status.temporaryUntil,
+    status.parked,
     primary,
     enabled,
     status.channel,
@@ -188,7 +191,9 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
         </div>
       )}
       {waiting && <LiveRoute project={project} />}
-      {waiting && !canPick(gate) && !status.pick?.phase && <AutoProgress gate={gate} />}
+      {waiting && !status.temporaryProject && !canPick(gate) && !status.pick?.phase && (
+        <AutoProgress gate={gate} />
+      )}
       {trust && rights}
       {local && trust && status.auto && (
         <button
@@ -207,13 +212,17 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
       )}
       <p className="ct-note">
         {primary === 'end'
-          ? status.pick !== undefined
-            ? '切换控制项目后，可直接换选已信任项目的运行任务。'
-            : '仅限本项目桌面对话。结束本次接管后可切换到其他已信任的项目。'
+          ? status.temporaryProject
+            ? '可在全项目任务台选取其他可用轮次。结束本次接管不会撤销原项目的临时授权。'
+            : status.pick !== undefined
+              ? '切换控制项目后，可直接换选已信任项目的运行任务。'
+              : '仅限本项目桌面对话。结束本次接管后可切换到其他已信任的项目。'
           : waiting && canPick(gate)
-            ? '可直接选择任务并确认接管。每次最多 8 小时，只保留一个项目的手机控制。'
+            ? '可直接选择任务并确认接管。每次最多 8 小时，同时只连接一条桌面对话。'
             : blocked
-              ? '一次仅可接管一个项目。请先结束已有控制，再检查授权。'
+              ? status.temporaryProject
+                ? '请在全项目任务台选择已信任项目中可接管的任务。原临时授权按原期限保留。'
+                : '一次仅可接管一个项目。请先结束已有控制，再检查授权。'
               : save
                 ? '本次授权到期或服务重启后，这台手机可手动恢复本项目的桌面接管。'
                 : automatic
@@ -243,7 +252,8 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
         </button>
       )}
       {blocked ? (
-        other && (
+        other &&
+        other.id !== status.temporaryProject && (
           <button className="secondary" disabled={busy} onClick={() => choose(other.id)}>
             前往已授权项目
             <ArrowUpRight size={15} />
@@ -335,6 +345,11 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
               ) : mode === 'end' ? (
                 <p>
                   结束本项目的手机控制并取消手机排队项，保留手机信任。已交给桌面的任务可能继续，已提交的操作不会撤销。需要时可再次手动恢复。
+                  {status.parked
+                    ? '其他项目的桌面接管不受影响。'
+                    : status.temporaryProject &&
+                      status.temporaryProject !== project.id &&
+                      '原项目的临时授权保留至原到期时间。'}
                   {automatic && '自动接管将暂停，直至手动恢复。'}
                 </p>
               ) : (

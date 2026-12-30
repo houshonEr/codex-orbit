@@ -11,7 +11,7 @@ async function check(page, label, scope = page) {
   const overflow = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '.hp-shelf,.hp-head,.hp-toggle,.hp-list,.hp-cell,.hp-project,.hp-bottom,.hp-open,.hp-pin,.hp-actions',
+        '.kp-banner,.kp-copy,.kp-head,.kp-actions,.kp-note,.hp-shelf,.hp-head,.hp-toggle,.hp-list,.hp-cell,.hp-project,.hp-bottom,.hp-open,.hp-pin,.hp-actions',
       ),
       ...document.querySelectorAll(
         '.pv-line,.pv-topic,.pv-nav,.pv-stats,.pv-sheet,.pv-trigger,.rd-page,.rd-grid,.rd-summary,.rd-project,.rd-lead,.rd-tasks,.rd-access,.rd-line,.dl-panel,.dl-question,.dl-countdown',
@@ -24,7 +24,7 @@ async function check(page, label, scope = page) {
       .map((el) => [el.className, el.clientWidth, el.scrollWidth]),
   )
   assert.deepEqual(overflow, [])
-  if (label?.endsWith('240') || label?.endsWith('250') || label?.endsWith('260')) {
+  if (label?.endsWith('240') || label?.endsWith('250') || label?.endsWith('260') || label?.endsWith('270')) {
     const version = label.slice(-3)
     if (['1', label].includes(process.env['ORBIT_' + version + '_SHOTS'])) {
       const dir = '.local/v' + version
@@ -378,6 +378,11 @@ await fixture(async ({ pc, phone, call }) => {
         postData: { project },
       })
       const status = await response.json()
+      // This legacy fixture simulates grant changes independently of the
+      // loopback service, which keeps its original temporary grant active.
+      delete status.temporaryProject
+      delete status.temporaryUntil
+      delete status.parked
       // A pre-receipt service still requires the original exact request shapes.
       delete status.receipts
       if (name.startsWith('desktop/')) receive(name.slice('desktop/'.length), fields, local)
@@ -3381,5 +3386,358 @@ await fixture(async ({ pc, phone, call }) => {
   await Promise.all([pc, mobile].map((page) => page.unrouteAll({ behavior: 'wait' })))
   console.log(
     '✓ quick switch, in-memory four-turn cap, both themes, keyboard, revoked and ended turns, exact confirmation, hidden and offline freshness',
+  )
+}, 'control')
+
+// Synthetic retained access. Desktop focus and the temporary permission have
+// separate lifetimes, even on a phone with one auto-enabled trusted project.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const [sky, sea] = ['星图工作室', '潮汐观测站'].map(
+    (name) => board.projects.find((p) => p.name === name).id,
+  )
+  const baseline = await call('control/status', { project: sky })
+  const source = board.tasks.find((t) => t.project === sky && t.state === 'running')
+  const wave = {
+    ...source,
+    project: sea,
+    id: 'ocean-sample',
+    number: 3,
+    thread: 'ocean-sample',
+    title: '调整潮汐图夜间标尺',
+    step: '已对齐刻度间距，正在核对月相注释。',
+    brief: { completed: 2, total: 4, focus: '核对月相注释', stage: '执行中' },
+  }
+  const rights = ['execute', 'interrupt', 'approve']
+  const started = Date.now()
+  const trustedUntil = started + 30 * 86400000
+  let current = sky,
+    desk = false,
+    until = started + 2 * 3600000,
+    revision = 1,
+    pending = true,
+    eligible = false
+  const writes = []
+  const ticket = () => revision.toString(16).padStart(32, '0')
+  const job = {
+    id: 'chart-job',
+    thread: 'chart-thread',
+    task: '',
+    mode: 'new',
+    mobile: true,
+    title: '优化星图标注',
+    prompt: '整理图层与导出文件',
+    text: '预览已生成，等待确认后保存。',
+    write: true,
+    created: started - 120000,
+    updated: started - 20000,
+    caption: '',
+    state: 'waiting',
+    question: { id: 'chart-file', kind: 'file', title: '保存图例文件', detail: '更新星图预览中的星座图例。' },
+  }
+  const queue = {
+    ...job,
+    id: 'atlas-job',
+    thread: '',
+    title: '整理天区索引',
+    prompt: '整理天区索引',
+    text: '',
+    state: 'queued',
+    question: null,
+  }
+  const inbox = [
+    {
+      id: 'chart-item',
+      source: 'control',
+      task: '',
+      project: sky,
+      action: 'approve',
+      kind: 'approval',
+      created: job.updated,
+    },
+  ]
+  function hub(local) {
+    return {
+      local,
+      devices: [],
+      setup: '',
+      free: 8,
+      temporaryProject: sky,
+      temporaryUntil: until,
+      serverTime: Date.now(),
+      activeProject: current,
+      activeTask: desk ? (current === sky ? source.id : wave.id) : '',
+      inbox: pending ? inbox : [],
+      readiness: {
+        installed: true,
+        listener: true,
+        selectable: current !== sky || eligible,
+        lockAccess: current !== sky || eligible,
+        desktop: desk
+          ? {
+              state: 'ready',
+              condition: 'locked',
+              mobile: true,
+              lockReady: true,
+              capabilities: ['steer', 'suspend'],
+            }
+          : null,
+      },
+      projects: [source, wave].map((t) => {
+        const granted = t.project !== sky || eligible
+        const occupied = t.project === sky && pending
+        const selectable = !local && granted && !occupied && current !== t.project
+        return {
+          project: t.project,
+          rights,
+          mode: t.project === sky ? 'temporary' : current === sea ? 'active' : 'trusted',
+          until: t.project === sky ? until : current === sea ? started + 8 * 3600000 : trustedUntil,
+          trustedUntil: t.project === sea ? trustedUntil : 0,
+          trustedRights: t.project === sea ? rights : [],
+          reason:
+            !local && !granted
+              ? '请在电脑开启执行、手机选任务与锁屏接管。'
+              : occupied
+                ? '此项目仍有控制任务或队列。'
+                : '',
+          tasks: [
+            {
+              task: t.id,
+              state: 'running',
+              current: desk && t.project === current,
+              approval: false,
+              selectable,
+            },
+          ],
+          ticket: selectable ? ticket() : '',
+        }
+      }),
+    }
+  }
+  function status(project, local) {
+    const temp = project === sky,
+      enabled = temp || current === sea,
+      parked = temp && current !== sky
+    const bound = desk && project === current
+    const task = temp ? source : wave
+    return {
+      ...baseline,
+      local,
+      project,
+      rights,
+      enabled,
+      parked,
+      resumed: !temp && enabled,
+      temporaryProject: sky,
+      temporaryUntil: until,
+      serverTime: Date.now(),
+      until: temp ? until : enabled ? started + 8 * 3600000 : 0,
+      channel: temp ? 'original-channel' : 'trusted-channel',
+      rev: 'sample-' + revision,
+      devices: [],
+      device: '',
+      trust: temp ? null : { project, id: 'remembered', rights, until: trustedUntil, device: '' },
+      auto: temp
+        ? null
+        : {
+            enabled: true,
+            paused: false,
+            state: bound ? 'ready' : 'resume',
+            ticket: bound ? '' : 'unexpected',
+            task: task.id,
+          },
+      pick: bound
+        ? { phase: 'ready', target: task.id, tasks: [], ticket: '', fromProject: '', fromTask: '' }
+        : null,
+      jobs: temp && pending ? [job, queue] : [],
+      inbox: temp && pending ? inbox : [],
+      desktop: bound
+        ? {
+            state: 'ready',
+            task: task.id,
+            token: 'selection',
+            mobile: true,
+            selectable: true,
+            supported: true,
+            condition: 'locked',
+            lockReady: true,
+            lockAccess: true,
+            capabilities: ['steer', 'suspend'],
+          }
+        : {
+            state: 'off',
+            task: '',
+            token: '',
+            mobile: false,
+            supported: true,
+            lockAccess: eligible,
+            selectable: eligible,
+            capabilities: [],
+          },
+    }
+  }
+  async function setup(page, local) {
+    await page.route('**/api/board*', async (route) => {
+      const headers = route.request().headers()
+      delete headers['if-none-match']
+      delete headers['x-orbit-delta']
+      const response = await route.fetch({ headers })
+      if (response.status() !== 200) return route.fallback()
+      const value = await response.json()
+      return route.fulfill({ response, json: { ...value, tasks: [wave, ...value.tasks] } })
+    })
+    await page.route('**/api/control/**', async (route) => {
+      const req = route.request()
+      const op = req.url().split('/api/control/')[1]
+      const fields = req.postDataJSON()
+      const send = (json) => route.fulfill({ json })
+      if (op === 'summary')
+        return send({
+          hub: true,
+          inbox: { approve: Number(pending), answer: 0, join: 0 },
+          projects: [sky, sea].map((project) => ({
+            project,
+            hub: true,
+            enabled: project === sky || current === sea,
+            parked: project === sky && current !== sky,
+            trusted: project === sea,
+            automatic: project === sea,
+            waiting: +(project === sky && pending),
+            queued: +(project === sky && pending),
+            running: +(current === project && desk),
+            canExecute: project === sky,
+            desktop: current === project && desk,
+            paused: false,
+            activeThread: '',
+            rev: 'summary-' + revision,
+          })),
+        })
+      if (op === 'hub') return send(hub(local))
+      if (op === 'status') return send(status(fields.project, local))
+      writes.push({ op, fields })
+      if (!local && op === 'respond' && fields.project === sky && current === sea) {
+        // The local jobs finish before the next refresh. There is no
+        // switch offer while this project's own jobs still occupy it.
+        pending = false
+        revision++
+        return send(status(sky, false))
+      }
+      if (local || op !== 'trust/switch') return route.abort()
+      current = fields.project
+      desk = true
+      revision++
+      return send(status(current, false))
+    })
+    await page.reload()
+    if (local) {
+      await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+      await button(page, '全项目任务台').click()
+    } else await page.locator('.mobile-nav .command-nav').click()
+    await page.locator('.kp-banner[data-state=current]').waitFor()
+  }
+  const choose = (t) => mobile.locator('.hb-card').filter({ hasText: t.title }).locator('.hb-entry')
+  const review = sheet(mobile, '确认接管任务')
+  const expected = (t) => ({
+    op: 'trust/switch',
+    fields: { project: t.project, task: t.id, ticket: ticket(), confirm: true },
+  })
+  const top = (page) => page.evaluate(() => window.scrollTo(0, 0))
+  await pc.setViewportSize({ width: 1440, height: 960 })
+  await mobile.setViewportSize({ width: 390, height: 930 })
+  await setup(pc, true)
+  await setup(mobile, false)
+  await choose(wave).focus()
+  await mobile.keyboard.press('Enter')
+  await review
+    .locator('.kp-note')
+    .getByText(/保留原临时授权/)
+    .waitFor()
+  assert(!/原项目的本次手机控制将结束|切换后将结束/.test(await review.innerText()))
+  // An altered original expiry must invalidate the open confirmation,
+  // even when the target's short-lived ticket does not change.
+  until += 60000
+  await review.getByText(/任务或授权已变化/).waitFor()
+  assert.equal(await button(review, '确认接管').count(), 0)
+  await mobile.keyboard.press('Escape')
+  await choose(wave).click()
+  await review.locator('.kp-note').waitFor()
+  await check(mobile, 'keepconfirm270')
+  assert.deepEqual(writes, [])
+  const away = expected(wave)
+  await button(review, '确认接管').click()
+  await mobile.locator('.kp-banner[data-state=retained]').waitFor()
+  await button(mobile, '追加指令').first().waitFor()
+  await button(pc, '同步任务台').click()
+  await pc.locator('.kp-banner[data-state=retained]').waitFor()
+  await top(pc)
+  await check(pc, 'keepwide270')
+  await button(mobile, '全项目任务台').click()
+  await choose(wave).waitFor()
+  await mobile.setViewportSize({ width: 390, height: 1220 })
+  await top(mobile)
+  await check(mobile, 'keepmobile270')
+  await button(mobile, '接管检查').click()
+  await mobile.getByLabel('切换检查项目').selectOption(sky)
+  await mobile.locator('.rd-access').getByText('临时授权至').waitFor()
+  assert(!(await mobile.locator('.rd-window').innerText()).includes('已锁定'))
+  await mobile.locator('.theme-btn').click()
+  await mobile.setViewportSize({ width: 390, height: 1150 })
+  await top(mobile)
+  await check(mobile, 'keepcheck270')
+  await button(mobile, '返回任务台').click()
+  await button(mobile, '查看临时控制').click()
+  await mobile.locator('.kp-banner[data-state=parked]').waitFor()
+  await mobile.getByText(job.title, { exact: true }).first().waitFor()
+  await mobile.getByText(queue.title, { exact: true }).first().waitFor()
+  assert.equal(await button(mobile, '连接桌面任务').count(), 0)
+  await mobile.setViewportSize({ width: 390, height: 1280 })
+  await top(mobile)
+  await check(mobile, 'keepcontrol270')
+  for (const width of [320, 360, 430, 768]) {
+    await mobile.setViewportSize({ width, height: 812 })
+    await check(mobile)
+  }
+  await mobile.setViewportSize({ width: 390, height: 930 })
+  await button(mobile, '去任务台选任务').click()
+  await choose(source).waitFor()
+  assert.equal(await mobile.getByLabel('筛选任务项目').inputValue(), sky)
+  assert(!/接管/.test(await choose(source).innerText()))
+  eligible = true
+  revision++
+  await button(mobile, '同步任务台').click()
+  await mobile.getByText('此项目仍有控制任务或队列。', { exact: true }).first().waitFor()
+  assert(!/接管/.test(await choose(source).innerText()))
+  await choose(source).click()
+  await mobile.locator('.kp-banner[data-state=parked]').waitFor()
+  await button(mobile, '拒绝').click()
+  assert.deepEqual(writes, [away])
+  await button(mobile, '确认拒绝').click()
+  await button(mobile, '拒绝').waitFor({ state: 'hidden' })
+  const response = writes[1]
+  assert.equal(response.op, 'respond')
+  assert.equal(response.fields.channel, 'original-channel')
+  assert.equal(response.fields.project, sky)
+  assert.equal(response.fields.id, job.id)
+  assert.equal(response.fields.request, job.question.id)
+  assert.equal(response.fields.decision, 'decline')
+  await button(mobile, '去任务台选任务').click()
+  await button(mobile, '同步任务台').click()
+  await choose(source).filter({ hasText: /接管/ }).press('Enter')
+  await review
+    .locator('.kp-note')
+    .getByText(/沿用原临时授权/)
+    .waitFor()
+  await review.getByText(/原项目只结束本次桌面接管，长期信任保留/).waitFor()
+  await check(mobile, 'keepreturn270')
+  await mobile.setViewportSize({ width: 320, height: 720 })
+  await check(mobile)
+  assert.deepEqual(writes, [away, response])
+  const back = expected(source)
+  await button(review, '确认接管').click()
+  await button(mobile, '追加指令').first().waitFor()
+  assert.deepEqual(writes, [away, response, back])
+  console.log(
+    '✓ retained temporary controls, automatic boundary, expiry invalidation, queue and explicit round trip',
   )
 }, 'control')

@@ -68,7 +68,10 @@ class ReadinessHTTPTests(unittest.TestCase):
 
     def test_repeated_read_never_binds_or_operates_a_window(self):
         self.batch()
-        with patch.object(self.app.control.desktop, "_bind", side_effect=AssertionError):
+        with (
+            patch.object(self.app.control.desktop, "prepare", side_effect=AssertionError),
+            patch.object(self.app.control.desktop, "activate", side_effect=AssertionError),
+        ):
             for mobile in (True, False, True):
                 data = self.hub(mobile)["readiness"]
                 self.assertTrue(data["installed"])
