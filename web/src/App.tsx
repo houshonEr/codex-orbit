@@ -777,7 +777,11 @@ export default function App({
                   key={epoch}
                   board={board}
                   actions={actions}
-                  consumeTarget={() => seedControl((s) => (s.target === seed.target ? { hubOnly: true } : s))}
+                  consumeTarget={() =>
+                    seedControl((s) =>
+                      s.target === seed.target && s.list === seed.list ? { hubOnly: true } : s,
+                    )
+                  }
                   seed={
                     seed.project || seed.task || seed.image
                       ? seed

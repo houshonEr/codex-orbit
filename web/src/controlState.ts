@@ -4,8 +4,15 @@ import { useFeed } from './feed'
 
 export type Mode = 'new' | 'resume' | 'fork'
 export type TurnTarget = Pick<Task, 'project' | 'id' | 'thread' | 'number' | 'started' | 'state' | 'title'>
+export type HomeList = {
+  kind: 'work' | 'inbox'
+  project: string
+  temporaryUntil?: number
+  thread?: string
+}
 export type ControlSeed = {
   hubOnly?: boolean
+  list?: HomeList
   target?: TurnTarget
   suggested?: boolean
   project?: string

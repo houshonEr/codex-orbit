@@ -335,6 +335,10 @@ Windows 升级助手接受拖入单个原 `Orbit.exe`，仅预选目录。安装
 
 `Server.handle_error` 处理请求分发范围外的连接异常，避免标准回退输出包含客户端地址、异常原文或本机路径。`tests/test_http_output.py` 用模拟连接覆盖三个监听入口和已关闭的诊断流。
 
+### 从首页查看项目待办
+
+`HomeControls` 按项目生成只读导航参数，`ControlHub` 消费后重新核对目标，沿用 `InboxList` 和 `HubWork` 的查看范围。新入口不会发起恢复、切换或审批操作。`tests/home_routes.mjs` 覆盖同名项目、过期、撤销、后台、网络变化和重挂载，`tests/home_controls.mjs` 继续验证总览与过期行为。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

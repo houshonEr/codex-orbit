@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -98,6 +98,7 @@ export function inboxRows(board: Board, filter: InboxFilter, items?: (InboxItem 
 
 export function InboxList({
   items,
+  homeNames,
   board,
   loaded,
   offline,
@@ -107,6 +108,7 @@ export function InboxList({
   change,
 }: {
   items?: (InboxItem | DialogueItem)[]
+  homeNames?: (id: string, name: string) => string
   board: Board
   loaded: boolean
   offline: boolean
@@ -117,8 +119,14 @@ export function InboxList({
 }) {
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (homeNames) heading.current?.focus({ preventScroll: true })
+  }, [])
   const update = (value: Partial<InboxFilter>) => change({ ...filter, ...value })
   const { valid, found, rows } = inboxRows(board, filter, items)
+  const selected = board.projects.find((p) => p.id === filter.project)
+  const scoped = homeNames && selected
   function move(e: KeyboardEvent) {
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') {
@@ -140,16 +148,20 @@ export function InboxList({
       ]?.focus()
   }
   return (
-    <div className="content subpage ct-page hb-page ib-page">
+    <div className="content subpage ct-page hb-page ib-page" data-home-list={!!homeNames}>
       <header className="ct-hero ib-hero">
         <div>
           <span className="eyebrow">
             <span className="strokes" /> REVIEW DESK
           </span>
-          <h1>审批与待办</h1>
+          <h1 tabIndex={-1} ref={heading}>
+            审批与待办
+          </h1>
           <span className="ct-note">
             {loaded
-              ? valid.length + ' 项待处理 · ' + new Set(valid.map((r) => r.project.id)).size + ' 个项目'
+              ? scoped
+                ? '所选项目 · ' + valid.filter((r) => r.project.id === filter.project).length + ' 项待处理'
+                : valid.length + ' 项待处理 · ' + new Set(valid.map((r) => r.project.id)).size + ' 个项目'
               : '正在同步待办'}
           </span>
         </div>
@@ -157,7 +169,7 @@ export function InboxList({
         <div className="ct-line">
           <button className="secondary" onClick={() => change()}>
             <ArrowLeft size={15} />
-            返回控制
+            {homeNames ? '返回任务台' : '返回控制'}
           </button>
           <button className="icon-btn" aria-label="同步待办" onClick={read}>
             <RotateCw size={17} />
@@ -224,11 +236,16 @@ export function InboxList({
             </div>
             <Choice title="筛选待办项目" selected={filter.project} select={(id) => update({ project: id })}>
               <option value="">全部项目</option>
+              {filter.project && !selected && (
+                <option value={filter.project} disabled>
+                  原项目已不可用
+                </option>
+              )}
               {board.projects
                 .filter((p) => p.id === filter.project || valid.some((r) => p.id === r.project.id))
                 .map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}
+                    {homeNames?.(p.id, p.name) ?? p.name}
                   </option>
                 ))}
             </Choice>
@@ -249,7 +266,7 @@ export function InboxList({
                   <div className="ct-between">
                     <span className="hb-project">
                       <ProjectMark project={project} />
-                      {project.name}
+                      {homeNames?.(project.id, project.name) ?? project.name}
                     </span>
                     {item.source === 'dialogue' ? (
                       <Deadline deadline={item.deadline} />

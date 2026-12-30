@@ -167,7 +167,9 @@ await fixture(async ({ pc, phone, call }) => {
       ),
       [],
     )
-    assert.equal(await card.getByRole('button').count(), 1)
+    const links = await card.locator('.hc-row button').count()
+    if (label) assert.equal(links, label === 'clear' ? 0 : 3)
+    assert.equal(await card.getByRole('button').count(), links + 1)
     assert.ok((await button(card, '全项目任务台').boundingBox()).height >= 40)
     if (label && process.env.ORBIT_540_SHOTS)
       await sharp(await p.screenshot({ animations: 'disabled' }))

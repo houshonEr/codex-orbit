@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom'
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Eye,
   ArrowRight,
@@ -49,7 +49,8 @@ import { SwitchRights, accessStamp, sameSwitchAccess } from './SwitchRights'
 import { useSwitchIdentity } from './SwitchIdentity'
 import { HubSync, hubDeadline, useHubEvents, type SyncPhase } from './HubSync'
 import { exactTurn } from './CommandLinks'
-import type { TurnTarget } from './controlState'
+import type { HomeList, TurnTarget } from './controlState'
+import { homeProjectLabels } from './HomeControls'
 
 type Turn = {
   task: string
@@ -120,6 +121,7 @@ const modes = {
 export type HubFilter = { project: string; query: string; state: keyof typeof tabs }
 type Props = PinProps & {
   target?: TurnTarget
+  list?: HomeList
   consumeTarget: () => void
   recent: Recent
   inbox?: InboxFilter
@@ -421,6 +423,25 @@ function checkTarget(target: TurnTarget, board: Board, gate: Gate): Row | string
   }
   return { member, project, task, turn, source: sourceOf(hub), epoch: gate.epoch }
 }
+// A summary count is a navigation hint, not a grant. Never substitute a
+// trusted project, a renewed temporary grant or a different desktop.
+function sameHomeProject(list: HomeList, hub: Hub, board: Board) {
+  const { project, temporaryUntil, thread } = list
+  if (!hub.serverTime || !board.projects.some((p) => p.id === project && !p.profile?.archived)) return false
+  if (temporaryUntil) {
+    const held = temporaryMember(hub)
+    return held?.project === project && held.until === temporaryUntil && hub.temporaryUntil === temporaryUntil
+  }
+  return (
+    list.kind === 'inbox' &&
+    hub.activeProject === project &&
+    !!thread &&
+    hub.projects.some((p) => p.project === project && p.mode === 'active' && p.until > hub.serverTime!) &&
+    board.tasks.some(
+      (t) => t.project === project && t.id === hub.activeTask && t.thread === thread && !t.archived,
+    )
+  )
+}
 export function ControlHub(props: Props) {
   const { board, local, filter, change, open } = props
   const [target, resolve] = useState<TurnTarget | string | undefined>(props.target)
@@ -429,14 +450,19 @@ export function ControlHub(props: Props) {
   const [batch, setup] = useState(false)
   const [manage, admin] = useState(false)
   const [checking, inspect] = useState(false)
-  const [scope, showWork] = useState<string>()
+  const [home, setHome] = useState(props.list)
+  const [scope, showWork] = useState<string | undefined>(
+    props.list?.kind === 'work' ? props.list.project : undefined,
+  )
+  const [lost, stop] = useState(false)
+  const hubTitle = useRef<HTMLHeadingElement>(null)
   const workEntry = useRef<HTMLButtonElement>(null)
   const [review, select] = useState<Row>()
   // Consume the navigation intent before waiting for the first hub read. A
   // remount or a later successful poll must never replay a dismissed choice.
-  useEffect(() => {
-    if (props.target) props.consumeTarget()
-  }, [props.target, props.consumeTarget])
+  useLayoutEffect(() => {
+    if (props.target || props.list) props.consumeTarget()
+  }, [props.target, props.list, props.consumeTarget])
   useEffect(() => {
     if (!target || typeof target === 'string' || review || (!fresh && !gate.offline)) return
     const result = checkTarget(target, board, gate)
@@ -451,14 +477,43 @@ export function ControlHub(props: Props) {
   const location = usePreviewLocate(preview, gate)
   const layout = useHubList()
   const inbox = dialogue ? [dialogue, ...(data?.inbox ?? [])] : data?.inbox
+  const changed = !!(home && fresh && data && !sameHomeProject(home, data, board))
+  useLayoutEffect(() => {
+    if (changed) stop(true)
+  }, [changed])
+  const homeNames = home ? homeProjectLabels(board) : undefined
+  function backHome() {
+    setHome(undefined)
+    props.showInbox()
+    showWork(undefined)
+    requestAnimationFrame(() => hubTitle.current?.focus({ preventScroll: true }))
+  }
+  if (home && (changed || lost))
+    return (
+      <div className="content subpage ct-page hb-page">
+        <section className="ct-panel hb-empty hc-lost" role="status">
+          <CircleAlert size={23} />
+          <h2>原项目或授权已变化</h2>
+          <p className="ct-note">未打开其他项目。请返回任务台重新核对。</p>
+          <button className="secondary" autoFocus onClick={backHome}>
+            返回任务台
+          </button>
+        </section>
+      </div>
+    )
   if (props.inbox)
     return (
       <InboxList
         board={board}
-        items={inbox}
-        loaded={!!data}
+        items={home && !fresh ? undefined : inbox}
+        loaded={!!data && (!home || fresh)}
+        homeNames={homeNames}
         filter={props.inbox}
-        change={props.showInbox}
+        change={(next) => {
+          if (home && !next) return backHome()
+          if (home && next?.project !== home.project) setHome(undefined)
+          props.showInbox(next)
+        }}
         offline={gate.offline}
         fresh={fresh}
         read={() => {
@@ -501,14 +556,20 @@ export function ControlHub(props: Props) {
         gate={gate}
         groups={groups}
         scope={scope}
+        homeNames={homeNames}
+        leaveHome={() => setHome(undefined)}
         tasks={tasks}
         back={() => {
+          if (home) return backHome()
           showWork(undefined)
           window.scrollTo(0, 0)
           requestAnimationFrame(() => workEntry.current?.focus({ preventScroll: true }))
         }}
         control={(id) => open(id, undefined, true)}
-        inbox={props.showInbox}
+        inbox={(next) => {
+          setHome(undefined)
+          props.showInbox(next)
+        }}
       />
     )
   if (checking && data?.readiness)
@@ -613,7 +674,9 @@ export function ControlHub(props: Props) {
             MISSION CONTROL
           </span>
           <div className="cg-title">
-            <h1>全项目任务台</h1>
+            <h1 ref={hubTitle} tabIndex={-1}>
+              全项目任务台
+            </h1>
             <ControlGuide />
           </div>
           <HubSync phase={gate.phase} fresh={fresh}>

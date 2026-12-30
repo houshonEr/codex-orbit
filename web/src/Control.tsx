@@ -136,7 +136,11 @@ function ControlPage(props: Props) {
   const [revision, revise] = useState(0)
   const [pins, setPins] = useState(emptyPins)
   const [manual, setManual] = useState(false)
-  const [inbox, changeInbox] = useState<InboxFilter>()
+  const [inbox, changeInbox] = useState<InboxFilter | undefined>(() =>
+    props.seed.list?.kind === 'inbox'
+      ? { project: props.seed.list.project, query: '', category: 'all' }
+      : undefined,
+  )
   function showInbox(next?: InboxFilter) {
     receive(undefined)
     changeInbox(next)
@@ -146,6 +150,7 @@ function ControlPage(props: Props) {
   const [seed, open] = useState<ControlSeed & { returnTo?: ReturnTarget }>(() => ({
     ...props.seed,
     target: undefined,
+    list: undefined,
     project:
       props.seed.project ||
       props.board.tasks.find((t) => t.id === props.seed.task)?.project ||
@@ -191,6 +196,7 @@ function ControlPage(props: Props) {
     return (
       <ControlHub
         target={props.seed.target}
+        list={props.seed.list}
         consumeTarget={props.consumeTarget}
         recent={recent}
         pins={pins}

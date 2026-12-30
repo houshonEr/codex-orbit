@@ -85,12 +85,14 @@ type Props = {
   gate: HubGate
   groups: Group[]
   scope: string
+  homeNames?: (id: string, name: string) => string
+  leaveHome?: () => void
   tasks: Map<string, Task>
   back: () => void
   control: (id: string) => void
   inbox: (filter: InboxFilter) => void
 }
-export function HubWork({ gate, groups, scope, tasks, back, control, inbox }: Props) {
+export function HubWork({ gate, groups, scope, tasks, back, control, inbox, homeNames, leaveHome }: Props) {
   const [selected, select] = useState(scope)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus({ preventScroll: true }), [])
@@ -104,10 +106,11 @@ export function HubWork({ gate, groups, scope, tasks, back, control, inbox }: Pr
   const running = shown.filter(({ work }) => work.active && work.active.state !== 'waiting').length
   const paused = shown.filter(({ work }) => work.paused).length
   const queued = shown.reduce((acc, { work }) => acc + work.queue.length, 0)
-  const scoped = selected && (groups.length > 1 || !shown.length)
-  const range = scoped ? shown[0]?.project.name || '原项目已不可用' : '全部项目'
+  const scoped = selected && (homeNames || groups.length > 1 || !shown.length)
+  const name = (p: Project) => homeNames?.(p.id, p.name) ?? p.name
+  const range = scoped ? (shown[0] ? name(shown[0].project) : '原项目已不可用') : '全部项目'
   return (
-    <div className="content subpage ct-page hb-page wq-page">
+    <div className="content subpage ct-page hb-page wq-page" data-home-list={!!homeNames}>
       <header className="ct-hero hb-hero">
         <div>
           <span className="eyebrow">
@@ -174,12 +177,19 @@ export function HubWork({ gate, groups, scope, tasks, back, control, inbox }: Pr
               队列暂停<b>{paused}</b>
             </span>
           </div>
-          {(groups.length > 1 || (selected && !shown.length)) && (
+          {(homeNames || groups.length > 1 || (selected && !shown.length)) && (
             <div className="wq-filter">
               <span className="ct-meta">
                 {scoped ? '仅统计所选项目 · ' + range : '共 ' + groups.length + ' 个项目 · 按项目内顺序排队'}
               </span>
-              <Choice title="筛选执行项目" selected={selected} select={select}>
+              <Choice
+                title="筛选执行项目"
+                selected={selected}
+                select={(id) => {
+                  leaveHome?.()
+                  select(id)
+                }}
+              >
                 <option value="">全部项目</option>
                 {selected && !shown.length && (
                   <option value={selected} disabled>
@@ -188,7 +198,7 @@ export function HubWork({ gate, groups, scope, tasks, back, control, inbox }: Pr
                 )}
                 {groups.map(({ project }) => (
                   <option key={project.id} value={project.id}>
-                    {project.name}
+                    {name(project)}
                   </option>
                 ))}
               </Choice>
@@ -219,7 +229,7 @@ export function HubWork({ gate, groups, scope, tasks, back, control, inbox }: Pr
                   <div className="wq-head">
                     <h2>
                       <ProjectMark project={project} />
-                      {project.name}
+                      {name(project)}
                     </h2>
                     {kept && (
                       <span className="wq-tag">

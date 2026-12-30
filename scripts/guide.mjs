@@ -372,6 +372,11 @@ const images = new Set(
     'mobiledevice750',
     'mobilelan750',
     'mobileunknown750',
+    'routewide760',
+    'routephone760',
+    'routenight760',
+    'routeinbox760',
+    'routework760',
     'trustwide170',
     'trustsave170',
     'trustdesk170',
@@ -421,10 +426,10 @@ for (const name of images) {
 const targets = new Set()
 const anchors = new Set()
 const components = {
-  h2: ({ children }) => {
+  h2: ({ children, ...props }) => {
     if (typeof children !== 'string' || anchors.has(children)) throw new Error('Invalid section heading')
     anchors.add(children)
-    return el('h2', { id: children }, children)
+    return el('h2', { id: children, 'data-section': props['data-section'] }, children)
   },
   a: ({ href, children }) => {
     if (href.startsWith('#')) {
@@ -453,6 +458,31 @@ function mobileTableHeadings() {
   const text = (node) => node.value ?? node.children?.map(text).join('') ?? ''
   const elements = (node, name) => node?.children?.filter((child) => child.tagName === name) ?? []
   return (root) => {
+    // The four task areas at the top share their headings with the GitHub guide.
+    const areas = new Set(['连接电脑和手机', '接管任务和处理待办', '核对进度和成果', '维护和升级星轨'])
+    const tags = elements(root, 'p').find((p) => text(p).startsWith('连接设备 · 接管任务'))
+    if (tags) {
+      tags.properties.className = ['guide-areas']
+      tags.children = elements(tags, 'a')
+    }
+    let index = 0
+    let inside = false
+    for (const item of root.children) {
+      if (item.tagName === 'h2') {
+        inside = areas.has(text(item))
+        if (inside) item.properties['data-section'] = String(++index).padStart(2, '0')
+      }
+      if (inside && item.tagName === 'ul') {
+        item.properties.className = ['guide-topic']
+        for (const li of elements(item, 'li')) {
+          if (li.children[0]?.tagName !== 'strong') throw new Error('Invalid guide row')
+          const links = li.children.splice(1)
+          if (links[0]?.type === 'text') links[0].value = links[0].value.trimStart()
+          li.children.push({ type: 'element', tagName: 'span', properties: {}, children: links })
+        }
+      }
+    }
+    if (!tags || index !== areas.size) throw new Error('Missing guide navigation')
     for (const table of elements(root, 'table')) {
       const row = elements(elements(table, 'thead')[0], 'tr')[0]
       const headings = elements(row, 'th').map((cell) => text(cell).trim())
@@ -491,11 +521,11 @@ h3{font-size:18px;margin:28px 0 6px}
 p,ul,ol,blockquote,pre{margin:12px 0}
 ul,ol{padding-left:1.5em}
 li{padding-left:4px;margin-bottom:9px}
-main>ul:first-of-type{padding:9px 16px;list-style:none;background:#f4f3e8;border-radius:12px}
-main>ul:first-of-type li{margin:0;padding:8px 0;line-height:1.9}
-main>ul:first-of-type li+li{border-top:1px solid #e3ddca}
-main>ul:first-of-type strong{display:inline-block;min-width:5em}
-main>ul:first-of-type a{display:inline-block}
+main>.guide-topic{padding:9px 16px;list-style:none;background:#f4f3e8;border-radius:12px}
+main>.guide-topic li{margin:0;padding:8px 0;line-height:1.9}
+main>.guide-topic li+li{border-top:1px solid #e3ddca}
+main>.guide-topic strong{display:inline-block;min-width:5em}
+main>.guide-topic a{display:inline-block}
 a:focus-visible{outline:2px solid #97502b;outline-offset:3px}
 h2:target{border-color:#267268}
 li::marker,h3{color:#8f4826;font-weight:650}
@@ -512,7 +542,7 @@ table:not(:has(img)) th:first-child:nth-last-child(2){width:30%}
 footer{font-size:14px}
 @media(max-width:620px){body{font-size:15px}header,footer{padding:17px 4px}header span{font-size:11px}main{padding:20px 15px}th,td{font-size:14px;padding:6px}td:has(img){padding:2px}h2{font-size:21px;margin-top:24px;padding-top:19px}}
 @media screen and (max-width:620px){
-  main>ul:first-of-type strong{display:block}
+  main>.guide-topic strong{display:block}
   :is(.guide-start,table:has(img)) thead{display:block;height:1px;overflow:hidden;clip-path:inset(50%)}
   :is(.guide-start,table:has(img)),:is(.guide-start,table:has(img)) :is(tbody,tr,td){display:block}
   .guide-start tbody tr{margin:12px 0;border:1px solid #ddd5c1;border-radius:12px;background:#fffcf3}
@@ -556,8 +586,8 @@ h1{font-weight:740}
  a,.guide-links a{color:#a7dfc7}
  header a{color:#132a24;background:#b7e7d0}
  .guide-links a span,li::marker,h3{color:#efb486}
- .guide-links a:hover,.guide-links a:focus-visible,main>ul:first-of-type,th,pre,code{background:#243b35}
- .guide-links small,main>ul:first-of-type li+li,h2,td,th,img{border-color:#43534a}
+ .guide-links a:hover,.guide-links a:focus-visible,main>.guide-topic,th,pre,code{background:#243b35}
+ .guide-links small,main>.guide-topic li+li,h2,td,th,img{border-color:#43534a}
  h2:target{border-color:#a4dfca;color:#a4dfca}
  blockquote{background:#342d23;border-left-color:#dfae7c}
  a:focus-visible{outline-color:#efb486}
@@ -567,6 +597,29 @@ h1{font-weight:740}
  .guide-start td:first-child{color:#c8ecd8;background:#243b35}
  .guide-start td+td::before,table:has(img) td[data-guide-label]::before{color:#efb486}
 }
+.guide-areas{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-block:18px 24px;font-size:0}
+.guide-areas a{display:flex;align-items:center;justify-content:center;min-height:46px;padding:5px 8px;font-size:15px;font-weight:650;letter-spacing:.04em;text-decoration:none;border:1px solid #b8c7b8;background:#ebf0e4;border-radius:11px}
+.guide-areas a:hover,.guide-areas a:focus-visible{background:#d9e9d9}
+.guide-topic{font-size:15px}
+main>.guide-topic li{display:grid;grid-template-columns:7em minmax(0,1fr);padding-block:12px;line-height:2.05}
+main>.guide-topic strong{color:#754322}
+main>.guide-topic li a{display:inline}
+h2[data-section]{display:flex;align-items:center;gap:12px}
+h2[data-section]::before{content:attr(data-section);display:inline-grid;place-items:center;font:600 14px/1 ui-monospace,monospace;color:#fcf9ed;background:#216658;width:35px;height:35px;border-radius:50%}
+@media screen and (max-width:620px){
+  .guide-areas{grid-template-columns:1fr 1fr}
+  main>.guide-topic li{display:block;padding-block:13px}
+  main>.guide-topic strong{margin-bottom:2px}
+  main>.guide-topic li a{display:inline-block;max-width:100%}
+  h2[data-section]{gap:9px;font-size:20px}
+}
+@media screen and (prefers-color-scheme:dark){
+  .guide-areas a{background:#223c35;border-color:#4b665b}
+  .guide-areas a:hover,.guide-areas a:focus-visible{background:#2e5249}
+  main>.guide-topic strong{color:#f0bf88}
+  h2[data-section]::before{background:#a7dfc7;color:#17352c}
+}
+@media print{.guide-areas{display:none} main>.guide-topic li{display:block}}
 @media print{.guide-links{display:none}.guide-layout{display:block;width:100%}body{background:white}main{width:100%}}
 `
 const page = `<!doctype html>

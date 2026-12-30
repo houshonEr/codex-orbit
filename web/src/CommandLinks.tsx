@@ -204,7 +204,9 @@ export function CommandStrip() {
   const route = useContext(CommandContext)
   if (!route?.open || !route.board.projects.some((p) => p.id !== 'unassigned')) return null
   const { open, projects, board, local } = route
-  const pair = route.hub && homeControls(projects, board, () => open({ hubOnly: true }))
+  const pair =
+    route.hub &&
+    homeControls(projects, board, (list) => open({ hubOnly: true, list, project: list?.project }))
   if (pair) return pair
   const active = preferredProject(projects)
   const pick =
