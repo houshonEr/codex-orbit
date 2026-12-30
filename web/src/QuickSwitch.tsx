@@ -15,6 +15,7 @@ import { hubRows, Switch, useHub, type Row } from './ControlHub'
 import { exactTurn } from './CommandLinks'
 import { HubSync } from './HubSync'
 import { WatchBar, selectable as ready, useSwitchWatch } from './SwitchWatch'
+import { useHeldProgress } from './HeldProgress'
 import { PinButton, usePinned, type PinProps } from './HubPins'
 import { Preview, usePreview } from './HubPreview'
 import { usePreviewLocate } from './PreviewLocate'
@@ -26,6 +27,7 @@ import type { Status } from './controlState'
 import { Choice, Sheet } from './ControlParts'
 import { ProjectMark } from './ui'
 import { recentIndex, type Recent } from './recentTurns'
+import { turnHint, turnSearch } from './turnSearch'
 import './QuickSwitch.css'
 
 type Props = PinProps & {
@@ -36,7 +38,6 @@ type Props = PinProps & {
   open: (project: string, result?: Status, viewOnly?: boolean) => void
   close: () => void
 }
-const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 const caption = ({ project, task }: Row) => project.name + ' · 第 ' + task.number + ' 轮 · ' + task.title
 const filters = { all: '全部', running: '进行中', interrupted: '已中断' }
 const limit = 16
@@ -115,6 +116,7 @@ export function QuickSwitch(props: Props) {
       )
     : []
   const watch = useSwitchWatch(board, gate, candidates)
+  const heldProgress = useHeldProgress(board, gate, candidates, turnKey)
   if (review && data)
     return (
       <Switch
@@ -134,14 +136,14 @@ export function QuickSwitch(props: Props) {
         latestTask={exactTurn(board, review.task)}
       />
     )
-  const words = norm(query)
+  const match = turnSearch(query, 'switch')
   const inScope = (id: string) => !scope || (!unavailable && scope === id)
   const matches = candidates.filter(
     (r) =>
       inScope(r.project.id) &&
       (!only || saved.has(r)) &&
       (state === 'all' || state === r.turn.state) &&
-      norm(caption(r)).includes(words),
+      match(r),
   )
   // Pinned turns keep their manual order and their previous-turn delta. A
   // blocked pin must never inherit the actions of its former, ready row.
@@ -165,10 +167,7 @@ export function QuickSwitch(props: Props) {
       ? recent.keys.flatMap((key) => {
           if (!inScope(key.project)) return []
           const row = finishedTurn(key, data, projects.get(key.project), tasks.get(key.task), now)
-          return row &&
-            norm(row.project.name + ' · 第 ' + row.task.number + ' 轮 · ' + row.task.title).includes(words)
-            ? [row]
-            : []
+          return row && match(row) ? [row] : []
         })
       : []
   const visible = [...pinnedReady, ...latest, ...rest.slice(0, size)]
@@ -230,6 +229,7 @@ export function QuickSwitch(props: Props) {
         {pin(row)}
       </div>
       <b>{row.task.title}</b>
+      {heldProgress(row)}
       <p>{switchReason(row.member.reason)}</p>
       {watch.button(row)}
     </div>
@@ -356,8 +356,10 @@ export function QuickSwitch(props: Props) {
                   type="text"
                   inputMode="search"
                   aria-label="搜索可接管任务"
+                  aria-description={turnHint}
+                  title={turnHint}
                   autoComplete="off"
-                  placeholder="搜索项目、任务或轮次"
+                  placeholder="多词用空格分隔"
                   value={query}
                   onChange={(e) => {
                     search(e.target.value)

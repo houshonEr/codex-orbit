@@ -51,6 +51,7 @@ import { HubSync, hubDeadline, useHubEvents, type SyncPhase } from './HubSync'
 import { exactTurn } from './CommandLinks'
 import type { HomeList, TurnTarget } from './controlState'
 import { homeProjectLabels } from './HomeControls'
+import { turnHint, turnSearch } from './turnSearch'
 
 type Turn = {
   task: string
@@ -388,7 +389,6 @@ export function useHub({
 }
 type Gate = ReturnType<typeof useHub>
 export type HubGate = Gate
-const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 function matches(turn: Turn, state: HubFilter['state']) {
   return state === 'all' || (state === 'approval' ? turn.approval : turn.state === state)
 }
@@ -603,14 +603,10 @@ export function ControlHub(props: Props) {
       />
     )
   const all = fresh && data ? hubRows(data, byId, tasks, gate.epoch) : []
-  const words = normalize(filter.query)
+  const match = turnSearch(filter.query, 'hub')
   const pinned = saved.rows(all)
   const found = (saved.only ? pinned : all).filter(
-    ({ project, task }) =>
-      (!filter.project || filter.project === project.id) &&
-      normalize(
-        [project.name, task.title, task.step, task.brief?.focus, '第' + task.number + '轮'].join(' '),
-      ).includes(words),
+    (row) => (!filter.project || filter.project === row.project.id) && match(row),
   )
   const rows = layout.arrange(
     found
@@ -815,8 +811,10 @@ export function ControlHub(props: Props) {
                     ref={search}
                     type="search"
                     aria-label="搜索全项目任务"
+                    aria-description={turnHint}
+                    title={turnHint}
                     value={filter.query}
-                    placeholder="搜索项目、任务或轮次"
+                    placeholder="多词用空格分隔"
                     onKeyDown={move}
                     onChange={(e) => update({ query: e.target.value })}
                   />
