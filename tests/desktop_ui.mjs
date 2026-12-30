@@ -14,6 +14,9 @@ async function check(page, label, scope = page) {
         '.wq-page,.wq-metrics,.wq-list,.wq-project,.wq-active,.wq-head,.wq-row,.wq-actions,.wq-summary,.wq-filter',
       ),
       ...document.querySelectorAll(
+        '.fc-hero,.fc-grid,.fc-nav,.fc-identity,.fc-plan,.fc-checked,.dt-card,.dt-card .ct-pending',
+      ),
+      ...document.querySelectorAll(
         '.kp-banner,.kp-copy,.kp-head,.kp-actions,.kp-note,.hp-shelf,.hp-head,.hp-toggle,.hp-list,.hp-cell,.hp-project,.hp-bottom,.hp-open,.hp-pin,.hp-actions',
       ),
       ...document.querySelectorAll(
@@ -27,7 +30,7 @@ async function check(page, label, scope = page) {
       .map((el) => [el.className, el.clientWidth, el.scrollWidth]),
   )
   assert.deepEqual(overflow, [])
-  if (label && /(?:240|250|260|270|280)$/.test(label)) {
+  if (label && /(?:240|250|260|270|280|300)$/.test(label)) {
     const version = label.slice(-3)
     if (['1', label].includes(process.env['ORBIT_' + version + '_SHOTS'])) {
       const dir = '.local/v' + version
@@ -434,7 +437,10 @@ await fixture(async ({ pc, phone, call }) => {
       })
     })
     if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
-    else await page.locator('.mobile-nav .command-nav').click()
+    else {
+      await page.locator('button.stretch').filter({ hasText: source.title }).first().click()
+      await button(page, '电脑任务 · 查看控制方式').click()
+    }
     const select = page.getByLabel('切换控制项目')
     if ((await select.inputValue()) !== project) await select.selectOption(project)
     await page.locator('.ct-locked,.ct-grid').first().waitFor()
@@ -452,6 +458,7 @@ await fixture(async ({ pc, phone, call }) => {
   await button(permission, '核对权限').click()
   await button(permission, '确认授权').click()
   await permission.waitFor({ state: 'detached' })
+  await button(sheet(mobile, '原客户端任务'), '返回').click()
   await mobile.locator('.lv-row[data-source=independent]').first().click()
   const outside = sheet(mobile, '原客户端任务')
   assert.equal(await button(outside, '连接桌面任务').count(), 0)
@@ -4075,5 +4082,255 @@ await fixture(async ({ pc, phone, call }) => {
   assert.deepEqual(writes, [])
   console.log(
     '✓ work overview, temporary-only scope, ordered queue, inbox and manual controls, refresh, offline and expiry',
+  )
+}, 'control')
+
+// Synthetic current task. No real desktop or window service is accessed.
+await fixture(async ({ pc, phone, call }) => {
+  const mobile = await phone()
+  const board = await call('board')
+  const [sky, sea] = ['星图工作室', '潮汐观测站'].map(
+    (name) => board.projects.find((p) => p.name === name).id,
+  )
+  const baseline = await call('control/status', { project: sky })
+  const task = board.tasks.find((t) => t.project === sky && t.state === 'running')
+  const hours = 3600000
+  const now = Date.now()
+  const until = now + hours * 8
+  const temporaryUntil = now + hours * 2
+  const rights = ['execute', 'interrupt', 'approve']
+  const standby = {
+    ...task,
+    id: 'sample-standby',
+    number: 4,
+    thread: 'sample-standby',
+    title: '统一星图图例与天区标注',
+  }
+  const writes = []
+  let state = 'ready',
+    phase = 'ready',
+    condition = 'locked',
+    note = '',
+    capabilities = ['steer', 'suspend'],
+    revision = 1,
+    approval,
+    receipt
+  const clock = () => ({ temporaryProject: sea, temporaryUntil, serverTime: Date.now() })
+  function status(local) {
+    return {
+      ...baseline,
+      ...clock(),
+      local,
+      rights,
+      enabled: true,
+      resumed: true,
+      parked: false,
+      until,
+      project: sky,
+      channel: 'sample-focus',
+      rev: 'focus-' + revision,
+      devices: [],
+      device: '',
+      jobs: [],
+      log: [],
+      trust: { project: sky, id: 'sample-durable', device: '', rights, until: now + hours * 24 * 30 },
+      auto: null,
+      pick: {
+        phase,
+        target: task.id,
+        fromTask: task.id,
+        fromProject: sky,
+        ticket: local ? '' : 'same-project',
+        tasks: local ? [] : [standby.id],
+      },
+      desktop: {
+        state,
+        condition,
+        task: task.id,
+        token: 'sample-window',
+        mobile: true,
+        supported: true,
+        selectable: true,
+        lockAccess: true,
+        lockReady: state === 'ready' || state === 'paused',
+        capabilities,
+        note,
+        approval,
+        receipt,
+      },
+    }
+  }
+  async function start(page, local) {
+    await page.route('**/api/board*', (route) =>
+      route.fulfill({ json: { ...board, tasks: [standby, ...board.tasks] } }),
+    )
+    await page.route('**/api/control/**', (route) => {
+      const req = route.request()
+      const op = req.url().split('/api/control/')[1]
+      const send = (json) => route.fulfill({ json })
+      if (op === 'summary')
+        return send({
+          hub: true,
+          inbox: { approve: Number(!!approval), answer: 0, join: 0 },
+          projects: [sky, sea].map((project) => ({
+            project,
+            hub: true,
+            enabled: true,
+            parked: project === sea,
+            temporaryUntil: project === sea ? temporaryUntil : 0,
+            trusted: project === sky,
+            desktop: project === sky,
+            waiting: 0,
+            running: 1,
+            queued: project === sea ? 2 : 0,
+            activeThread: project === sky ? task.thread : '',
+            canExecute: project === sea,
+            rev: 'work-' + revision,
+          })),
+        })
+      if (op === 'hub')
+        return send({
+          ...clock(),
+          local,
+          activeProject: sky,
+          activeTask: task.id,
+          inbox: [],
+          devices: [],
+          free: 10,
+          setup: '',
+          projects: [
+            {
+              project: sky,
+              rights,
+              mode: 'active',
+              until,
+              reason: '',
+              tasks: [{ task: task.id, current: true, state: 'running', approval: false, selectable: false }],
+              ticket: '',
+            },
+            {
+              project: sea,
+              rights,
+              mode: 'temporary',
+              until: temporaryUntil,
+              reason: '此项目仍有控制任务或队列。',
+              tasks: [],
+              ticket: '',
+            },
+          ],
+        })
+      if (op === 'status') return send(status(local))
+      writes.push(op)
+      return route.abort()
+    })
+    await page.reload()
+    if (local) await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
+    else {
+      await page.locator('.mobile-nav .command-nav').click()
+      await page.locator('.hb-current').click()
+    }
+    await page.locator('.fc-grid .dt-card').waitFor()
+    await page
+      .locator('.kp-status')
+      .filter({ hasText: /执行中 1 · 排队 2/ })
+      .waitFor()
+  }
+  const top = (page) => page.evaluate(() => window.scrollTo(0, 0))
+  const action = async (page, name) => {
+    const target = button(page.locator('.dt-card'), name)
+    await target.waitFor()
+    await top(page)
+    await page.evaluate(() => document.fonts.ready)
+    assert(
+      await target.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        const bottom = document.querySelector('.mobile-nav')?.getBoundingClientRect().top || innerHeight
+        return rect.height >= 40 && rect.top > 0 && rect.bottom <= Math.min(bottom, innerHeight)
+      }),
+      name + ' should be fully visible above navigation at ' + page.viewportSize().width,
+    )
+  }
+  const refresh = async (next, ops, step = 'ready', why = '') => {
+    state = next
+    capabilities = ops
+    phase = step
+    note = why
+    revision++
+    await mobile.evaluate(() => window.dispatchEvent(new Event('online')))
+  }
+  await pc.setViewportSize({ width: 1440, height: 992 })
+  await mobile.setViewportSize({ width: 390, height: 978 })
+  await start(pc, true)
+  await start(mobile, false)
+  await action(pc, '追加指令')
+  await check(pc, 'focuswide300')
+  const card = mobile.locator('.dt-card')
+  await card.locator('.fc-identity').getByText('星图工作室').waitFor()
+  await card.getByText(task.title, { exact: true }).waitFor()
+  await card.getByText('第 ' + task.number + ' 轮', { exact: true }).waitFor()
+  await mobile.locator('.pk-switch').getByText('接管就绪').waitFor()
+  assert.equal(await mobile.locator('.pk-steps').count(), 0)
+  await button(mobile, '跨项目切换').waitFor()
+  await button(mobile, '切换本项目任务').waitFor()
+  await action(mobile, '追加指令')
+  await check(mobile, 'focusphone300')
+  for (const [width, height] of [
+    [320, 680],
+    [360, 800],
+    [390, 844],
+    [430, 932],
+    [768, 990],
+    [1024, 840],
+  ]) {
+    await mobile.setViewportSize({ width, height })
+    await action(mobile, '追加指令')
+    await action(mobile, '暂停任务')
+    await check(mobile)
+  }
+  await mobile.setViewportSize({ width: 320, height: 680 })
+  await button(card, '追加指令').press('Enter')
+  await sheet(mobile, '追加指令').waitFor()
+  await mobile.keyboard.press('Escape')
+  await mobile.locator('.theme-btn').click()
+  approval = { id: 'review-preview', detail: '保存星图预览和图例说明' }
+  await refresh('ready', ['approve'])
+  await card.getByText('等待审批').waitFor()
+  await action(mobile, '核对并批准')
+  await action(mobile, '拒绝本次')
+  await check(mobile)
+  await mobile.setViewportSize({ width: 390, height: 920 })
+  await mobile.mouse.move(1, 1)
+  await top(mobile)
+  await check(mobile, 'focusapprove300')
+  await button(card, '核对并批准').click()
+  await mobile.getByRole('dialog').getByText(approval.detail).waitFor()
+  assert.deepEqual(writes, [])
+  await mobile.keyboard.press('Escape')
+  approval = undefined
+  await refresh('paused', ['recover'])
+  await action(mobile, '恢复任务')
+  await card.getByText(/同一对话开启下一轮/).waitFor()
+  await check(mobile, 'focuspaused300')
+  await mobile.locator('.theme-btn').click()
+  await refresh('checking', [], 'locate')
+  await mobile.getByText('正在定位原对话').waitFor()
+  assert.equal(await card.count(), 0)
+  await mobile.mouse.move(1, 1)
+  await top(mobile)
+  await check(mobile, 'focuscheck300')
+  await refresh('blocked', [], 'manual', '电脑窗口仍有未发送的草稿。请在电脑保存草稿后再试。')
+  await card.getByText(/未发送的草稿/).waitFor()
+  await mobile.getByText('需要手动核对').waitFor()
+  await top(mobile)
+  await check(mobile, 'focusblocked300')
+  assert.equal(await button(mobile, '追加指令').count(), 0)
+  receipt = { state: 'pending', text: '正在核对送达状态，请勿重复提交。', created: Date.now() }
+  await refresh('sending', [])
+  await card.getByText('正在提交').waitFor()
+  await card.getByText(/请勿重复提交/).waitFor()
+  assert.equal(await mobile.getByText('接管就绪').count(), 0)
+  assert.deepEqual(writes, [])
+  console.log(
+    '✓ current project, visible first-screen controls at 320 px, approval, paused, blocked, pending and manual switching',
   )
 }, 'control')

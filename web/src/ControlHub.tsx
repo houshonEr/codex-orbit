@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   Eye,
@@ -39,6 +40,7 @@ import { Readiness, type ReadinessReport } from './Readiness'
 import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubPins'
 import { TemporaryBanner, TemporaryNote, temporaryMember } from './TemporaryControl'
 import { HubWork, WorkSummary, workGroups, type Work } from './HubWork'
+import { HubStart } from './HubStart'
 
 type Turn = {
   task: string
@@ -145,10 +147,22 @@ export function useHub({
       const result = await api<Hub>('control/hub', {}, AbortSignal.timeout(12000))
       if (id !== serial.current || !visible()) return
       if (result.local !== local) throw new Error()
-      current.current = result
-      set(result)
-      mark(true)
-      unavailable(false)
+      // The board may contain projects this phone can only view. Its control
+      // menu, quick switcher and setup guide use only the scoped hub reply.
+      if (!local)
+        result.projects = result.projects.filter(
+          (m) =>
+            ['temporary', 'active', 'trusted'].includes(m.mode) &&
+            (!result.serverTime || m.until > result.serverTime),
+        )
+      // Publish the snapshot and its buttons in the same turn. Otherwise a
+      // click between a poll and React’s commit can fail the identity check.
+      flushSync(() => {
+        current.current = result
+        set(result)
+        mark(true)
+        unavailable(false)
+      })
     } catch {
       if (id === serial.current) {
         epoch.current++
@@ -378,7 +392,7 @@ export function ControlHub(props: Props) {
       />
     )
   const tasks = new Map(board.tasks.map((t) => [t.id, t]))
-  const members = (data?.projects ?? []).filter((m) => byId.has(m.project))
+  const members = fresh ? (data?.projects ?? []).filter((m) => byId.has(m.project)) : []
   const temporary = data && temporaryMember(data)
   const temporaryProject = temporary && byId.get(temporary.project)
   const retained = !!temporary && data?.activeProject !== temporary.project
@@ -406,9 +420,6 @@ export function ControlHub(props: Props) {
         inbox={props.showInbox}
       />
     )
-  const ordinary = (id: string) => {
-    if (gate.current()) open(id, undefined, retained && id === temporary?.project)
-  }
   if (checking && data?.readiness)
     return (
       <Readiness
@@ -430,7 +441,7 @@ export function ControlHub(props: Props) {
         }}
       />
     )
-  const all = data ? hubRows(data, byId, tasks, gate.epoch) : []
+  const all = fresh && data ? hubRows(data, byId, tasks, gate.epoch) : []
   const words = normalize(filter.query)
   const pinned = saved.rows(all)
   const found = (saved.only ? pinned : all).filter(
@@ -449,6 +460,18 @@ export function ControlHub(props: Props) {
         b.task.updated - a.task.updated,
     )
   const active = all.find((r) => r.turn.current)
+  const showGuide =
+    !all.length ||
+    (local && !!rows.length && members.every((m) => m.mode === 'available' || m.mode === 'blocked'))
+  const ordinary = (id: string) => {
+    if (gate.current() && members.some((m) => m.project === id))
+      open(id, undefined, showGuide || (retained && id === temporary?.project))
+  }
+  const configure = () => {
+    if (!local || !gate.current()) return
+    clear()
+    setup(true)
+  }
   const currentShortcut =
     active && !saved.collapsed && pinned.includes(active) && !rowAction(active, local).action
   function chooseRow(row: Row, fromPin = false) {
@@ -495,7 +518,13 @@ export function ControlHub(props: Props) {
           </span>
           <h1>全项目任务台</h1>
           <span className="ct-note">
-            {members.length} 个项目 · {all.length} 个任务
+            {!fresh
+              ? gate.offline
+                ? '等待重新连接'
+                : '正在核对项目'
+              : !local && !members.length
+                ? '手机查看已连接'
+                : members.length + ' 个项目 · ' + all.length + ' 个任务'}
           </span>
         </div>
         <OrbitPlate />
@@ -545,21 +574,14 @@ export function ControlHub(props: Props) {
             <RotateCw size={17} />
           </button>
           {local && (
-            <button
-              className="primary"
-              disabled={!fresh || busy}
-              onClick={() => {
-                clear()
-                setup(true)
-              }}
-            >
+            <button className="primary" disabled={!fresh || busy} onClick={configure}>
               <ShieldCheck size={16} />
               批量信任项目
             </button>
           )}
         </div>
       </header>
-      {!review && !batch && error && (
+      {!review && !batch && error && !gate.offline && (
         <p className="ct-alert" role="alert">
           <CircleAlert size={16} />
           {error}
@@ -585,9 +607,21 @@ export function ControlHub(props: Props) {
         />
       )}
       <PinShelf saved={saved} rows={pinned} choose={chooseRow} local={local} />
-      {!local && data && <PhoneTrust data={data} projects={byId} />}
-      <div className="hb-grid">
+      {!local && fresh && data && <PhoneTrust data={data} projects={byId} />}
+      <div className="hb-grid" data-alone={!members.length}>
         <section className="hb-main ct-stack" aria-label="跨项目任务">
+          {(gate.offline || (fresh && showGuide)) && (
+            <HubStart
+              local={local}
+              members={members}
+              data={data}
+              busy={busy}
+              offline={gate.offline}
+              read={read}
+              configure={configure}
+              control={ordinary}
+            />
+          )}
           {active && !currentShortcut && (
             <button
               className="hb-current"
@@ -603,192 +637,198 @@ export function ControlHub(props: Props) {
               <ArrowRight size={14} />
             </button>
           )}
-          <div className="hb-tools">
-            <div className="pk-search">
-              <Search size={16} />
-              <input
-                ref={search}
-                type="search"
-                aria-label="搜索全项目任务"
-                value={filter.query}
-                placeholder="搜索项目、任务或轮次"
-                onKeyDown={move}
-                onChange={(e) => update({ query: e.target.value })}
-              />
-              {filter.query && (
-                <button
-                  className="icon-btn"
-                  aria-label="清空搜索"
-                  onClick={() => {
-                    update({ query: '' })
-                    search.current?.focus()
-                  }}
+          {!!all.length && (
+            <>
+              <div className="hb-tools">
+                <div className="pk-search">
+                  <Search size={16} />
+                  <input
+                    ref={search}
+                    type="search"
+                    aria-label="搜索全项目任务"
+                    value={filter.query}
+                    placeholder="搜索项目、任务或轮次"
+                    onKeyDown={move}
+                    onChange={(e) => update({ query: e.target.value })}
+                  />
+                  {filter.query && (
+                    <button
+                      className="icon-btn"
+                      aria-label="清空搜索"
+                      onClick={() => {
+                        update({ query: '' })
+                        search.current?.focus()
+                      }}
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+                <Choice
+                  title="筛选任务项目"
+                  selected={filter.project}
+                  select={(id) => update({ project: id })}
                 >
-                  <X size={15} />
-                </button>
+                  <option value="">全部项目</option>
+                  {members.map((m) => (
+                    <option key={m.project} value={m.project}>
+                      {byId.get(m.project)?.name}
+                    </option>
+                  ))}
+                </Choice>
+              </div>
+              <div className="hb-tabs" role="group" aria-label="筛选任务状态">
+                {(Object.keys(tabs) as HubFilter['state'][]).map((state) => (
+                  <button
+                    key={state}
+                    aria-label={tabs[state]}
+                    aria-pressed={filter.state === state}
+                    onClick={() => update({ state })}
+                  >
+                    {tabs[state]}
+                    <small>{found.filter((row) => matches(row.turn, state)).length}</small>
+                  </button>
+                ))}
+              </div>
+              <div className="hb-tasks" ref={grid} onKeyDown={move}>
+                {rows.map((row) => {
+                  const { task, turn, project } = row
+                  const interrupted = turn.state === 'interrupted'
+                  const { action, label } = rowAction(row, local)
+                  const progress = task.brief
+                  return (
+                    <article
+                      key={task.id}
+                      className="ct-panel hb-card"
+                      data-pinned={saved.has(row)}
+                      data-tone={turn.approval ? 'ask' : interrupted ? 'wait' : 'run'}
+                    >
+                      <div className="ct-between">
+                        <span className="hb-project">
+                          <ProjectMark project={project} />
+                          {project.name}
+                        </span>
+                        <span className="hb-state">
+                          {turn.approval ? '待审批' : interrupted ? '已中断' : '进行中'}
+                        </span>
+                      </div>
+                      <h2>
+                        <button
+                          className="pv-trigger"
+                          type="button"
+                          aria-label={
+                            '任务速览 · ' + project.name + ' · 第 ' + task.number + ' 轮 · ' + task.title
+                          }
+                          disabled={
+                            busy ||
+                            !fresh ||
+                            row.task.state !== turn.state ||
+                            (!local && !['trusted', 'temporary', 'active'].includes(row.member.mode))
+                          }
+                          onClick={() => {
+                            if (gate.current()) preview.show(rows, row)
+                          }}
+                        >
+                          <span>{task.title}</span>
+                          <small>
+                            <Eye size={15} />
+                            速览
+                          </small>
+                        </button>
+                      </h2>
+                      <p className="ct-note">{task.step || progress?.focus || task.summary}</p>
+                      {progress && progress.total > 0 && (
+                        <progress value={progress.completed} max={progress.total} aria-label="本轮进度" />
+                      )}
+                      <div className="ct-between hb-foot">
+                        <span className="ct-meta">
+                          <Clock3 size={13} />第 {task.number} 轮 · {when(task.updated)}
+                        </span>
+                        <PinButton row={row} saved={saved} />
+                        <button
+                          className={'hb-entry ' + (action ? 'primary' : 'secondary')}
+                          disabled={busy || !fresh}
+                          aria-label={label + ' · ' + task.title}
+                          onClick={() => chooseRow(row)}
+                        >
+                          {label}
+                          <ArrowRight size={14} />
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+              {!rows.length && (
+                <section className="ct-panel hb-empty">
+                  <Layers3 size={28} />
+                  <h2>暂无匹配任务</h2>
+                  <p className="ct-note">调整项目或任务状态，或清空搜索。</p>
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      saved.showAll()
+                      change({ state: 'all', project: '', query: '' })
+                    }}
+                  >
+                    重置筛选
+                  </button>
+                </section>
               )}
-            </div>
-            <Choice title="筛选任务项目" selected={filter.project} select={(id) => update({ project: id })}>
-              <option value="">全部项目</option>
+            </>
+          )}
+        </section>
+        {!!members.length && (
+          <aside className="ct-panel hb-rail">
+            <h2>
+              <MonitorSmartphone size={18} />
+              单项目控制
+            </h2>
+            <Choice
+              title="切换控制项目"
+              locked={busy || !fresh}
+              selected=""
+              select={(id) => {
+                if (id) ordinary(id)
+              }}
+            >
+              <option value="">选择项目进入控制页</option>
               {members.map((m) => (
                 <option key={m.project} value={m.project}>
                   {byId.get(m.project)?.name}
                 </option>
               ))}
             </Choice>
-          </div>
-          <div className="hb-tabs" role="group" aria-label="筛选任务状态">
-            {(Object.keys(tabs) as HubFilter['state'][]).map((state) => (
-              <button
-                key={state}
-                aria-label={tabs[state]}
-                aria-pressed={filter.state === state}
-                onClick={() => update({ state })}
-              >
-                {tabs[state]}
-                <small>{found.filter((row) => matches(row.turn, state)).length}</small>
-              </button>
-            ))}
-          </div>
-          <div className="hb-tasks" ref={grid} onKeyDown={move}>
-            {rows.map((row) => {
-              const { task, turn, project } = row
-              const interrupted = turn.state === 'interrupted'
-              const { action, label } = rowAction(row, local)
-              const progress = task.brief
+            {members.map((m) => {
+              const p = byId.get(m.project)!
               return (
-                <article
-                  key={task.id}
-                  className="ct-panel hb-card"
-                  data-pinned={saved.has(row)}
-                  data-tone={turn.approval ? 'ask' : interrupted ? 'wait' : 'run'}
+                <button
+                  key={p.id}
+                  className="hb-member"
+                  disabled={busy || !fresh}
+                  onClick={() => ordinary(p.id)}
                 >
-                  <div className="ct-between">
-                    <span className="hb-project">
-                      <ProjectMark project={project} />
-                      {project.name}
-                    </span>
-                    <span className="hb-state">
-                      {turn.approval ? '待审批' : interrupted ? '已中断' : '进行中'}
-                    </span>
-                  </div>
-                  <h2>
-                    <button
-                      className="pv-trigger"
-                      type="button"
-                      aria-label={
-                        '任务速览 · ' + project.name + ' · 第 ' + task.number + ' 轮 · ' + task.title
-                      }
-                      disabled={
-                        busy ||
-                        !fresh ||
-                        row.task.state !== turn.state ||
-                        (!local && !['trusted', 'temporary', 'active'].includes(row.member.mode))
-                      }
-                      onClick={() => {
-                        if (gate.current()) preview.show(rows, row)
-                      }}
-                    >
-                      <span>{task.title}</span>
-                      <small>
-                        <Eye size={15} />
-                        速览
-                      </small>
-                    </button>
-                  </h2>
-                  <p className="ct-note">{task.step || progress?.focus || task.summary}</p>
-                  {progress && progress.total > 0 && (
-                    <progress value={progress.completed} max={progress.total} aria-label="本轮进度" />
-                  )}
-                  <div className="ct-between hb-foot">
-                    <span className="ct-meta">
-                      <Clock3 size={13} />第 {task.number} 轮 · {when(task.updated)}
-                    </span>
-                    <PinButton row={row} saved={saved} />
-                    <button
-                      className={'hb-entry ' + (action ? 'primary' : 'secondary')}
-                      disabled={busy || !fresh}
-                      aria-label={label + ' · ' + task.title}
-                      onClick={() => chooseRow(row)}
-                    >
-                      {label}
-                      <ArrowRight size={14} />
-                    </button>
-                  </div>
-                </article>
+                  <ProjectMark project={p} />
+                  <span>
+                    <b>{p.name}</b>
+                    <small>
+                      {m.reason || (m.until ? '到期 · ' + fullDate(m.until) : m.tasks.length + ' 个任务')}
+                    </small>
+                  </span>
+                  <small>{retained && temporary?.project === m.project ? '临时保留' : modes[m.mode]}</small>
+                </button>
               )
             })}
-          </div>
-          {data && !rows.length && (
-            <section className="ct-panel hb-empty">
-              <Layers3 size={28} />
-              <h2>暂无匹配任务</h2>
-              <p className="ct-note">
-                {all.length
-                  ? '调整项目或任务状态，或清空搜索。'
-                  : '在电脑 Codex 中打开项目并开始任务，稍后在这里查看。'}
-              </p>
-              {!!all.length && (
-                <button
-                  className="secondary"
-                  onClick={() => {
-                    saved.showAll()
-                    change({ state: 'all', project: '', query: '' })
-                  }}
-                >
-                  重置筛选
-                </button>
-              )}
-            </section>
-          )}
-        </section>
-        <aside className="ct-panel hb-rail">
-          <h2>
-            <MonitorSmartphone size={18} />
-            单项目控制
-          </h2>
-          <Choice
-            title="切换控制项目"
-            locked={busy || !fresh}
-            selected=""
-            select={(id) => {
-              if (id) ordinary(id)
-            }}
-          >
-            <option value="">选择项目进入控制页</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Choice>
-          {members.map((m) => {
-            const p = byId.get(m.project)!
-            return (
-              <button
-                key={p.id}
-                className="hb-member"
-                disabled={busy || !fresh}
-                onClick={() => ordinary(p.id)}
-              >
-                <ProjectMark project={p} />
-                <span>
-                  <b>{p.name}</b>
-                  <small>
-                    {m.reason || (m.until ? '到期 · ' + fullDate(m.until) : m.tasks.length + ' 个任务')}
-                  </small>
-                </span>
-                <small>{retained && temporary?.project === m.project ? '临时保留' : modes[m.mode]}</small>
-              </button>
-            )
-          })}
-          <p className="ct-note">
-            <LockKeyhole size={14} />
-            {local
-              ? '仅为已批准的手机添加项目信任。'
-              : '浏览不会自动接管任务。进入单项目控制页后，沿用该项目的自动接管设置。'}
-          </p>
-        </aside>
+            <p className="ct-note">
+              <LockKeyhole size={14} />
+              {local
+                ? '仅为已批准的手机添加项目信任。'
+                : !all.length
+                  ? '进入控制页后，请手动选择需要的操作。'
+                  : '浏览不会自动接管任务。进入单项目控制页后，沿用该项目的自动接管设置。'}
+            </p>
+          </aside>
+        )}
       </div>
       {preview.deck && (
         <Preview

@@ -1,0 +1,299 @@
+.ct-page .fc-hero {
+  margin-bottom: var(--ct-space);
+  padding-block: 14px;
+  min-height: 83px;
+}
+.fc-hero .ct-title h1 {
+  font-size: 29px;
+}
+.fc-hero .ct-live {
+  white-space: nowrap;
+}
+.fc-grid .ct-main {
+  gap: 14px;
+}
+.fc-grid .dt-card {
+  gap: 15px;
+  position: relative;
+  overflow: hidden;
+}
+.fc-grid .dt-card::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 3px;
+  background: var(--teal);
+}
+.fc-grid .dt-card[data-waiting='true']::before {
+  background: var(--orange);
+}
+.fc-grid .fc-identity h2 {
+  font-size: 14px;
+  min-width: 0;
+  color: var(--teal);
+  overflow-wrap: anywhere;
+}
+.fc-identity .ct-stage {
+  white-space: nowrap;
+  font-size: 13px;
+}
+.fc-grid .dt-card .dt-heading h3 {
+  font-size: clamp(19px, 2.5cqi, 24px);
+  line-height: 1.45;
+  color: var(--ink);
+  font-weight: 700;
+}
+.fc-grid .dt-card .dt-heading {
+  gap: 7px;
+}
+.fc-plan {
+  color: var(--teal);
+  font-weight: 650;
+}
+.fc-grid .dt-lock {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  border-radius: 10px;
+  padding: 11px 13px;
+  gap: 3px 8px;
+}
+.fc-grid .dt-lock > div {
+  display: contents;
+}
+.fc-grid .dt-lock svg {
+  border: 0;
+  padding: 0;
+  background: none;
+  align-self: center;
+}
+.fc-grid .dt-lock p {
+  grid-column: 2/-1;
+  grid-row: 2;
+}
+.fc-grid .dt-lock time {
+  grid-column: 3;
+  grid-row: 1;
+}
+.fc-grid .dt-card .dt-actions > button {
+  min-height: 43px;
+}
+.fc-grid .dt-card .ct-progress {
+  padding: 10px 13px;
+  font-size: 14px;
+}
+.fc-grid .dt-card .ct-progress p {
+  max-height: 7em;
+  overflow-wrap: anywhere;
+}
+.fc-grid .dt-card .dt-foot {
+  padding-top: 9px;
+}
+.fc-grid .pk-progress.fc-checked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 13px;
+  color: var(--teal);
+}
+.fc-grid .pk-switch[data-phase='ready'] {
+  padding: 11px 14px;
+  gap: 10px;
+}
+.fc-grid .pk-switch[data-phase='ready'][data-collapsed='true'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.fc-grid .pk-switch .fc-checked + .pk-head {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  flex-wrap: wrap;
+}
+.fc-grid .pk-switch .pk-head button.secondary {
+  font-size: 13px;
+  min-height: 40px;
+}
+.fc-grid .kp-banner[data-compact='true'] {
+  margin: 0;
+  padding: 13px 15px;
+  border-color: var(--line);
+  background: var(--card);
+}
+.fc-grid .kp-banner[data-compact='true'] .kp-head {
+  display: grid;
+  gap: 3px;
+}
+.fc-grid .kp-status {
+  margin-top: 3px;
+}
+.fc-grid .fc-nav .ct-toolbar {
+  padding: 0;
+  gap: 8px;
+}
+.fc-grid .fc-nav .ct-choice {
+  flex: 1 1 245px;
+}
+.fc-grid .fc-nav .ct-toolbar > .ct-line {
+  gap: 9px;
+  width: 100%;
+  justify-content: flex-start;
+}
+.fc-grid .fc-nav .ct-toolbar .icon-btn {
+  margin-left: auto;
+}
+@container command (max-width:740px) {
+  .ct-page .fc-hero {
+    padding: 12px 15px;
+    min-height: 72px;
+    margin-bottom: 12px;
+  }
+  .fc-hero .ct-title h1 {
+    font-size: 22px;
+  }
+  .fc-grid .ct-main {
+    gap: 11px;
+  }
+  .fc-grid .dt-card {
+    gap: 12px;
+  }
+  .fc-grid .dt-card .dt-heading h3 {
+    font-size: 18px;
+  }
+  .fc-grid .dt-card .ct-progress {
+    font-size: 13px;
+  }
+  .fc-grid .dt-card .ct-progress p {
+    max-height: 4.8em;
+  }
+  .fc-grid .dt-card .dt-lock {
+    font-size: 13px;
+    gap: 4px 6px;
+    padding: 9px 11px;
+  }
+  .fc-grid .dt-card .dt-lock p {
+    grid-column: 1/-1;
+    font-size: 12px;
+  }
+  .fc-grid .dt-card .dt-lock time {
+    font-size: 12px;
+  }
+  .fc-grid .dt-card .dt-lock svg {
+    width: 15px;
+  }
+  .fc-grid .dt-card .dt-actions > button {
+    min-height: 44px;
+  }
+  .fc-grid .dt-card .ct-pending {
+    gap: 10px;
+  }
+  .fc-grid .dt-card .ct-pending .dt-actions {
+    justify-content: flex-end;
+  }
+  .fc-grid .fc-nav .ct-choice {
+    flex-basis: 100%;
+  }
+  .fc-grid .kp-banner[data-compact='true'] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 7px;
+  }
+  .fc-grid .kp-banner[data-compact='true'] .kp-actions {
+    grid-template-columns: auto;
+  }
+  .fc-grid .kp-banner[data-compact='true'] button.secondary {
+    font-size: 12px;
+    padding-inline: 9px;
+  }
+  .fc-grid .kp-banner[data-compact='true'] .kp-head {
+    font-size: 13px;
+  }
+}
+@container command (max-width:470px) {
+  .fc-grid .dt-card .dt-heading h3 {
+    font-size: 17px;
+  }
+  .fc-grid .dt-card .ct-meta {
+    gap: 4px 9px;
+  }
+  .fc-grid .dt-card .fc-identity h2 {
+    font-size: 13px;
+  }
+  .fc-grid .dt-card .fc-identity .ct-stage {
+    font-size: 12px;
+    gap: 7px;
+  }
+  .fc-grid .dt-card .dt-actions {
+    gap: 7px;
+  }
+  .fc-grid .dt-card .dt-actions > button {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .fc-grid .dt-card .ct-pending .dt-actions > button {
+    flex: 1 1 auto;
+  }
+  .fc-grid .pk-switch .fc-checked + .pk-head {
+    width: 100%;
+  }
+  .fc-grid .pk-switch .fc-checked + .pk-head .ct-note {
+    font-size: 12px;
+  }
+  .fc-grid .kp-banner[data-compact='true'] {
+    padding: 12px;
+  }
+  .fc-grid .kp-banner[data-compact='true'] button svg {
+    display: none;
+  }
+  .fc-grid .kp-banner[data-compact='true'] .kp-head span {
+    font-size: 11.5px;
+  }
+}
+@container command (max-width:355px) {
+  .ct-page .fc-hero {
+    padding: 10px 12px;
+    gap: 5px;
+  }
+  .fc-hero .ct-title h1 {
+    font-size: 20px;
+  }
+  .fc-grid .dt-card {
+    padding: 13px;
+    gap: 10px;
+  }
+  .fc-grid .dt-card .dt-heading h3 {
+    font-size: 16px;
+  }
+  .fc-grid .dt-card .dt-lock {
+    padding: 8px;
+    font-size: 12.5px;
+  }
+  .fc-grid .dt-card .dt-lock p {
+    font-size: 12px;
+  }
+  .fc-grid .dt-card .dt-lock time {
+    font-size: 11.5px;
+  }
+  .fc-grid .dt-card .ct-pending {
+    padding: 10px;
+  }
+  .fc-grid .dt-card .dt-actions > button {
+    font-size: 12.5px;
+    padding-inline: 7px;
+    gap: 5px;
+  }
+  .fc-grid .kp-banner[data-compact='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fc-grid .pk-switch .fc-checked + .pk-head {
+    gap: 6px;
+  }
+  .fc-grid .pk-switch .fc-checked + .pk-head .ct-note svg {
+    display: none;
+  }
+  .fc-grid .pk-switch .fc-checked + .pk-head button.secondary {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+}

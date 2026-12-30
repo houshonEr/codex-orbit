@@ -61,6 +61,7 @@ import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ControlForm } from './ControlForm'
 import { CommandContext } from './CommandLinks'
 import './control.css'
+import './ControlFocus.css'
 import { LiveSheet, LiveTasks } from './LiveTasks'
 import { TerminalCard, MessagePermission, ResumePoint } from './LiveTools'
 import {
@@ -204,6 +205,18 @@ export default function Control(props: Props) {
   if (!project)
     return (
       <Empty title="暂无可控制的项目" text="请先在电脑 Codex 中打开项目，并在当前账号下完成首次同步。">
+        {route?.hub && (
+          <button
+            className="secondary hb-back"
+            onClick={() => {
+              showHub(true)
+              window.scrollTo(0, 0)
+            }}
+          >
+            <LayoutGrid size={16} />
+            全项目任务台
+          </button>
+        )}
         {projects.length > 0 && (
           <button className="secondary" onClick={() => open({ project: projects[0].id })}>
             查看其他项目
@@ -228,6 +241,11 @@ export default function Control(props: Props) {
         manual={manual}
         project={project}
         seed={seed}
+        inspected={
+          seed.inspect
+            ? () => open((current) => (current === seed ? { ...current, inspect: false } : current))
+            : undefined
+        }
         received={received}
         showInbox={showInbox}
         dashboard={
@@ -529,6 +547,7 @@ function InboxAction({
 }
 
 type Current = Props & {
+  inspected?: () => void
   recent: Recent
   switchTo: (id: string, result?: Status) => void
   manual: boolean
@@ -597,6 +616,7 @@ function Console({
   board,
   actions,
   seed,
+  inspected,
   local,
   choose,
   dashboard,
@@ -702,6 +722,11 @@ function Console({
     grant(true)
   }
   const permitted = local || enabled
+  // A task-detail link requests one inspection. Wait for access, then let
+  // LiveTasks own its open sheet. Reconnection must not reopen it.
+  useEffect(() => {
+    if (permitted && !limited) inspected?.()
+  }, [permitted, limited, inspected])
   const side = <AccessCard gate={gate} project={project} grant={manage} choose={choose} />
   const source = (job: Job) => (job.thread ? threads.find((t) => t.thread === job.thread) : undefined)
   const decisions = decision && (
@@ -715,9 +740,122 @@ function Console({
       close={() => ask(undefined)}
     />
   )
+  const focused = permitted && !status.parked && !!(desktop || routing)
+  const toolbar = (
+    <div className="ct-toolbar">
+      {route?.inbox !== undefined && <InboxEntry count={route.inbox} show={showInbox} busy={busy} />}
+      <ReceiptEntry gate={gate} />
+      {dashboard && (
+        <button className="secondary hb-back" disabled={busy} onClick={() => dashboard()}>
+          <LayoutGrid size={15} />
+          全项目任务台
+        </button>
+      )}
+      <Choice
+        title="切换控制项目"
+        selected={project.id}
+        select={choose}
+        locked={busy}
+        before={<ProjectMark project={project} />}
+      >
+        {candidates.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+            {(
+              p.id === project.id
+                ? status.parked
+                : route?.projects.some((entry) => entry.project === p.id && entry.parked)
+            )
+              ? ' · 临时控制已保留'
+              : project.id === p.id && status.auto?.paused
+                ? ' · 接管暂停'
+                : automatic.has(p.id)
+                  ? ' · 自动接管'
+                  : known.has(p.id)
+                    ? ' · 已信任'
+                    : ''}
+          </option>
+        ))}
+      </Choice>
+      {permitted && (
+        <div className="ct-line">
+          {enabled && !local && (
+            <span className="ct-meta">
+              <Clock3 size={14} />
+              {status.parked
+                ? '临时控制 · ' + when(status.until) + ' 到期'
+                : limited
+                  ? '本次接管至 ' + when(status.until)
+                  : Math.ceil((status.until - time) / 60000) + ' 分钟后到期'}
+            </span>
+          )}
+          {limited ? (
+            <span className="ct-meta">
+              <ShieldCheck size={15} />
+              仅桌面接管
+            </span>
+          ) : (
+            <>
+              <span className="ct-meta">
+                <ListOrdered size={15} />
+                {queue.length} 排队
+              </span>
+              <span className="ct-meta">
+                <History size={14} />
+                {history.length} 已结束
+              </span>
+            </>
+          )}
+          <button
+            className="icon-btn"
+            aria-label="同步控制状态"
+            title="同步控制状态"
+            disabled={busy}
+            onClick={gate.read}
+          >
+            <RotateCw size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+  const temporaryNotice = temporary &&
+    temporaryUntil > time &&
+    (status.parked || temporary.id !== project.id) && (
+      <TemporaryBanner
+        compact={focused}
+        project={temporary}
+        until={temporaryUntil}
+        state={status.parked ? 'parked' : enabled ? 'retained' : 'other'}
+        summary={
+          activity && (
+            <div className="kp-status" data-waiting={!!retained?.waiting}>
+              {activity}
+            </div>
+          )
+        }
+        busy={busy}
+        review={status.parked ? undefined : () => choose(temporary.id, false, true)}
+        locate={dashboard && (status.parked || !enabled) ? () => dashboard(project.id) : undefined}
+        canReturn={
+          !!(status.desktop?.selectable && status.desktop.lockAccess && status.rights.includes('execute'))
+        }
+      />
+    )
+  const automaticStatus = !status.parked &&
+    trusted &&
+    status.auto?.enabled &&
+    !status.pick?.phase &&
+    !canPick(gate) && (
+      <AutoProgress
+        gate={gate}
+        task={board.tasks.find((t) => t.project === project.id && t.id === status.auto?.task)}
+      />
+    )
+  const readyAuto = focused && status.auto?.state === 'ready' && !gate.autoFailure
   return (
     <>
-      <header className="ct-hero">
+      <header className={'ct-hero' + (focused ? ' fc-hero' : '')}>
         <div className="ct-title">
           <div>
             <span className="eyebrow">
@@ -766,102 +904,9 @@ function Console({
           close={() => quick(false)}
         />
       )}
-      <div className="ct-toolbar">
-        {route?.inbox !== undefined && <InboxEntry count={route.inbox} show={showInbox} busy={busy} />}
-        <ReceiptEntry gate={gate} />
-        {dashboard && (
-          <button className="secondary hb-back" disabled={busy} onClick={() => dashboard()}>
-            <LayoutGrid size={15} />
-            全项目任务台
-          </button>
-        )}
-        <Choice
-          title="切换控制项目"
-          selected={project.id}
-          select={choose}
-          locked={busy}
-          before={<ProjectMark project={project} />}
-        >
-          {candidates.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-              {(
-                p.id === project.id
-                  ? status.parked
-                  : route?.projects.some((entry) => entry.project === p.id && entry.parked)
-              )
-                ? ' · 临时控制已保留'
-                : project.id === p.id && status.auto?.paused
-                  ? ' · 接管暂停'
-                  : automatic.has(p.id)
-                    ? ' · 自动接管'
-                    : known.has(p.id)
-                      ? ' · 已信任'
-                      : ''}
-            </option>
-          ))}
-        </Choice>
-        {permitted && (
-          <div className="ct-line">
-            {enabled && !local && (
-              <span className="ct-meta">
-                <Clock3 size={14} />
-                {status.parked
-                  ? '临时控制 · ' + when(status.until) + ' 到期'
-                  : limited
-                    ? when(status.until) + ' 到期'
-                    : Math.ceil((status.until - time) / 60000) + ' 分钟后到期'}
-              </span>
-            )}
-            {limited ? (
-              <span className="ct-meta">
-                <ShieldCheck size={15} />
-                仅桌面接管
-              </span>
-            ) : (
-              <>
-                <span className="ct-meta">
-                  <ListOrdered size={15} />
-                  {queue.length} 排队
-                </span>
-                <span className="ct-meta">
-                  <History size={14} />
-                  {history.length} 已结束
-                </span>
-              </>
-            )}
-            <button
-              className="icon-btn"
-              aria-label="同步控制状态"
-              title="同步控制状态"
-              disabled={busy}
-              onClick={gate.read}
-            >
-              <RotateCw size={16} />
-            </button>
-          </div>
-        )}
-      </div>
-      {temporary && temporaryUntil > time && (status.parked || temporary.id !== project.id) && (
-        <TemporaryBanner
-          project={temporary}
-          until={temporaryUntil}
-          state={status.parked ? 'parked' : enabled ? 'retained' : 'other'}
-          summary={
-            activity && (
-              <div className="kp-status" data-waiting={!!retained?.waiting}>
-                {activity}
-              </div>
-            )
-          }
-          busy={busy}
-          review={status.parked ? undefined : () => choose(temporary.id, false, true)}
-          locate={dashboard && (status.parked || !enabled) ? () => dashboard(project.id) : undefined}
-          canReturn={
-            !!(status.desktop?.selectable && status.desktop.lockAccess && status.rights.includes('execute'))
-          }
-        />
-      )}
+
+      {!focused && toolbar}
+      {!focused && temporaryNotice}
       <Recheck gate={gate} project={project} />
       {!permitted && (canPick(gate) || status.pick?.phase) ? (
         <div className="ct-grid pk-grid">
@@ -931,15 +976,9 @@ function Console({
               </button>
             </div>
           )}
-          <div className="ct-grid">
+          <div className={'ct-grid' + (focused ? ' fc-grid' : '')}>
             <div className="ct-stack ct-main">
-              {!status.parked && trusted && status.auto?.enabled && !status.pick?.phase && !canPick(gate) && (
-                <AutoProgress
-                  gate={gate}
-                  task={board.tasks.find((t) => t.project === project.id && t.id === status.auto?.task)}
-                />
-              )}
-              {picker}
+              {!readyAuto && automaticStatus}
               {!status.parked && !routing && (desktop || !canPick(gate)) && (
                 <DesktopCard
                   gate={gate}
@@ -949,6 +988,14 @@ function Console({
                   actions={actions}
                   grant={manage}
                 />
+              )}
+              {picker}
+              {readyAuto && automaticStatus}
+              {focused && temporaryNotice}
+              {focused && (
+                <nav className="fc-nav" aria-label="项目与控制工具">
+                  {toolbar}
+                </nav>
               )}
               {limited ? (
                 !desktop &&

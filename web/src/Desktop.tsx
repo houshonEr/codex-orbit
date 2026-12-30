@@ -30,6 +30,7 @@ import {
 import { active, desktopRights, rights, type DesktopStatus, type Gate } from './controlState'
 import { copyText, fullDate, when, type Detail, type Project, type Task, type TaskActions } from './model'
 import { useFeed } from './feed'
+import { ProjectMark } from './ui'
 import { Choice, Sheet } from './ControlParts'
 import { LiveRoute, queueRisk } from './LiveTools'
 import './Desktop.css'
@@ -324,12 +325,17 @@ function SelectedTask({ task }: { task: Task }) {
   )
 }
 
-function TaskHeader({ task }: { task: Task }) {
+function TaskHeader({ task, current }: { task: Task; current?: boolean }) {
   return (
     <div className="dt-heading">
       <h3>{task.title}</h3>
       <div className="ct-meta">
         <span>第 {task.number} 轮</span>
+        {current && task.brief && task.brief.total > 0 && (
+          <span className="fc-plan">
+            计划 {task.brief.completed}/{task.brief.total} 步
+          </span>
+        )}
         <time title={fullDate(task.started)}>{when(task.started, true)} 开始</time>
         {task.files > 0 && <span>已改动 {task.files} 个文件</span>}
       </div>
@@ -992,33 +998,29 @@ export function DesktopCard(props: Props) {
             data-lock={direct}
             aria-label="桌面接管"
           >
-            <div className="ct-between">
+            <div className="ct-between fc-identity">
               <h2>
-                <MonitorSmartphone size={19} />
-                桌面接管
+                <ProjectMark project={project} />
+                {project.name}
               </h2>
               <span className="ct-stage" role="status">
                 <i />
-                {needsReview
-                  ? '等待审批'
-                  : direct
-                    ? state === 'paused'
-                      ? '已暂停'
-                      : '锁屏接管中'
-                    : locked
-                      ? '桌面已锁定'
-                      : minimized
-                        ? '窗口已最小化'
-                        : labels[state]}
+                {state === 'checking' || state === 'sending' || state === 'ended'
+                  ? labels[state]
+                  : needsReview
+                    ? '等待审批'
+                    : direct
+                      ? state === 'paused'
+                        ? '已暂停'
+                        : '锁屏接管中'
+                      : locked
+                        ? '桌面已锁定'
+                        : minimized
+                          ? '窗口已最小化'
+                          : labels[state]}
               </span>
             </div>
-            {task ? <TaskHeader task={task} /> : <p className="ct-note">正在核对原对话的轮次…</p>}
-            {!needsReview && progress && progress !== task?.title && (
-              <div className="ct-progress">
-                <Activity size={16} />
-                <p>{progress}</p>
-              </div>
-            )}
+            {task ? <TaskHeader task={task} current /> : <p className="ct-note">正在核对原对话的轮次…</p>}
             {direct ? (
               <div className="dt-lock">
                 <LockKeyhole size={18} />
@@ -1032,7 +1034,7 @@ export function DesktopCard(props: Props) {
                         : '已核对原对话和轮次，操作沿用桌面权限。'}
                   </p>
                 </div>
-                <time title={fullDate(status.until)}>{when(status.until)} 到期</time>
+                <time title={fullDate(status.until)}>接管至 {when(status.until)}</time>
               </div>
             ) : locked ? (
               <div className="ct-alert">
@@ -1124,6 +1126,12 @@ export function DesktopCard(props: Props) {
                     唤起并核对
                   </button>
                 )}
+              </div>
+            )}
+            {!needsReview && progress && progress !== task?.title && (
+              <div className="ct-progress">
+                <Activity size={16} />
+                <p>{progress}</p>
               </div>
             )}
             {task && !direct && !can('reveal') && (local || !status.resumed) && state !== 'ended' && (

@@ -17,10 +17,10 @@ async function verify(page, name = '', node = null) {
   assert.deepEqual(over, [], name + ' ' + JSON.stringify(over))
 }
 const enter = async (page, project, mobile = false) => {
-  await page
-    .locator(mobile ? '.mobile-nav' : '.main-nav')
-    .getByText(mobile ? '控制' : '远程控制', { exact: true })
-    .click()
+  if (mobile) {
+    await page.locator('button.stretch').filter({ hasText: '优化手机上的星图阅读体验' }).first().click()
+    await button(page, '电脑任务 · 查看控制方式').click()
+  } else await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
   const select = page.getByLabel('切换控制项目')
   if ((await select.inputValue()) !== project) await select.selectOption(project)
   await page.locator('.ct-grid,.ct-locked').first().waitFor()
@@ -43,6 +43,7 @@ await fixture(async ({ pc, phone, call }) => {
     confirm: true,
   })
   const independent = mobile.locator('.lv-row[data-source=independent]').first()
+  await button(dialog(mobile, '原客户端任务'), '返回').click()
   await independent.click()
   const native = dialog(mobile, '原客户端任务')
   await native.waitFor()

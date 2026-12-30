@@ -21,11 +21,22 @@ type Banner = Access & {
   state: 'current' | 'retained' | 'parked' | 'other'
   busy: boolean
   canReturn?: boolean
+  compact?: boolean
   summary?: ReactNode
   locate?: () => void
   review?: () => void
 }
-export function TemporaryBanner({ project, until, state, busy, canReturn, locate, review, summary }: Banner) {
+export function TemporaryBanner({
+  project,
+  until,
+  state,
+  busy,
+  canReturn,
+  locate,
+  review,
+  summary,
+  compact,
+}: Banner) {
   const text =
     state === 'current'
       ? '这台手机可从任务台选择其他已信任项目。切换后保留本项目原有权限，不延长授权。'
@@ -37,7 +48,7 @@ export function TemporaryBanner({ project, until, state, busy, canReturn, locate
           ? '请在同一台已授权手机的任务台选择可接管轮次。原临时授权仍按原期限生效。'
           : '可继续处理原任务、队列和审批。查看临时控制不会切换桌面对话。'
   return (
-    <section className="kp-banner" data-state={state} aria-label="临时控制">
+    <section className="kp-banner" data-state={state} data-compact={!!compact} aria-label="临时控制">
       <i>
         <Layers3 size={19} />
       </i>
@@ -51,13 +62,18 @@ export function TemporaryBanner({ project, until, state, busy, canReturn, locate
             {fullDate(until)} 到期
           </span>
         </div>
-        <p>{text}</p>
+        {!compact && <p>{text}</p>}
         {summary}
       </div>
       {(review || locate) && (
         <div className="kp-actions">
           {review && (
-            <button className="secondary" disabled={busy} onClick={review}>
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={review}
+              title={compact ? '只查看临时控制，不切换桌面对话' : undefined}
+            >
               查看临时控制
               <ArrowRight size={14} />
             </button>

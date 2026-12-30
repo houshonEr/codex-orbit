@@ -29,10 +29,10 @@ async function inspect(page, name = '', node = page) {
   }
 }
 const open = async (page, pid, mobile = false) => {
-  await page
-    .locator(mobile ? '.mobile-nav' : '.main-nav')
-    .getByText(mobile ? '控制' : '远程控制', { exact: true })
-    .click()
+  if (mobile) {
+    await page.locator('button.stretch').filter({ hasText: '优化手机上的星图阅读体验' }).first().click()
+    await button(page, '电脑任务 · 查看控制方式').click()
+  } else await page.locator('.main-nav button').filter({ hasText: '远程控制' }).click()
   const project = page.getByLabel('切换控制项目')
   if ((await project.inputValue()) !== pid) await project.selectOption(pid)
   await page.locator('.ct-grid,.ct-locked').first().waitFor()
@@ -107,6 +107,7 @@ await fixture(async ({ pc, phone, call }) => {
   await button(access, '核对权限').click()
   await button(access, '确认授权').click()
   await access.waitFor({ state: 'detached' })
+  await button(dialog(mobile, '原客户端任务'), '返回').click()
   await button(mobile, '新建任务').waitFor()
   await start(pc, '按框选位置调整月亮的构图，保留山脊的层次感。', {
     mode: '继续对话',

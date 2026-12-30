@@ -141,6 +141,10 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 `QuickSwitch` 和全项目任务台复用 `useHub`、`hubRows` 和 `Switch`，请求仍通过 `control/trust/switch`。只有收到有效回执后，`recentTurns.ts` 才会记录刚离开的轮次。当前会话只存四组项目、任务、轮次标识。可见性变化、离线、轮次变化和权限变化使旧确认失效。测试见 `tests/quick_switch.mjs`，随 `npm run test:desktop` 运行。
 
+### 当前任务卡与首次使用
+
+手机先显示当前任务与操作，桌面核对步骤和任务计划单独呈现。临时项目摘要仅在同一项目、截止时间和新鲜状态匹配时显示。控制页按控制权限、可选轮次、筛选条件和连接状态选择提示。浏览器测试包括 `tests/hub_start.mjs`、`tests/quick_switch.mjs` 与 `tests/desktop_ui.mjs`。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

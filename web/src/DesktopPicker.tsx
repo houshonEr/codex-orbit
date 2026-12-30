@@ -27,7 +27,7 @@ const phases: Record<Exclude<TaskPick['phase'], ''>, [string, string, number]> =
   reveal: ['正在唤起窗口', 'Windows 保持锁定，正在展开最小化的 Codex 窗口。', 2],
   locate: ['正在定位原对话', 'Windows 保持锁定，正在核对所选对话和轮次。', 2],
   ready: ['接管就绪', '已核对原对话。指令和审批仍需你确认。', 3],
-  manual: ['需要手动核对', '请检查下方的桌面状态，再决定是否继续。', 1],
+  manual: ['需要手动核对', '请检查桌面状态，再决定是否继续。', 1],
 }
 export function canPick(gate: Gate) {
   const { status } = gate
@@ -71,10 +71,39 @@ function Details({ task }: { task: Task }) {
     </>
   )
 }
-function Progress({ pick, target }: { pick: TaskPick; target?: Task }) {
+function Progress({
+  pick,
+  target,
+  verified,
+  paused,
+  approval,
+  project,
+}: {
+  pick: TaskPick
+  target?: Task
+  verified: boolean
+  paused: boolean
+  approval: boolean
+  project: Project
+}) {
   if (!pick.phase) return null
   const [title, detail, step] = phases[pick.phase]
-  const Icon = pick.phase === 'ready' ? CircleCheck : pick.phase === 'manual' ? CircleAlert : Radio
+  if (pick.phase === 'ready')
+    return (
+      <div className="pk-progress fc-checked" role="status" data-phase={pick.phase}>
+        {verified ? <CircleCheck size={16} /> : <Radio size={16} />}
+        <span>
+          {!verified
+            ? '已选取轮次，请核对当前桌面状态'
+            : paused
+              ? '已定位原对话 · 本轮已暂停'
+              : approval
+                ? '已定位原对话 · 等待审批'
+                : title}
+        </span>
+      </div>
+    )
+  const Icon = pick.phase === 'manual' ? CircleAlert : Radio
   return (
     <div className="pk-progress" role="status" data-phase={pick.phase}>
       <div className="ct-between">
@@ -84,10 +113,7 @@ function Progress({ pick, target }: { pick: TaskPick; target?: Task }) {
         </h2>
         {target && (
           <span className="ct-muted">
-            第 {target.number} 轮
-            {target.brief &&
-              target.brief.total > 0 &&
-              ' · ' + target.brief.completed + '/' + target.brief.total + ' 步'}
+            {project.name} · 第 {target.number} 轮
           </span>
         )}
       </div>
@@ -185,8 +211,30 @@ export function DesktopPicker({ gate, project, board, globalSwitch }: Props) {
       ]?.focus()
   }
   return (
-    <section className="ct-panel pk-switch" aria-label="选择并接管" data-phase={pick.phase}>
-      <Progress pick={pick} target={target} />
+    <section
+      className="ct-panel pk-switch"
+      aria-label="选择并接管"
+      data-phase={pick.phase}
+      data-collapsed={!open}
+    >
+      <Progress
+        pick={pick}
+        target={target}
+        project={project}
+        paused={desktop?.state === 'paused'}
+        approval={!!desktop?.approval}
+        verified={
+          !!(
+            target &&
+            gate.enabled &&
+            desktop?.task === target.id &&
+            (desktop.state === 'ready' || desktop.state === 'paused') &&
+            (desktop.condition !== 'locked' || desktop.lockReady) &&
+            desktop.condition !== 'minimized' &&
+            desktop.receipt?.state !== 'pending'
+          )
+        }
+      />
       {canPick(gate) && !active && (
         <>
           <div className="ct-between pk-head">
