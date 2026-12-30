@@ -19,7 +19,7 @@
 .rc-grid {
   display: grid;
   align-items: start;
-  grid-template-columns: minmax(220px, 24%) minmax(0, 1fr);
+  grid-template-columns: minmax(252px, 24%) minmax(0, 1fr);
   gap: var(--ct-space);
 }
 .rc-list,
@@ -92,6 +92,76 @@
   font: 600 13px var(--mono);
   margin-left: auto;
 }
+.rc-search,
+.rc-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--teal);
+}
+.rc-search {
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.rc-search:focus-within {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 2px var(--ct-forest);
+}
+.rc-search input {
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font-size: 16px;
+  padding: 0;
+}
+.rc-search input::placeholder {
+  font-size: 13px;
+  color: var(--muted);
+}
+.rc-filtered {
+  font-size: 13px;
+  color: var(--muted);
+}
+.rc-filtered button {
+  color: var(--teal);
+  font-weight: 600;
+  padding: 0 8px;
+  min-height: 40px;
+}
+.rc-collision {
+  color: var(--ct-signal);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.rc-row[data-original] {
+  border-color: var(--teal);
+  background: linear-gradient(105deg, var(--soft-green), var(--card) 68%);
+  box-shadow: inset 3px 0 var(--teal);
+  scroll-margin-block: 96px;
+}
+.rc-badge {
+  padding: 4px 7px;
+  border: 1px solid var(--ct-forest);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 12px;
+  font-weight: 600;
+}
+.rc-recheck .rc-locate {
+  min-height: 42px;
+  background: var(--card);
+  border-color: var(--teal);
+  color: var(--teal);
+}
+.rc-recheck .rc-locate:hover {
+  background: var(--soft-green);
+}
 .rc-row.ct-panel {
   gap: 10px;
   padding: 0;
@@ -154,6 +224,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.rc-view[aria-expanded='true'] .rc-task {
+  white-space: normal;
 }
 .rc-row .rc-caption {
   font-size: 13px;
@@ -221,6 +294,9 @@
   }
   .rc-filters h2 {
     display: none;
+  }
+  .rc-filtered {
+    margin-block: -9px;
   }
   .rc-tabs {
     grid-template-columns: repeat(3, minmax(0, 1fr));

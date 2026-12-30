@@ -4,9 +4,10 @@ import { Choice } from './ControlParts'
 import { fullDate, getPref, pref, when, type Task } from './model'
 import { ProjectMark } from './ui'
 import type { Row } from './ControlHub'
+import { age, stepPlan } from './HubAttention'
 import './HubList.css'
 
-const orders = { priority: '优先待办', latest: '最近更新', project: '项目名称' }
+const orders = { priority: '优先待办', latest: '最近更新', oldest: '最久未更新', project: '项目名称' }
 type Order = keyof typeof orders
 function validOrder(value: unknown): value is Order {
   return typeof value === 'string' && Object.hasOwn(orders, value)
@@ -33,8 +34,9 @@ export function useHubList() {
       sort(value)
       pref('hubOrder', value)
     },
-    arrange: (rows: Row[]) => {
+    arrange: (rows: Row[], now?: number) => {
       if (!list || order === 'priority') return rows
+      if (order === 'oldest') return rows.sort((a, b) => (age(b.task, now) ?? -1) - (age(a.task, now) ?? -1))
       return rows.sort((a, b) =>
         order === 'latest'
           ? b.task.updated - a.task.updated
@@ -90,19 +92,12 @@ export function ListTools({ layout }: { layout: ReturnType<typeof useHubList> })
   )
 }
 
-export function ListInfo({ row }: { row: Row }) {
+export function ListInfo({ row, now }: { row: Row; now?: number }) {
   const { project, task, turn } = row
-  const brief = task.brief
-  const hasProgress =
-    brief &&
-    Number.isSafeInteger(brief.total) &&
-    brief.total > 0 &&
-    Number.isSafeInteger(brief.completed) &&
-    brief.completed >= 0 &&
-    brief.completed <= brief.total
-  const steps = hasProgress ? brief.completed + '/' + brief.total : ''
-  const compact = hasProgress && steps.length > 5
-  const dated = Number.isFinite(task.updated) && task.updated > 0
+  const brief = stepPlan(task)
+  const steps = brief ? brief.completed + '/' + brief.total : ''
+  const compact = steps.length > 5
+  const dated = age(task, now) !== undefined
   return (
     <>
       <div className="hl-project" title={project.name}>
@@ -118,7 +113,7 @@ export function ListInfo({ row }: { row: Row }) {
         {turn.approval ? '待审批' : turn.state === 'interrupted' ? '已中断' : '进行中'}
       </span>
       <div className="hl-progress" title={steps || '未提供步骤进度'}>
-        {hasProgress ? (
+        {brief ? (
           <>
             <progress
               max={brief.total}
@@ -136,14 +131,17 @@ export function ListInfo({ row }: { row: Row }) {
   )
 }
 
-export function ListTitle({ task }: { task: Task }) {
+export function ListTitle({ task, since }: { task: Task; since?: string }) {
   const lead = task.step || task.brief?.focus || task.summary || '查看任务速览'
   return (
     <>
       <strong title={task.title}>{task.title}</strong>
       <small>
         <Eye size={14} aria-hidden="true" />
-        <span title={lead}>{lead}</span>
+        <span title={lead}>
+          {since && <b className="ha-since">{since} · </b>}
+          {lead}
+        </span>
       </small>
     </>
   )

@@ -2228,6 +2228,17 @@ await fixture(async ({ pc, phone, call }) => {
   await marker('confirmed')
     .getByText('#' + code)
     .waitFor()
+  // A duplicate complete ID must not turn a lost reply into an acknowledgement.
+  records.push(row(track, 'desktop/steer', 'uncertain'))
+  await recheck()
+  await marker('unknown').waitFor()
+  assert.equal(writes.length, 1)
+  records.shift()
+  await recheck()
+  await marker('uncertain').waitFor()
+  records = [row(track, 'desktop/steer', 'confirmed')]
+  await recheck()
+  await marker('confirmed').waitFor()
   await check(mobile, 'receiptrecheck220')
   assert.equal(writes.length, 1)
   await button(mobile, '操作回执').click()

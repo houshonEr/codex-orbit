@@ -1,4 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Activity,
   ArrowDown,
@@ -78,6 +79,7 @@ import {
 import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
+import { ControlGuide } from './ControlGuide'
 import { emptyPins, type PinProps } from './HubPins'
 import { useRecent, type Recent } from './recentTurns'
 import { Alongside, useAccessContext } from './Alongside'
@@ -626,53 +628,92 @@ function ControlProject(props: Current) {
   // different desktop turn. Ordinary project navigation keeps its own policy.
   const control = useControl(project.id, local, onChange, refresh, selected && !props.manual, props.received)
   const { status, offline, read } = control
+  const [tools, place] = useState<HTMLDivElement | null>(null)
   useDraftStatus(status, offline, control.time)
   if (control.ledger !== undefined)
     return <ReceiptDesk gate={control} project={project} board={props.board} />
-  if (!status && control.delivery)
-    return (
-      <div className="ct-stack rc-lost">
-        <header className="ct-hero">
+  if (!status && !offline && !control.delivery) return <Spinner label="正在核对电脑与项目权限" />
+  const lost = !status && !!control.delivery
+  const focused =
+    !!status && (local || control.enabled) && !status.parked && !!(control.desktop || picking(status.pick))
+  // Keep the static guide in this project's header across reconnects. Only
+  // the controls in the actions slot belong to the current channel.
+  const heading = (
+    <div className={lost ? 'ct-stack rc-lost' : undefined}>
+      <header className={'ct-hero ct-project-hero' + (focused ? ' fc-hero' : '')}>
+        <div className="ct-title">
           <div>
             <span className="eyebrow">
-              <span className="strokes" /> DELIVERY LOG
+              <span className="strokes" /> {lost ? 'DELIVERY LOG' : 'MISSION CONTROL'}
             </span>
-            <h1>断线核对</h1>
+            <div className="cg-title">
+              <h1>{lost ? '断线核对' : '远程控制'}</h1>
+              <ControlGuide />
+            </div>
           </div>
-          <OrbitPlate />
-          <ReceiptEntry gate={control} />
-        </header>
-        <Recheck gate={control} project={project} />
-        <section className="ct-panel">
-          <h2>
-            <Radio size={17} />
-            等候原连接恢复
-          </h2>
-          <p>保持此页打开。电脑恢复连接后，会用原操作编号查询当前项目的回执。</p>
-          <p className="ct-note">如果长时间未连接，请确认电脑处于唤醒状态、星轨仍在运行，且网络可用。</p>
-        </section>
-      </div>
-    )
+          {status && (
+            <div className="ct-live">
+              <i />
+              电脑在线
+            </div>
+          )}
+        </div>
+        <OrbitPlate />
+        <div className="ct-line" ref={place}>
+          {lost && <ReceiptEntry gate={control} />}
+        </div>
+      </header>
+      {lost && (
+        <>
+          <Recheck gate={control} project={project} />
+          <section className="ct-panel">
+            <h2>
+              <Radio size={17} />
+              等候原连接恢复
+            </h2>
+            <p>保持此页打开。电脑恢复连接后，会用原操作编号查询当前项目的回执。</p>
+            <p className="ct-note">如果长时间未连接，请确认电脑处于唤醒状态、星轨仍在运行，且网络可用。</p>
+          </section>
+        </>
+      )}
+    </div>
+  )
   if (!status)
-    return offline ? (
-      <Empty icon={Radio} title="暂时无法连接任务控制" text={offline}>
-        <button className="secondary" onClick={read}>
-          <RotateCw size={15} />
-          重新检查
-        </button>
-      </Empty>
-    ) : (
-      <Spinner label="正在核对电脑与项目权限" />
+    return (
+      <>
+        {heading}
+        {!lost && (
+          <Empty icon={Radio} title="暂时无法连接任务控制" text={offline}>
+            <button className="secondary" onClick={read}>
+              <RotateCw size={15} />
+              重新检查
+            </button>
+          </Empty>
+        )}
+      </>
     )
   const display: Status =
     props.manual && status.auto?.ticket
       ? { ...status, auto: { ...status.auto, state: 'manual', ticket: '' } }
       : status
-  return <Console key={status.channel} {...props} gate={{ ...control, status: display }} />
+  return (
+    <>
+      {heading}
+      <Console
+        key={status.channel}
+        {...props}
+        tools={tools}
+        focused={focused}
+        gate={{ ...control, status: display }}
+      />
+    </>
+  )
 }
 
 function Console({
   gate,
+  tools,
+  focused,
   project,
   board,
   actions,
@@ -688,7 +729,7 @@ function Console({
   returnTo,
   onChange,
   showInbox,
-}: Current & { gate: Gate }) {
+}: Current & { gate: Gate; tools: HTMLDivElement | null; focused: boolean }) {
   const { enabled, status, busy, notice, error, clear, can, time, desktop } = gate
   const [switching, quick] = useState(false)
   const limited = !local && status.resumed
@@ -804,7 +845,6 @@ function Console({
       close={() => ask(undefined)}
     />
   )
-  const focused = permitted && !status.parked && !!(desktop || routing)
   const toolbar = (
     <div className="ct-toolbar">
       {route?.inbox !== undefined && <InboxEntry count={route.inbox} show={showInbox} busy={busy} />}
@@ -932,46 +972,34 @@ function Console({
   const readyAuto = focused && status.auto?.state === 'ready' && !gate.autoFailure
   return (
     <>
-      <header className={'ct-hero' + (focused ? ' fc-hero' : '')}>
-        <div className="ct-title">
-          <div>
-            <span className="eyebrow">
-              <span className="strokes" />
-              MISSION CONTROL
-            </span>
-            <h1>远程控制</h1>
-          </div>
-          <div className="ct-live">
-            <i />
-            电脑在线
-          </div>
-        </div>
-        <OrbitPlate />
-        <div className="ct-line">
-          {!local && dashboard && enabled && (
-            <button
-              className="primary qs-open"
-              disabled={busy || !!gate.delivery}
-              onClick={() => quick(true)}
-            >
-              <ArrowRightLeft size={16} />
-              跨项目切换
-            </button>
-          )}
-          {local && (enabled || !trusted) && (
-            <button className="secondary ct-setup" onClick={manage} disabled={busy}>
-              <ShieldCheck size={16} />
-              手机授权
-            </button>
-          )}
-          {!limited && !desktop && can('execute') && (
-            <button className="primary" onClick={() => open()} disabled={busy}>
-              <Plus size={17} />
-              新建任务
-            </button>
-          )}
-        </div>
-      </header>
+      {tools &&
+        createPortal(
+          <>
+            {!local && dashboard && enabled && (
+              <button
+                className="primary qs-open"
+                disabled={busy || !!gate.delivery}
+                onClick={() => quick(true)}
+              >
+                <ArrowRightLeft size={16} />
+                跨项目切换
+              </button>
+            )}
+            {local && (enabled || !trusted) && (
+              <button className="secondary ct-setup" onClick={manage} disabled={busy}>
+                <ShieldCheck size={16} />
+                手机授权
+              </button>
+            )}
+            {!limited && !desktop && can('execute') && (
+              <button className="primary" onClick={() => open()} disabled={busy}>
+                <Plus size={17} />
+                新建任务
+              </button>
+            )}
+          </>,
+          tools,
+        )}
       {switching && !local && (
         <QuickSwitch
           showResult={(task) => {

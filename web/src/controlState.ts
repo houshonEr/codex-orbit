@@ -217,6 +217,42 @@ export type Receipt = {
   created: number
   updated: number
 }
+
+export const receiptLabels: Record<Receipt['state'], string> = {
+  received: '已收到',
+  pending: '核对中',
+  confirmed: '已核实',
+  uncertain: '未核实',
+  failed: '未送达',
+}
+
+export function validReceipt(r: Receipt) {
+  const timestamp = (value: number) =>
+    Number.isSafeInteger(value) && value > 0 && Number.isFinite(new Date(value).getTime())
+  return (
+    typeof r?.id === 'string' &&
+    /^[0-9a-f]{32}$/.test(r.id) &&
+    typeof r.op === 'string' &&
+    Object.hasOwn(receiptActions, r.op) &&
+    typeof r.state === 'string' &&
+    Object.hasOwn(receiptLabels, r.state) &&
+    typeof r.task === 'string' &&
+    timestamp(r.created) &&
+    timestamp(r.updated)
+  )
+}
+
+// The server assigns each operation a unique reference in this channel.
+// Never pick a winner by row order, display suffix, state or operation.
+function matchReceipt(entries: Receipt[] | undefined, id: string, op: string, task?: string) {
+  if (!entries || !id) return
+  const matches = entries.filter((entry) => entry?.id === id)
+  if (matches.length !== 1) return
+  const row = matches[0]
+  if (!validReceipt(row) || row.op !== op || (task && row.task && task !== row.task)) return
+  return row
+}
+
 export type AlongsideOffer = {
   project: string
   device: string
@@ -483,15 +519,10 @@ export function useControl(
   const can = (right: Right) => !!status && (local || (enabled && status.rights.includes(right)))
   const permittedReceipts = !!status && Array.isArray(status.receipts) && (local || enabled)
   const receipts = permittedReceipts ? status?.receipts : undefined
-  const resolved = reference && receipts?.find((r) => r.id === reference.id && r.op === reference.op)
+  const resolved = reference && matchReceipt(receipts, reference.id, reference.op, item?.task)
   // Only continue from this view's acknowledged decision. A different channel,
   // an ambiguous POST, pending observation or attachment cannot advance it.
-  const observation =
-    decision &&
-    receipts?.find(
-      (r) =>
-        r.id === decision.track && r.op === decision.op && (!r.task || !item?.task || r.task === item.task),
-    )
+  const observation = decision && matchReceipt(receipts, decision.track, decision.op, item?.task)
   const reviewed = !!(
     decision &&
     item &&

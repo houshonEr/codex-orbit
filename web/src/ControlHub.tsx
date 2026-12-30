@@ -36,6 +36,7 @@ import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubP
 import { TemporaryBanner, TemporaryNote, temporaryMember } from './TemporaryControl'
 import { HubWork, WorkSummary, workGroups, type Work } from './HubWork'
 import { ListTools, ListInfo, ListTitle, useHubList, moveWithinList } from './HubList'
+import { Attention, useAttention, age, lastUpdate, stepPlan } from './HubAttention'
 import { HubStart } from './HubStart'
 import { ControlGuide } from './ControlGuide'
 import { useSwitchReceipt } from './SwitchReceipt'
@@ -478,6 +479,7 @@ export function ControlHub(props: Props) {
   const preview = usePreview()
   const location = usePreviewLocate(preview, gate)
   const layout = useHubList()
+  const focus = useAttention()
   const inbox = dialogue ? [dialogue, ...(data?.inbox ?? [])] : data?.inbox
   const changed = !!(home && fresh && data && !sameHomeProject(home, data, board))
   useLayoutEffect(() => {
@@ -589,6 +591,7 @@ export function ControlHub(props: Props) {
         back={(project) => {
           if (project) {
             saved.showAll()
+            focus.clear()
             change({ project, query: '', state: 'all' })
           }
           inspect(false)
@@ -602,20 +605,24 @@ export function ControlHub(props: Props) {
   const found = (saved.only ? pinned : all).filter(
     (row) => (!filter.project || filter.project === row.project.id) && match(row),
   )
+  const scoped = found.filter(({ turn }) => matches(turn, filter.state))
+  const missingProject = !!filter.project && !members.some((m) => m.project === filter.project)
+  const now = data?.serverTime
   const rows = layout.arrange(
-    found
-      .filter(({ turn }) => matches(turn, filter.state))
+    scoped
+      .filter((row) => focus.matches(row, now))
       .sort(
         (a, b) =>
           Number(b.turn.approval) - Number(a.turn.approval) ||
           Number(b.turn.current) - Number(a.turn.current) ||
           b.task.updated - a.task.updated,
       ),
+    now,
   )
   const active = all.find((r) => r.turn.current)
   const showGuide =
     !all.length ||
-    (local && !!rows.length && members.every((m) => m.mode === 'available' || m.mode === 'blocked'))
+    (local && !!scoped.length && members.every((m) => m.mode === 'available' || m.mode === 'blocked'))
   const ordinary = (id: string) => {
     if (gate.current() && members.some((m) => m.project === id))
       open(id, undefined, showGuide || (retained && id === temporary?.project))
@@ -827,10 +834,15 @@ export function ControlHub(props: Props) {
                 </div>
                 <Choice
                   title="筛选任务项目"
-                  selected={filter.project}
+                  selected={missingProject ? 'removed' : filter.project}
                   select={(id) => update({ project: id })}
                 >
                   <option value="">全部项目</option>
+                  {missingProject && (
+                    <option value="removed" disabled>
+                      项目已不在范围内
+                    </option>
+                  )}
                   {members.map((m) => (
                     <option key={m.project} value={m.project}>
                       {byId.get(m.project)?.name}
@@ -839,25 +851,41 @@ export function ControlHub(props: Props) {
                 </Choice>
                 <ListTools layout={layout} />
               </div>
-              <div className="hb-tabs" role="group" aria-label="筛选任务状态">
-                {(Object.keys(tabs) as HubFilter['state'][]).map((state) => (
-                  <button
-                    key={state}
-                    aria-label={tabs[state]}
-                    aria-pressed={filter.state === state}
-                    onClick={() => update({ state })}
-                  >
-                    {tabs[state]}
-                    <small>{found.filter((row) => matches(row.turn, state)).length}</small>
-                  </button>
-                ))}
-              </div>
+              <Attention
+                focus={focus}
+                state={filter.state}
+                now={now}
+                count={rows.length}
+                total={scoped.length}
+              >
+                <div className="hb-tabs" role="group" aria-label="筛选任务状态">
+                  {(Object.keys(tabs) as HubFilter['state'][]).map((state) => (
+                    <button
+                      key={state}
+                      aria-label={tabs[state]}
+                      aria-pressed={filter.state === state}
+                      onClick={() => {
+                        focus.selectState(state)
+                        update({ state })
+                      }}
+                    >
+                      {tabs[state]}
+                      <small>{found.filter((row) => matches(row.turn, state)).length}</small>
+                    </button>
+                  ))}
+                </div>
+              </Attention>
               <div className={layout.list ? 'hl-rows' : 'hb-tasks'} ref={grid} onKeyDown={move}>
                 {rows.map((row, index) => {
                   const { task, turn, project } = row
                   const interrupted = turn.state === 'interrupted'
                   const { action, label } = rowAction(row, local)
-                  const progress = task.brief
+                  const progress = stepPlan(task)
+                  const duration = age(task, now)
+                  const since =
+                    focus.minutes || (layout.list && layout.order === 'oldest')
+                      ? lastUpdate(duration)
+                      : undefined
                   return (
                     <article
                       key={task.id}
@@ -874,7 +902,7 @@ export function ControlHub(props: Props) {
                       data-tone={turn.approval ? 'ask' : interrupted ? 'wait' : 'run'}
                     >
                       {layout.list ? (
-                        <ListInfo row={row} />
+                        <ListInfo row={row} now={now} />
                       ) : (
                         <div className="ct-between">
                           <span className="hb-project">
@@ -905,7 +933,7 @@ export function ControlHub(props: Props) {
                           }}
                         >
                           {layout.list ? (
-                            <ListTitle task={task} />
+                            <ListTitle task={task} since={since} />
                           ) : (
                             <>
                               <span>{task.title}</span>
@@ -918,15 +946,19 @@ export function ControlHub(props: Props) {
                         </button>
                       </h2>
                       {!layout.list && (
-                        <p className="ct-note">{task.step || progress?.focus || task.summary}</p>
+                        <p className="ct-note">{task.step || task.brief?.focus || task.summary}</p>
                       )}
-                      {!layout.list && progress && progress.total > 0 && (
+                      {!layout.list && progress && (
                         <progress value={progress.completed} max={progress.total} aria-label="本轮进度" />
                       )}
                       <div className={layout.list ? 'hl-actions' : 'ct-between hb-foot'}>
                         {!layout.list && (
-                          <span className="ct-meta">
-                            <Clock3 size={13} />第 {task.number} 轮 · {when(task.updated)}
+                          <span
+                            className="ct-meta"
+                            title={duration === undefined ? undefined : fullDate(task.updated)}
+                          >
+                            <Clock3 size={13} />第 {task.number} 轮 ·{' '}
+                            {since ?? (duration === undefined ? '待同步' : when(task.updated))}
                           </span>
                         )}
                         <PinButton row={row} saved={saved} />
@@ -948,12 +980,18 @@ export function ControlHub(props: Props) {
                 <section className="ct-panel hb-empty">
                   <Layers3 size={28} />
                   <h2>暂无匹配任务</h2>
-                  <p className="ct-note">调整项目或任务状态，或清空搜索。</p>
+                  <p className="ct-note">
+                    {focus.active && scoped.length
+                      ? '清除专注筛选，可保留项目、状态和搜索条件。'
+                      : '调整项目或任务状态，或清空搜索。'}
+                  </p>
                   <button
                     className="secondary"
                     onClick={() => {
                       saved.showAll()
+                      focus.clear()
                       change({ state: 'all', project: '', query: '' })
+                      search.current?.focus()
                     }}
                   >
                     重置筛选

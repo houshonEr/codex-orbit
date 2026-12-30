@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
@@ -8,24 +8,25 @@ import {
   Clock3,
   HelpCircle,
   Inbox,
+  LocateFixed,
   ReceiptText,
   RotateCw,
+  Search,
   X,
 } from 'lucide-react'
-import { type Project, type Board } from './model'
-import { type Receipt, receiptActions, type useControl } from './controlState'
+import { type Project, type Board, type Task } from './model'
+import {
+  type Receipt,
+  receiptActions,
+  receiptLabels as labels,
+  validReceipt,
+  type useControl,
+} from './controlState'
 import { ProjectMark, Spinner } from './ui'
 import { OrbitPlate } from './ControlParts'
 import './ControlReceipts.css'
 
 type Control = ReturnType<typeof useControl>
-const labels = {
-  received: '已收到',
-  pending: '核对中',
-  confirmed: '已核实',
-  uncertain: '未核实',
-  failed: '未送达',
-}
 const symbols = {
   received: Inbox,
   pending: Clock3,
@@ -84,7 +85,17 @@ export function ReceiptEntry({ gate }: { gate: Control }) {
   )
 }
 
-export function Recheck({ gate, project }: { gate: Control; project: Project }) {
+export function Recheck({
+  gate,
+  project,
+  locate,
+  collision,
+}: {
+  gate: Control
+  project: Project
+  locate?: () => void
+  collision?: boolean
+}) {
   const data = gate.delivery
   if (!data) return null
   const { state, receipt, id, op } = data
@@ -121,6 +132,13 @@ export function Recheck({ gate, project }: { gate: Control; project: Project }) 
       ) : (
         <p>未收到回执，无法确认操作是否送达。请勿重发，先核对原任务。</p>
       )}
+      {collision && (
+        <span className="rc-collision">
+          {locate
+            ? '多条回执尾号相同，已按完整编号和操作匹配。'
+            : '有其他回执与本次尾号相同，不能据此确认送达。'}
+        </span>
+      )}
       <div className="ct-between">
         <span className="ct-note">
           {state !== 'offline' && gate.checkedAt
@@ -139,22 +157,44 @@ export function Recheck({ gate, project }: { gate: Control; project: Project }) 
             重新核对
           </button>
         )}
+        {locate && (
+          <button type="button" className="secondary rc-locate" onClick={locate}>
+            <LocateFixed size={16} />
+            定位本次操作
+          </button>
+        )}
       </div>
     </div>
   )
 }
 
-export function ReceiptDesk({ gate, project, board }: { gate: Control; project: Project; board: Board }) {
-  const [selected, choose] = useState<(typeof filters)[number]>('all')
-  const [focus, show] = useState<string>()
-  const stale = !!gate.status && (gate.status.channel !== gate.ledger || !gate.receipts)
-  const entries = stale
-    ? []
-    : (gate.receipts ?? []).filter(
-        (r) => Object.hasOwn(receiptActions, r.op) && Object.hasOwn(labels, r.state),
-      )
-  const found = entries.filter((r) => selected === 'all' || r.state === selected)
-  const tasks = new Map(board.tasks.filter((t) => t.project === project.id).map((t) => [t.id, t]))
+type Desk = { gate: Control; project: Project; board: Board }
+
+// The controller already refreshes on return. Wait for that read before
+// restoring any rows, without issuing another request from this screen.
+function useSuspended(checkedAt: number) {
+  const [away, setAway] = useState<boolean | number>(() => document.hidden || !navigator.onLine)
+  useEffect(() => {
+    const hide = () => setAway(true)
+    const revisit = () =>
+      document.hidden || !navigator.onLine ? hide() : setAway((old) => (old === true ? checkedAt : old))
+    window.addEventListener('offline', hide)
+    window.addEventListener('online', revisit)
+    document.addEventListener('visibilitychange', revisit)
+    return () => {
+      window.removeEventListener('offline', hide)
+      window.removeEventListener('online', revisit)
+      document.removeEventListener('visibilitychange', revisit)
+    }
+  }, [checkedAt])
+  return away === true || away === checkedAt
+}
+
+export function ReceiptDesk({ gate, project, board }: Desk) {
+  const suspended = useSuspended(gate.checkedAt)
+  const stale =
+    !!gate.status &&
+    (gate.status.project !== project.id || gate.status.channel !== gate.ledger || !gate.receipts)
   return (
     <div className="rc-page hb-page">
       <header className="ct-hero rc-hero">
@@ -185,14 +225,19 @@ export function ReceiptDesk({ gate, project, board }: { gate: Control; project: 
           </button>
         </div>
       </header>
-      <Recheck gate={gate} project={project} />
       {stale ? (
         <p className="ct-alert" role="alert">
           原授权已结束或发生变化。请返回项目控制重新核对。
         </p>
+      ) : suspended ? (
+        <p className="ct-alert" role="status">
+          等待重新连接并核对本次授权。未核实前请勿重复提交。
+        </p>
       ) : !gate.status ? (
         gate.offline ? (
-          !gate.delivery && (
+          gate.delivery ? (
+            <Recheck gate={gate} project={project} />
+          ) : (
             <div className="ct-alert" role="alert">
               <CircleAlert size={17} />
               暂时离线。正在重新连接电脑，不会重发任何操作。
@@ -202,98 +247,223 @@ export function ReceiptDesk({ gate, project, board }: { gate: Control; project: 
           <Spinner label="正在核对回执" />
         )
       ) : (
-        <div className="rc-grid">
-          <aside className="ct-panel rc-filters">
-            <h2>
-              <ReceiptText size={17} />
-              回执状态
-            </h2>
-            <div role="group" aria-label="筛选回执状态" className="rc-tabs">
-              {filters.map((key) => {
-                const label = key === 'all' ? '全部' : labels[key]
-                const Icon = key === 'all' ? ReceiptText : symbols[key]
-                return (
-                  <button
-                    key={key}
-                    aria-label={label}
-                    data-state={key}
-                    aria-pressed={selected === key}
-                    onClick={() => {
-                      choose(key)
-                      show(undefined)
-                    }}
-                  >
-                    <Icon size={16} />
-                    {label}
-                    <b>{entries.filter((r) => key === 'all' || r.state === key).length}</b>
-                  </button>
-                )
-              })}
-            </div>
-          </aside>
-          <section className="rc-list">
-            <div className="rc-guide">
-              <div className="ct-between">
-                <strong>{gate.status.local ? '本机提交' : '本手机提交'} · 当前项目和授权</strong>
-                {gate.checkedAt > 0 && <small>{stamp(gate.checkedAt)} 同步</small>}
-              </div>
-              <p>近 30 分钟最多保留 24 条。点开回执查看说明，未核实时请勿重复提交。</p>
-            </div>
-            {!found.length && (
-              <section className="ct-panel hb-empty">
-                <Inbox size={24} />
-                <h2>{entries.length ? '没有匹配的回执' : '暂无操作回执'}</h2>
-                {entries.length ? (
-                  <button className="secondary" onClick={() => choose('all')}>
-                    显示全部
-                  </button>
-                ) : (
-                  <p className="ct-note">新的任务、指令、审批或答复送到电脑后，会显示在这里。</p>
-                )}
-              </section>
-            )}
-            {found.map((r) => {
-              const task = tasks.get(r.task)
-              const Icon = symbols[r.state]
-              const expanded = focus === r.id
-              return (
-                <article className="ct-panel rc-row" key={r.id} data-state={r.state}>
-                  <button
-                    aria-expanded={expanded}
-                    className="rc-view"
-                    onClick={() => show(expanded ? undefined : r.id)}
-                  >
-                    <span className="rc-name">
-                      <b>{receiptActions[r.op]}</b>
-                      <code>#{number(r.id)}</code>
-                    </span>
-                    <span className="rc-status">
-                      <Icon size={15} />
-                      {labels[r.state]}
-                    </span>
-                    <span className="rc-task">
-                      {task ? '第 ' + task.number + ' 轮 · ' + task.title : '项目操作'}
-                    </span>
-                    <span className="rc-when">
-                      <time>{stamp(r.created)}</time>
-                      <ChevronDown size={14} />
-                    </span>
-                  </button>
-                  {(expanded || ['uncertain', 'failed', 'pending'].includes(r.state)) && (
-                    <p className="rc-caption">{explanation(r)}</p>
-                  )}
-                  {expanded && (
-                    <div className="ct-between ct-note">
-                      <span>提交 {stamp(r.created)}</span>
-                      <span>更新 {stamp(r.updated)}</span>
-                    </div>
-                  )}
-                </article>
-              )
-            })}
-          </section>
-        </div>
+        <ReceiptList gate={gate} project={project} board={board} records={gate.receipts!} />
       )}
     </div>
+  )
+}
+
+const identity = (r: Receipt) => [r.id, r.op, r.created].join(':')
+const normalize = (s: string) => s.normalize('NFKC').toUpperCase()
+function matches(r: Receipt, task: Task | undefined, words: string[]) {
+  const code = number(r.id)
+  const text = normalize(receiptActions[r.op] + ' ' + (task?.title || '项目操作'))
+  return words.every((word) => {
+    const turn = word.match(/^第?(\d+)轮$/)
+    if (turn) return task?.number === Number(turn[1])
+    if (word.startsWith('#')) return word.length > 1 && code.endsWith(word.slice(1))
+    return text.includes(word) || code.includes(word)
+  })
+}
+
+function ReceiptList({ gate, project, board, records }: Desk & { records: Receipt[] }) {
+  const [selected, choose] = useState<(typeof filters)[number]>('all')
+  const [query, search] = useState('')
+  const [focus, show] = useState<string>()
+  const [jump, move] = useState(0)
+  const target = useRef<HTMLButtonElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const tasks = useMemo(() => {
+    const index = new Map<string, Task | undefined>()
+    for (const task of board.tasks) {
+      if (task.id && task.project === project.id) index.set(task.id, index.has(task.id) ? undefined : task)
+    }
+    return index
+  }, [board.tasks, project.id])
+
+  // Only the original complete id is authoritative. Never resolve a
+  // duplicate by order, by a title, or by narrowing the visible results.
+  const entries = records.filter(
+    (r) => validReceipt(r) && records.filter((other) => other?.id === r.id).length === 1,
+  )
+  const original = gate.delivery
+  const exact =
+    original?.receipt && original.channel === gate.ledger
+      ? entries.find((r) => r.id === original.id && r.op === original.op)
+      : undefined
+  const shared = (id: string) => entries.some((r) => r.id !== id && number(r.id) === number(id))
+  const words = normalize(query)
+    .replace(/第\s*(\d+)\s*轮/g, '第$1轮')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  const results = entries.filter((r) => matches(r, tasks.get(r.task), words))
+  const found = results.filter((r) => selected === 'all' || r.state === selected)
+  const reset = () => {
+    choose('all')
+    search('')
+    show(undefined)
+  }
+  const clear = () => {
+    reset()
+    input.current?.focus({ preventScroll: true })
+  }
+  const locate =
+    exact &&
+    (() => {
+      reset()
+      show(identity(exact))
+      move((n) => n + 1)
+    })
+  useLayoutEffect(() => {
+    if (!jump || !target.current) return
+    target.current.focus({ preventScroll: true })
+    target.current.closest('article')?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }, [jump])
+  useEffect(() => {
+    if (focus && !entries.some((r) => identity(r) === focus)) show(undefined)
+  }, [focus, entries])
+
+  return (
+    <>
+      <Recheck gate={gate} project={project} locate={locate} collision={original && shared(original.id)} />
+      {entries.length !== records.length && (
+        <div className="ct-alert" role="alert">
+          已隐藏编号重复或信息不完整的回执。请重新核对，未核实前请勿重复提交。
+        </div>
+      )}
+      <div className="rc-grid">
+        <aside className="ct-panel rc-filters">
+          <h2>
+            <ReceiptText size={17} />
+            回执状态
+          </h2>
+          <label className="rc-search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              ref={input}
+              value={query}
+              placeholder="任务、轮次、操作或短编号"
+              aria-label="搜索操作回执"
+              maxLength={120}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => {
+                search(event.target.value)
+                show(undefined)
+              }}
+            />
+          </label>
+          <div role="group" aria-label="筛选回执状态" className="rc-tabs">
+            {filters.map((key) => {
+              const label = key === 'all' ? '全部' : labels[key]
+              const Icon = key === 'all' ? ReceiptText : symbols[key]
+              return (
+                <button
+                  key={key}
+                  aria-label={label}
+                  data-state={key}
+                  aria-pressed={selected === key}
+                  onClick={() => {
+                    choose(key)
+                    show(undefined)
+                  }}
+                >
+                  <Icon size={16} />
+                  {label}
+                  <b>{results.filter((r) => key === 'all' || r.state === key).length}</b>
+                </button>
+              )
+            })}
+          </div>
+          {(query || selected !== 'all') && (
+            <div className="ct-between rc-filtered">
+              <span role="status">
+                匹配 {found.length} / {entries.length} 条
+              </span>
+              <button type="button" onClick={clear}>
+                清除筛选
+              </button>
+            </div>
+          )}
+        </aside>
+        <section className="rc-list">
+          <div className="rc-guide">
+            <div className="ct-between">
+              <strong>{gate.status?.local ? '本机提交' : '本手机提交'} · 当前项目和授权</strong>
+              {gate.checkedAt > 0 && <small>{stamp(gate.checkedAt)} 同步</small>}
+            </div>
+            <p>近 30 分钟最多保留 24 条。点开回执查看说明，未核实时请勿重复提交。</p>
+          </div>
+          {!found.length && (
+            <section className="ct-panel hb-empty">
+              <Inbox size={24} />
+              <h2>{entries.length ? '没有匹配的回执' : '暂无操作回执'}</h2>
+              {entries.length ? (
+                <button className="secondary" onClick={clear}>
+                  显示全部
+                </button>
+              ) : (
+                <p className="ct-note">新的任务、指令、审批或答复送到电脑后，会显示在这里。</p>
+              )}
+            </section>
+          )}
+          {found.map((r) => {
+            const task = tasks.get(r.task)
+            const Icon = symbols[r.state]
+            const expanded = focus === identity(r)
+            const current = r === exact
+            return (
+              <article
+                className="ct-panel rc-row"
+                key={identity(r)}
+                data-state={r.state}
+                data-original={current || undefined}
+              >
+                <button
+                  ref={current ? target : undefined}
+                  aria-expanded={expanded}
+                  className="rc-view"
+                  onClick={() => show(expanded ? undefined : identity(r))}
+                >
+                  <span className="rc-name">
+                    {current && (
+                      <span className="rc-badge">
+                        <LocateFixed size={13} />
+                        本次操作
+                      </span>
+                    )}
+                    <b>{receiptActions[r.op]}</b>
+                    <code>#{number(r.id)}</code>
+                    {shared(r.id) && <small className="rc-collision">同尾号</small>}
+                  </span>
+                  <span className="rc-status">
+                    <Icon size={15} />
+                    {labels[r.state]}
+                  </span>
+                  <span className="rc-task">
+                    {task ? '第 ' + task.number + ' 轮 · ' + task.title : '项目操作'}
+                  </span>
+                  <span className="rc-when">
+                    <time>{stamp(r.created)}</time>
+                    <ChevronDown size={14} />
+                  </span>
+                </button>
+                {(expanded || ['uncertain', 'failed', 'pending'].includes(r.state)) && (
+                  <p className="rc-caption">{explanation(r)}</p>
+                )}
+                {expanded && (
+                  <div className="ct-between ct-note">
+                    <span>提交 {stamp(r.created)}</span>
+                    <span>更新 {stamp(r.updated)}</span>
+                  </div>
+                )}
+              </article>
+            )
+          })}
+        </section>
+      </div>
+    </>
   )
 }

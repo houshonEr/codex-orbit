@@ -1,0 +1,169 @@
+.ha-tools {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ha-line,
+.ha-summary,
+.ha-summary > span,
+.ha-times,
+.ha-panel button,
+.ha-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ha-line {
+  justify-content: space-between;
+}
+.ha-toggle,
+.ha-panel button {
+  justify-content: center;
+  background: var(--card);
+  color: var(--teal);
+  border: 1px solid var(--ct-forest);
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 40px;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+.ha-toggle {
+  flex: none;
+}
+.ha-toggle[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+}
+.ha-toggle[aria-expanded='true'],
+.ha-toggle[data-active='true'],
+.ha-panel button[aria-pressed='true'] {
+  border-color: var(--teal);
+  color: var(--teal);
+  background: var(--soft-green);
+}
+.ha-panel:not([hidden]) {
+  display: grid;
+  align-items: center;
+  padding: 3px 12px;
+  border: 1px solid var(--ct-forest);
+  border-radius: 12px;
+  font-size: 13px;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--teal) 5%, var(--card)), var(--card));
+}
+.ha-panel[data-open='true'] {
+  padding-block: 11px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'steps times count' 'hint hint hint';
+  gap: 8px 15px;
+}
+.ha-steps {
+  grid-area: steps;
+}
+.ha-times {
+  grid-area: times;
+}
+.ha-times span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ha-times button {
+  padding-inline: 10px;
+}
+.ha-panel[data-open='true'] .ha-summary {
+  grid-area: count;
+}
+.ha-summary {
+  justify-content: space-between;
+}
+.ha-summary > span {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  line-height: 1.5;
+}
+.ha-summary b {
+  color: var(--teal);
+}
+.ha-summary button {
+  background: transparent;
+  border-color: transparent;
+  padding-inline: 5px;
+  gap: 4px;
+  flex: none;
+}
+.ha-panel p {
+  grid-area: hint;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ha-since {
+  color: var(--teal);
+}
+@media (hover: hover) {
+  .ha-toggle:not(:disabled):hover,
+  .ha-panel button:not(:disabled):hover {
+    border-color: var(--teal);
+  }
+}
+@container command (max-width: 680px) {
+  .ha-panel[data-open='true'] {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: 'steps count' 'times times' 'hint hint';
+    gap: 7px;
+  }
+  .ha-panel[data-open='true'] .ha-summary {
+    justify-content: flex-end;
+  }
+  .ha-times button {
+    flex: 1;
+    padding-inline: 2px;
+  }
+}
+@container command (max-width: 670px) {
+  .ha-line .hb-tabs {
+    flex: 1;
+  }
+}
+@container command (max-width: 490px) {
+  .ha-line {
+    gap: 5px;
+  }
+  .ha-toggle {
+    min-height: 42px;
+    width: 42px;
+    padding: 0;
+  }
+  .ha-toggle span,
+  .ha-toggle svg:last-child {
+    display: none;
+  }
+  .ha-toggle svg:first-child {
+    height: 18px;
+    width: 18px;
+  }
+  .ha-panel:not([hidden]) {
+    padding-inline: 9px;
+    font-size: 12px;
+  }
+  .ha-panel button {
+    min-height: 42px;
+    font-size: 12.5px;
+  }
+  .ha-summary > span {
+    gap: 1px 7px;
+  }
+}
+@container command (max-width: 390px) {
+  .ha-line .hb-tabs button {
+    flex-direction: column;
+    gap: 1px;
+    padding: 4px 1px;
+  }
+  .ha-toggle {
+    align-self: stretch;
+  }
+  .ha-panel button.ha-steps {
+    padding-inline: 8px;
+  }
+}

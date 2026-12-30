@@ -132,6 +132,64 @@
 .ct-hero .primary {
   padding-inline: 20px;
 }
+.ct-project-hero .ct-orbits {
+  max-width: 88%;
+}
+.ct-project-hero .cg-title {
+  gap: 3px;
+  white-space: nowrap;
+}
+.ct-project-hero .cg-open {
+  border: 1px solid var(--ct-forest);
+  background-color: var(--card);
+}
+.ct-project-hero .cg-open:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+@container command (width >= 690px) or (355px <= width <= 475px) {
+  .ct-project-hero .cg-title {
+    gap: 12px;
+  }
+  .ct-project-hero .cg-open {
+    width: auto;
+    gap: 6px;
+    padding-inline: 12px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 550;
+  }
+  .ct-project-hero .cg-open::after {
+    content: '控制指南';
+  }
+}
+@container command (max-width: 475px) {
+  .ct-project-hero .ct-title {
+    gap: 0;
+  }
+  .ct-project-hero .ct-title:has(.ct-live) {
+    display: grid;
+    grid-template-columns: auto max-content;
+    align-items: center;
+    gap: 2px 5px;
+  }
+  .ct-project-hero .ct-title:has(.ct-live) > div:first-child,
+  .ct-project-hero .ct-title:has(.ct-live) .cg-title {
+    display: contents;
+  }
+  .ct-project-hero .ct-title .eyebrow {
+    display: none;
+  }
+  .ct-project-hero .ct-title h1 {
+    margin-top: 0;
+  }
+  .ct-project-hero .cg-open {
+    grid-area: 1/2/3;
+  }
+  .ct-project-hero .ct-live {
+    white-space: nowrap;
+  }
+}
 .ct-toolbar {
   padding: 16px 0;
   gap: 10px 16px;

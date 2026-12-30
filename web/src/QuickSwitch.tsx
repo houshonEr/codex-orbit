@@ -14,6 +14,8 @@ import {
 import { hubRows, Switch, useHub, type Row } from './ControlHub'
 import { exactTurn } from './CommandLinks'
 import { HubSync } from './HubSync'
+import { homeProjectLabels } from './HomeControls'
+import { SwitchScope } from './SwitchScope'
 import { WatchBar, selectable as ready, useSwitchWatch } from './SwitchWatch'
 import { useHeldProgress } from './HeldProgress'
 import { PinButton, usePinned, type PinProps } from './HubPins'
@@ -38,7 +40,6 @@ type Props = PinProps & {
   open: (project: string, result?: Status, viewOnly?: boolean) => void
   close: () => void
 }
-const caption = ({ project, task }: Row) => project.name + ' · 第 ' + task.number + ' 轮 · ' + task.title
 const filters = { all: '全部', running: '进行中', interrupted: '已中断' }
 const limit = 16
 const turnKey = ({ task }: Row) =>
@@ -53,6 +54,7 @@ export function QuickSwitch(props: Props) {
   const [query, search] = useState('')
   const [state, filter] = useState<keyof typeof filters>('all')
   const [scope, choose] = useState('')
+  const [overview, disclose] = useState(false)
   const [only, narrow] = useState(false)
   const [focusPin, focus] = useState('')
   const [size, more] = useState(limit)
@@ -137,14 +139,16 @@ export function QuickSwitch(props: Props) {
       />
     )
   const match = turnSearch(query, 'switch')
+  const label = homeProjectLabels(board)
+  const caption = ({ project, task }: Row) =>
+    label(project.id, project.name) + ' · 第 ' + task.number + ' 轮 · ' + task.title
   const inScope = (id: string) => !scope || (!unavailable && scope === id)
-  const matches = candidates.filter(
-    (r) =>
-      inScope(r.project.id) &&
-      (!only || saved.has(r)) &&
-      (state === 'all' || state === r.turn.state) &&
-      match(r),
+  // The overview uses the same turn filters across *all* authorized projects,
+  // before the project selection, pins, history and pagination split the list.
+  const filtered = candidates.filter(
+    (r) => (!only || saved.has(r)) && (state === 'all' || state === r.turn.state) && match(r),
   )
+  const matches = filtered.filter((r) => inScope(r.project.id))
   // Pinned turns keep their manual order and their previous-turn delta. A
   // blocked pin must never inherit the actions of its former, ready row.
   const pinned = saved.rows(matches)
@@ -199,6 +203,12 @@ export function QuickSwitch(props: Props) {
     ask(undefined)
     notify(false)
   }
+  function chooseProject(id: string) {
+    if (!gate.current() || (id && !choices.some((p) => p.id === id))) return
+    choose(id)
+    disclose(false)
+    reset()
+  }
   function reviewTarget(row: Row) {
     if (!gate.current() || row.epoch !== gate.epoch || !ready(row)) return
     watch.clear()
@@ -223,7 +233,7 @@ export function QuickSwitch(props: Props) {
   const held = (row: Row) => (
     <div key={row.task.id} className="qs-held" data-pinned={saved.has(row)}>
       <div className="qs-identity">
-        <strong>{row.project.name}</strong>
+        <strong>{label(row.project.id, row.project.name)}</strong>
         <span>第 {row.task.number} 轮</span>
         {saved.has(row) && <span className="qs-badge">暂不可接管</span>}
         {pin(row)}
@@ -243,7 +253,7 @@ export function QuickSwitch(props: Props) {
       <div key={task.id} className="qs-card" data-paused={paused} data-pinned={saved.has(row)}>
         <span className="qs-identity">
           <ProjectMark project={project} />
-          <strong>{project.name}</strong>
+          <strong>{label(project.id, project.name)}</strong>
           <span>第 {task.number} 轮</span>
           {prior && saved.has(row) && <span className="qs-badge">最近接管</span>}
           {pin(row)}
@@ -328,7 +338,7 @@ export function QuickSwitch(props: Props) {
             <Radio size={17} />
             <div>
               <span>
-                当前接管 · {current.project.name} · 第 {current.task.number} 轮
+                当前接管 · {label(current.project.id, current.project.name)} · 第 {current.task.number} 轮
               </span>
               <b>{current.task.title}</b>
             </div>
@@ -380,14 +390,7 @@ export function QuickSwitch(props: Props) {
                   </button>
                 )}
               </label>
-              <Choice
-                title="筛选切换项目"
-                selected={unavailable ? 'removed' : scope}
-                select={(id) => {
-                  choose(id)
-                  reset()
-                }}
-              >
+              <Choice title="筛选切换项目" selected={unavailable ? 'removed' : scope} select={chooseProject}>
                 <option value="">全部项目</option>
                 {unavailable && (
                   <option value="removed" disabled>
@@ -396,7 +399,7 @@ export function QuickSwitch(props: Props) {
                 )}
                 {choices.map((p) => (
                   <option value={p.id} key={p.id}>
-                    {p.name}
+                    {label(p.id, p.name)}
                   </option>
                 ))}
               </Choice>
@@ -428,6 +431,21 @@ export function QuickSwitch(props: Props) {
                 仅看固定
               </button>
             </div>
+            {(choices.length > 1 || scope) && (
+              <SwitchScope
+                projects={choices}
+                label={label}
+                rows={filtered}
+                filtered={!!query.trim() || state !== 'all' || only}
+                current={current?.project.id}
+                temporary={temp?.project}
+                retained={!!temp && temp.project !== data?.activeProject}
+                scope={scope}
+                select={chooseProject}
+                open={overview}
+                toggle={() => disclose(!overview)}
+              />
+            )}
             {watch.target && (
               <WatchBar
                 row={watch.target}
@@ -495,6 +513,7 @@ export function QuickSwitch(props: Props) {
                         <FinishedCard
                           key={row.task.id}
                           {...row}
+                          project={{ ...row.project, name: label(row.project.id, row.project.name) }}
                           board={board}
                           show={() => {
                             if (gate.current()) props.showResult(row.task)
