@@ -1,0 +1,78 @@
+.qs-delta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.qs-delta > span {
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.5;
+  white-space: nowrap;
+  padding: 3px 7px;
+  border-radius: 6px;
+  color: var(--teal);
+  background: var(--soft-green);
+}
+.qa-finished {
+  min-width: 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  border: 1px solid var(--ct-forest);
+  border-radius: 13px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--teal) 6%, var(--card)), var(--card));
+}
+.qa-finished[data-success='false'] {
+  border-color: var(--ct-copper);
+  background: var(--ct-wash);
+}
+.qa-finished > b,
+.qa-finished > p {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.qa-finished > p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.qa-finished > div:last-child,
+.qa-finished > div:last-child span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--teal);
+}
+.qa-finished[data-success='false'] > div:last-child span {
+  color: var(--ct-signal);
+}
+.qa-finished > div:last-child {
+  justify-content: space-between;
+  margin-top: auto;
+  flex-wrap: wrap;
+}
+.qa-finished > div:last-child .secondary {
+  padding: 8px 12px;
+  font-size: 13px;
+  min-height: 42px;
+}
+.qa-photo {
+  height: 124px;
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--card);
+}
+.qa-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}

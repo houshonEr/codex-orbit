@@ -18,18 +18,19 @@ import type { Row } from './ControlHub'
 import { Sheet } from './ControlParts'
 import './HubPreview.css'
 
-// Freeze only the order, never titles, pictures or authorization data. Polling
+// Freeze only order and identity, never titles, pictures or action tickets. Polling
 // may reorder tasks while a user reads a card. Don't jump to a different turn.
 const keyOf = (r: Row) => JSON.stringify([r.project.id, r.task.id, r.task.number])
 type Deck = { keys: string[]; key: string; epoch: number }
-export function usePreview() {
+export function usePreview(identify = keyOf) {
   const [deck, set] = useState<Deck>()
   return {
+    identify,
     deck,
     close: () => set(undefined),
     select: (key: string) => set((d) => d && { ...d, key }),
     show: (rows: Row[], target: Row) =>
-      set({ keys: rows.map(keyOf), key: keyOf(target), epoch: target.epoch }),
+      set({ keys: rows.map(identify), key: identify(target), epoch: target.epoch }),
   }
 }
 
@@ -173,9 +174,9 @@ export function Preview({
   epoch: number
   valid: boolean
   local: boolean
-  locate: (row: Row) => void
+  locate?: (row: Row) => void
 }) {
-  const { deck, select, close } = preview
+  const { deck, select, close, identify } = preview
   const live = new Map(
     rows
       .filter(
@@ -183,12 +184,12 @@ export function Preview({
           r.task.state === r.turn.state &&
           (local || ['trusted', 'temporary', 'active'].includes(r.member.mode)),
       )
-      .map((r) => [keyOf(r), r]),
+      .map((r) => [identify(r), r]),
   )
   const active = deck && valid && deck.epoch === epoch
   const row = active ? live.get(deck.key) : undefined
   const visible = active ? deck.keys.filter((k) => live.has(k)) : []
-  const index = row ? visible.indexOf(keyOf(row)) : -1
+  const index = row ? visible.indexOf(identify(row)) : -1
   // A missing record is terminal for this view, even if a later refresh
   // restores the same task after a change in scope.
   const [expired, expire] = useState(false)
@@ -245,13 +246,13 @@ export function Preview({
             >
               <ArrowRight size={17} />
             </button>
-            <button className="secondary pv-find" onClick={() => locate(row)}>
-              定位卡片
+            <button className="secondary pv-find" onClick={() => (locate ? locate(row) : close())}>
+              {locate ? '定位卡片' : '返回列表'}
             </button>
           </div>
         ) : (
           <button className="secondary" onClick={close}>
-            返回任务台
+            {locate ? '返回任务台' : '返回列表'}
           </button>
         )
       }
@@ -261,13 +262,13 @@ export function Preview({
           <Page archive={archive} key={keyOf(row)} row={row} />
           <div className="pv-hint">
             <Eye size={15} />
-            只读浏览 · 仅限打开时筛选的任务
+            {locate ? '只读浏览 · 仅限打开时筛选的任务' : '只读速览 · 返回列表后再选择要接管的任务'}
           </div>
         </>
       ) : (
         <p className="ct-alert" role="alert">
           <CircleAlert size={17} />
-          连接、任务或权限已变化，请返回任务台重新查看。
+          连接、任务或权限已变化，请返回{locate ? '任务台' : '列表'}重新查看。
         </p>
       )}
     </Sheet>

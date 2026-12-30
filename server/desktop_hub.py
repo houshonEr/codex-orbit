@@ -157,6 +157,7 @@ class Hub:
         c.app.remote.bind_projects(approved, rules, additions)
         self.setup = None
         for pid in additions:
+            c.alongside.offers.pop(pid, None)
             c._log(pid, f"已信任手机 · 桌面接管 {fields['days']} 天")
 
     def _reason(self, project, grant, lease, rule):
@@ -182,7 +183,7 @@ class Hub:
             return "正在核对上一次操作。"
         return ""
 
-    def read(self, scope, view, grant, devices):
+    def read(self, scope, view, grant, devices, *, viewer=None):
         c = self.c
         projects = self.projects(scope, view)
         rules = c.app.remote.settings.trusted(c.owner)
@@ -229,6 +230,7 @@ class Hub:
                     reason=self._reason(pid, grant, lease, rule),
                     tasks=tasks,
                     ticket=offer["ticket"] if offer else "",
+                    **({"switchRef": offer["switchRef"]} if offer and offer["ticket"] else {}),
                 )
             )
         setup, free = "", 0
@@ -241,9 +243,12 @@ class Hub:
                     item["mode"] = "blocked"
                     if not item["reason"]:
                         item["reason"] = "请先授权外出设备。" if not devices else "无法核验项目目录。"
+        now = ms()
+        last = c.picker.received(viewer, active, source, groups, now) if grant else None
         return dict(
             local=not grant,
-            serverTime=ms(),
+            serverTime=now,
+            **({"lastSwitch": last} if last else {}),
             readiness=readiness(c, grant, active, source, data),
             projects=visible,
             inbox=inbox,

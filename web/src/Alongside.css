@@ -1,0 +1,47 @@
+.ag-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding: 14px 16px;
+  border: 1px solid var(--ct-forest);
+  border-radius: 14px;
+  background: linear-gradient(124deg, var(--soft-green), var(--card));
+  overflow-wrap: anywhere;
+}
+.ag-panel .ag-origin,
+.ag-panel h3,
+.ag-panel .ag-deadline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ag-panel svg {
+  flex-shrink: 0;
+}
+.ag-panel .ag-origin,
+.ag-panel h3 {
+  font-size: 14px;
+  color: var(--teal);
+  font-weight: 650;
+}
+.ag-panel .ag-deadline,
+.ag-panel p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.65;
+}
+.ag-panel p.ag-until {
+  color: var(--teal);
+  border-top: 1px dashed var(--ct-forest);
+  padding-top: 8px;
+  font-weight: 600;
+}
+@media (max-width: 420px) {
+  .ag-panel {
+    padding: 12px;
+  }
+  .ag-panel .ag-deadline {
+    font-size: 12px;
+  }
+}

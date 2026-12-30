@@ -1,0 +1,80 @@
+.sr-check {
+  display: grid;
+  gap: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.sr-check p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.sr-state,
+.sr-window {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.sr-state {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 14px;
+  padding: 14px;
+  color: var(--ink);
+}
+.sr-check[data-state='received'] .sr-state {
+  background: var(--soft-green);
+  border-color: color-mix(in srgb, var(--teal) 22%, var(--line));
+  color: var(--teal);
+}
+.sr-state strong {
+  font-size: 16px;
+}
+.sr-state svg,
+.sr-window svg {
+  margin-top: 3px;
+}
+.sr-window[data-window='ready'] svg,
+.sr-window[data-window='paused'] svg {
+  color: var(--teal);
+}
+.sr-window p,
+.sr-state p {
+  margin-top: 3px;
+}
+.sr-window {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.sr-turn {
+  display: grid;
+  gap: 3px;
+}
+.sr-turn span {
+  font-size: 13px;
+  color: var(--teal);
+  font-weight: 600;
+}
+.sr-turn strong {
+  font-size: 15px;
+}
+.ct-sheet .ct-actions:has(.sr-read) > button {
+  min-height: 44px;
+}
+@media (max-width: 540px) {
+  .ct-sheet .ct-actions:has(.sr-read) {
+    display: grid;
+    gap: 7px;
+    grid-template-columns: 1fr 1fr;
+  }
+  .ct-sheet .ct-actions:has(.sr-view) {
+    grid-template-columns: 0.75fr 1fr 1fr;
+  }
+  .ct-sheet .ct-actions:has(.sr-read) > button {
+    padding-inline: 3px;
+    min-width: 0;
+    width: 100%;
+    font-size: 14px;
+  }
+}

@@ -139,11 +139,29 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 ### 项目内的跨项目切换
 
-`QuickSwitch` 和全项目任务台复用 `useHub`、`hubRows` 和 `Switch`，请求仍通过 `control/trust/switch`。只有收到有效回执后，`recentTurns.ts` 才会记录刚离开的轮次。当前会话只存四组项目、任务、轮次标识。可见性变化、离线、轮次变化和权限变化使旧确认失效。测试见 `tests/quick_switch.mjs`，随 `npm run test:desktop` 运行。
+`QuickSwitch` 和全项目任务台复用 `useHub`、`hubRows` 和 `Switch`，请求仍通过 `control/trust/switch`。只有收到有效回执后，`recentTurns.ts` 才会记录刚离开的轮次。当前控制页最多保存四组项目、对话、任务、轮次标识及计数。可见性变化、离线、轮次变化和权限变化使旧确认失效。测试见 `tests/quick_switch.mjs`，随 `npm run test:desktop` 运行。
 
 ### 当前任务卡与首次使用
 
 手机先显示当前任务与操作，桌面核对步骤和任务计划单独呈现。临时项目摘要仅在同一项目、截止时间和新鲜状态匹配时显示。控制页按控制权限、可选轮次、筛选条件和连接状态选择提示。浏览器测试包括 `tests/hub_start.mjs`、`tests/quick_switch.mjs` 与 `tests/desktop_ui.mjs`。
+
+### 在保留桌面授权时增开临时控制
+
+`server/alongside.py` 在控制锁内管理电脑专用短时确认。电脑读取目标项目的 `status.alongside`，仅在最后明确确认时提交 `control/enable/alongside`。电脑确认与设备、两项目、原控制批次和期限绑定，最长两分钟。不接受换设备、改动原授权或复用过期确认。原 `enable` 保留独占检查。
+
+运行 `python -m unittest tests.test_alongside` 和 `npm run test:desktop` 复核并发、撤销、旧确认失效、独立关闭与手动选择权限。
+
+### 切换前速览
+
+`QuickSwitch` 复用 `HubPreview`。按打开时已加载的列表冻结预览次序，返回时保留筛选、焦点和滚动位置。预览期间重新核对项目、对话、轮次、状态、授权和接管来源。轮次或权限变化时中止预览。见 `tests/quick_switch.mjs` 的横屏、快照、撤销和离线测试。
+
+### 核对切换回执
+
+`Picker` 给跨项目选择提供与提交凭据分离的核对标识。`SwitchReceipt` 只在实际接管目标匹配后记入对应连接，读取时验证访问者、有效授权、当前对话和目标，按服务器时间与单调时钟过期。前端只认用户点击时的标识，未收到回执时只读任务台并分别呈现送达和窗口状态。`tests/test_switch_receipt.py` 和 `tests/switch_receipt.mjs` 覆盖错序响应、过期、访问范围变化和断线。
+
+### 离开后的进展
+
+`Away` 对比 `recentTurns` 保存的计数和当前看板，只显示可靠的正差值。结束卡片要求看板确认结束且任务台不再列出该轮次。状态错序、归档、撤权和两种完成顺序见 `tests/quick_switch.mjs`。
 
 ### 手机选定运行任务
 

@@ -188,7 +188,7 @@
   color: var(--muted);
   flex-wrap: wrap;
 }
-.pv-nav .secondary {
+.ct-sheet .pv-nav .secondary {
   font-family: inherit;
   font-size: 13px;
   min-width: 42px;
@@ -250,4 +250,87 @@
 }
 .pv-sequence .icon-btn:disabled {
   opacity: 0.4;
+}
+@media (min-width: 750px) {
+  .ct-sheet.ct-wide:has(.pv-sheet) {
+    width: min(754px, calc(100% - 48px));
+  }
+  .pv-topic {
+    grid-template-columns: minmax(0, 50%) minmax(0, 1fr);
+  }
+  .pv-figure .cover {
+    height: 186px;
+  }
+}
+/* Keep the snapshot controls alongside the progress report on a rotated phone. */
+@media (min-width: 610px) and (max-height: 500px) {
+  .ct-sheet.ct-wide:has(.pv-sheet, .qs-switch) {
+    width: min(780px, calc(100% - max(28px, 2 * env(safe-area-inset-left), 2 * env(safe-area-inset-right))));
+    max-height: calc(100dvh - 16px - env(safe-area-inset-bottom));
+  }
+  .ct-sheet:has(.pv-sheet, .qs-switch) .popup-inside > header,
+  .ct-sheet:has(.pv-sheet, .qs-switch) footer {
+    padding: 6px 16px;
+  }
+  .ct-sheet:has(.pv-sheet, .qs-switch) .popup-body {
+    padding: 10px 16px;
+    gap: 10px;
+  }
+  .pv-sheet {
+    grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+    grid-template-areas:
+      'project project'
+      'photo title'
+      'photo progress'
+      'stats diff';
+    gap: 6px 16px;
+    align-items: start;
+  }
+  .pv-sheet > .pv-line {
+    grid-area: project;
+  }
+  .pv-topic {
+    display: contents;
+  }
+  .pv-pictures {
+    grid-area: photo;
+  }
+  .pv-figure .cover {
+    height: clamp(90px, 32dvh, 155px);
+  }
+  .pv-topic > div:last-child {
+    grid-area: title;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 9px;
+    align-items: center;
+  }
+  .pv-topic h3 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .pv-topic small {
+    grid-column: 1 / -1;
+  }
+  .pv-body {
+    grid-area: progress;
+    padding: 10px 12px;
+    gap: 6px;
+  }
+  .pv-stats {
+    grid-area: stats;
+    font-size: 12px;
+    align-self: center;
+  }
+  .pv-stats:last-child {
+    grid-column: 1 / -1;
+  }
+  .pv-stats span {
+    gap: 4px;
+  }
+  .pv-diff {
+    grid-area: diff;
+    margin: 0;
+    align-self: center;
+  }
 }

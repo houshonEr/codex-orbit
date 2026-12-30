@@ -4,11 +4,35 @@ from __future__ import annotations
 
 import secrets
 import time
+from dataclasses import dataclass, field
 
 from .auto_desktop import Offer
 from .codex import CodexError
 from .control_target import live_target
+from .relay import ms
 from .remote import RemoteDenied
+
+RECEIPT_SECONDS = 30 * 60
+
+
+@dataclass(frozen=True, repr=False)
+class SwitchOffer(Offer):
+    ref: str = field(default_factory=lambda: secrets.token_hex(12))
+
+
+@dataclass(frozen=True, repr=False)
+class SwitchReceipt:
+    """Attached to the selected binding, never to a reusable ticket or command."""
+
+    viewer: object
+    ref: str
+    project: str
+    task: str
+    received: int = field(default_factory=ms)
+    deadline: float = field(default_factory=lambda: time.monotonic() + RECEIPT_SECONDS)
+
+    def expired(self, now):
+        return not 0 <= now - self.received < RECEIPT_SECONDS * 1000 or self.deadline <= time.monotonic()
 
 
 class Picker:
@@ -17,11 +41,38 @@ class Picker:
     def __init__(self, control):
         self.c = control
         self.offers: dict[str, Offer] = {}
-        self.hub_offers: dict[str, Offer] = {}
+        self.hub_offers: dict[str, SwitchOffer] = {}
 
     def clear(self):
         self.offers.clear()
         self.hub_offers.clear()
+
+    def prune_receipt(self):
+        row = self.c.desktop.session
+        receipt = getattr(row, "last_switch", None)
+        if receipt and receipt.expired(ms()):
+            row.last_switch = None
+
+    def received(self, viewer, lease, row, groups, now):
+        """Read only the caller's current selection, independently of UI readiness."""
+        receipt = row.last_switch if viewer is not None and row and row.lease is lease else None
+        if not receipt or receipt.viewer is not viewer:
+            return None
+        if (
+            receipt.expired(now)
+            or not lease.fresh()
+            or not lease.selectable
+            or not lease.lock_access
+            or lease.project != receipt.project
+            or row.task != receipt.task
+            or not any(
+                t["id"] == row.task and t["thread"] == row.spec["thread"]
+                for t in groups.get(lease.project, ())
+            )
+        ):
+            row.last_switch = None
+            return None
+        return dict(ref=receipt.ref, project=receipt.project, task=receipt.task, received=receipt.received)
 
     @staticmethod
     def latest(scope, view):
@@ -137,7 +188,10 @@ class Picker:
         prior = offers.get(project)
         now = time.monotonic()
         if not prior or prior.deadline <= now or prior.identity != identity:
-            prior = offers[project] = Offer(identity, secrets.token_hex(16), now + 90)
+            factory = SwitchOffer if across else Offer
+            prior = offers[project] = factory(identity, secrets.token_hex(16), now + 90)
+        if across:
+            result["switchRef"] = prior.ref
         result.update(
             ticket=prior.ticket,
             tasks=[item[0] for item in choices],
@@ -146,7 +200,7 @@ class Picker:
         )
         return result
 
-    def choose(self, fields, scope, view, grant, *, across=False):
+    def choose(self, fields, scope, view, grant, *, across=False, viewer=None):
         project, task = fields["project"], fields["task"]
         c = self.c
         rule = c._trust(project, grant, view)
@@ -175,8 +229,14 @@ class Picker:
                 selection=spec,
                 across=across,
             )
-            return
-        c.desktop.select(spec, lease)
+        else:
+            c.desktop.select(spec, lease)
+        # A lost HTTP response is not a failed selection. Record only after
+        # the lease and binding have actually been committed under Control.lock.
+        if across and viewer is not None:
+            row = c.desktop.bound(project)
+            if row and row.lease is c.lease and row.task == task:
+                row.last_switch = SwitchReceipt(viewer, offer["switchRef"], project, task)
 
 
 class Route:

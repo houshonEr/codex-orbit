@@ -2,7 +2,14 @@ import { useState, useEffect, type Dispatch, type SetStateAction } from 'react'
 import type { Hub, Row } from './ControlHub'
 import type { Board } from './model'
 
-type TurnKey = { project: string; task: string; number: number }
+import { baseline } from './Away'
+export type TurnKey = {
+  project: string
+  task: string
+  thread: string
+  number: number
+  counts: ReturnType<typeof baseline>
+}
 export type Recent = { keys: TurnKey[]; update: Dispatch<SetStateAction<TurnKey[]>> }
 export function useRecent(): Recent {
   const [keys, update] = useState<TurnKey[]>([])
@@ -13,11 +20,15 @@ const allowed = (member: Hub['projects'][number]) => ['temporary', 'trusted', 'a
 
 export function recentIndex(keys: TurnKey[], row: Row) {
   return keys.findIndex(
-    (k) => k.project === row.project.id && k.task === row.task.id && k.number === row.task.number,
+    (k) =>
+      k.project === row.project.id &&
+      k.task === row.task.id &&
+      k.number === row.task.number &&
+      k.thread === row.task.thread,
   )
 }
 
-// Keep only the identity of a turn we actually left after a valid switch receipt.
+// Keep its identity and aggregate counters only after a confirmed switch.
 // Titles, rights and tickets must be looked up separately on every visit.
 export function usePreviousTurn(recent: Recent, data: Hub | undefined, board: Board, fresh: boolean) {
   const { keys, update } = recent
@@ -29,12 +40,13 @@ export function usePreviousTurn(recent: Recent, data: Hub | undefined, board: Bo
       return (
         member &&
         allowed(member) &&
-        member.tasks.some((t) => t.task === k.task) &&
+        (!data.serverTime || member.until > data.serverTime) &&
         task &&
         task.project === k.project &&
         task.number === k.number &&
+        task.thread === k.thread &&
         !task.archived &&
-        (task.state === 'interrupted' || task.state === 'running') &&
+        ['interrupted', 'running', 'done', 'failed'].includes(task.state) &&
         board.projects.some((p) => p.id === k.project)
       )
     })
@@ -53,7 +65,13 @@ export function usePreviousTurn(recent: Recent, data: Hub | undefined, board: Bo
       !task.archived &&
       task.state === prior.state &&
       task.id !== next.task.id
-        ? { project: task.project, task: task.id, number: task.number }
+        ? {
+            project: task.project,
+            task: task.id,
+            number: task.number,
+            thread: task.thread,
+            counts: baseline(task, board),
+          }
         : undefined
     update((old) => {
       const others = old.filter((k) => k.task !== next.task.id && k.task !== previous?.task)

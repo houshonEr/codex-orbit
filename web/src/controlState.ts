@@ -207,7 +207,35 @@ export type Receipt = {
   created: number
   updated: number
 }
+export type AlongsideOffer = {
+  project: string
+  device: string
+  until: number
+  ticket: string
+  expires: number
+}
+
+export function currentOffer(status: Status, now: number) {
+  const proof = status.alongside
+  if (
+    !status.local ||
+    !proof ||
+    status.enabled ||
+    status.temporaryProject ||
+    status.trust ||
+    !proof.ticket ||
+    !proof.project ||
+    status.project === proof.project ||
+    status.other !== proof.project ||
+    !(proof.until > now && proof.expires > now) ||
+    !status.devices.some((d) => d.id === proof.device)
+  )
+    return
+  return proof
+}
+
 export type Status = {
+  alongside?: AlongsideOffer | null
   parked?: boolean
   temporaryProject?: string
   temporaryUntil?: number
@@ -593,6 +621,38 @@ export function useControl(
       void read()
       return
     }
+    const alongside = op === 'enable/alongside'
+    if (alongside) {
+      const { ticket, focus, device, focusUntil, until, confirm } = fields as {
+        ticket: string
+        focus: string
+        device: string
+        focusUntil: number
+        until: number
+        confirm: boolean
+      }
+      const current = last && currentOffer(last, time)
+      if (
+        !local ||
+        !fresh.current ||
+        document.hidden ||
+        document.visibilityState !== 'visible' ||
+        !current ||
+        !ticket ||
+        status.alongside?.ticket !== ticket ||
+        current.ticket !== ticket ||
+        current.project !== focus ||
+        current.until !== focusUntil ||
+        current.device !== device ||
+        !Number.isSafeInteger(until) ||
+        until <= time ||
+        confirm !== true
+      ) {
+        fail('原桌面授权或连接已变化。请关闭此页，重新核对。')
+        void read()
+        return
+      }
+    }
     const resume = op === 'trust/resume'
     const pickingTask = op === 'trust/pick'
     if (pickingTask) {
@@ -658,7 +718,7 @@ export function useControl(
     if (receipt && !track)
       awaiting = { scope, channel: status.channel, id: receipt, expires: Date.now() + 600000 }
     try {
-      const admin = op === 'enable' || op === 'disable'
+      const admin = op === 'enable' || op === 'disable' || alongside
       const data = await api<Status | Preview>(
         'control/' + op,
         {
@@ -671,6 +731,21 @@ export function useControl(
         AbortSignal.timeout(25000),
       )
       if (seq !== version.current) return
+      if (alongside) {
+        const target = fields as { device: string; until: number; rights: Right[] }
+        if (
+          'ticket' in data ||
+          !data.local ||
+          !data.parked ||
+          !data.enabled ||
+          data.project !== project ||
+          data.device !== target.device ||
+          data.until !== target.until ||
+          data.rights.length !== target.rights.length ||
+          !data.rights.every((r) => target.rights.includes(r))
+        )
+          throw new Error()
+      }
       if ('ticket' in data) return data
       if (receipt) awaiting = undefined
       acceptStatus(data)

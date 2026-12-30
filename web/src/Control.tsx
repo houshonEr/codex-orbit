@@ -78,6 +78,8 @@ import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
 import { emptyPins } from './HubPins'
 import { useRecent, type Recent } from './recentTurns'
+import { Alongside, useAccessContext } from './Alongside'
+import { currentOffer } from './controlState'
 import { QuickSwitch } from './QuickSwitch'
 import { ArrowRightLeft } from 'lucide-react'
 import { TemporaryBanner } from './TemporaryControl'
@@ -229,9 +231,9 @@ export default function Control(props: Props) {
       <ControlProject
         key={project.id + '-' + revision}
         recent={recent}
-        switchTo={(id, result) => {
-          if (!result) return
-          setManual(false)
+        switchTo={(id, result, viewOnly = false) => {
+          if (!result && !viewOnly) return
+          setManual(viewOnly)
           open({ project: id })
           receive(result)
           revise((n) => n + 1)
@@ -549,7 +551,7 @@ function InboxAction({
 type Current = Props & {
   inspected?: () => void
   recent: Recent
-  switchTo: (id: string, result?: Status) => void
+  switchTo: (id: string, result?: Status, viewOnly?: boolean) => void
   manual: boolean
   project: Project
   choose: (id: string, compose?: boolean, manual?: boolean) => void
@@ -727,7 +729,7 @@ function Console({
   useEffect(() => {
     if (permitted && !limited) inspected?.()
   }, [permitted, limited, inspected])
-  const side = <AccessCard gate={gate} project={project} grant={manage} choose={choose} />
+  const side = <AccessCard focus={granted} gate={gate} project={project} grant={manage} choose={choose} />
   const source = (job: Job) => (job.thread ? threads.find((t) => t.thread === job.thread) : undefined)
   const decisions = decision && (
     <DecisionSheet
@@ -897,6 +899,10 @@ function Console({
       </header>
       {switching && !local && (
         <QuickSwitch
+          showResult={(task) => {
+            quick(false)
+            actions.open(task, 'result')
+          }}
           board={board}
           recent={recent}
           onChange={onChange}
@@ -1162,6 +1168,7 @@ function Console({
           )}
           {access && local && (enabled || !trusted) && (
             <AccessSheet
+              focus={granted}
               gate={gate}
               project={project}
               close={() => grant(false)}
@@ -1179,6 +1186,7 @@ function Console({
 }
 
 function AccessCard({
+  focus,
   gate,
   project,
   grant,
@@ -1186,10 +1194,12 @@ function AccessCard({
 }: {
   gate: Gate
   project: Project
+  focus?: Project
   grant: () => void
   choose: (id: string) => void
 }) {
   const { status, enabled, busy, time } = gate
+  const offer = currentOffer(status, time)
   const device = status.devices.find((d) => d.id === status.device)
   if (!status.local && status.resumed && trustedPhone(gate))
     return <DesktopTrust gate={gate} project={project} choose={choose} />
@@ -1239,11 +1249,15 @@ function AccessCard({
         </>
       ) : status.other ? (
         <>
-          <p className="ct-note">
-            {status.temporaryProject && trustedPhone(gate)
-              ? '同一台手机可在全项目任务台选择可用任务。临时授权保留至原到期时间。'
-              : '另一项目已开放手机控制。请先关闭，再授权当前项目。'}
-          </p>
+          {offer && focus && offer.project === focus.id ? (
+            <Alongside target={project} focus={focus} offer={offer} grant={busy ? undefined : grant} />
+          ) : (
+            <p className="ct-note">
+              {status.temporaryProject && trustedPhone(gate)
+                ? '同一台手机可在全项目任务台选择可用任务。临时授权保留至原到期时间。'
+                : '另一项目已开放手机控制。请前往已授权项目核对当前状态。'}
+            </p>
+          )}
           <button className="secondary" disabled={busy} onClick={() => choose(status.other)}>
             前往已授权项目
             <ArrowUpRight size={15} />
@@ -1278,24 +1292,46 @@ const rightText: Record<Right, string> = {
 
 function AccessSheet({
   project,
+  focus,
   gate,
   close,
   choose,
 }: {
   project: Project
+  focus?: Project
   gate: Gate
   close: () => void
   choose: (id: string) => void
 }) {
   const { busy, status, enabled, act } = gate
-  const [id, pick] = useState(() => (status.devices.length === 1 ? status.devices[0].id : ''))
+  const { offer, stale } = useAccessContext(gate, focus)
+  const [deadline, freeze] = useState(0)
+  const [id, pick] = useState(
+    () => offer?.device ?? (status.devices.length === 1 ? status.devices[0].id : ''),
+  )
   const [minutes, setDuration] = useState('30')
-  const [selected, setRights] = useState<Right[]>(['execute'])
+  const [selected, setRights] = useState<Right[]>(offer ? [] : ['execute'])
   const [verify, review] = useState(false)
   const available = status.devices.find((d) => d.id === id)
   const activeDevice = status.devices.find((d) => d.id === status.device)
-  const other = status.other
-  const allowed = !!available && selected.length > 0 && !busy
+  const other = !offer && status.other
+  const allowed = !!available && selected.length > 0 && !busy && (!offer || !verify || deadline > gate.time)
+  if (stale)
+    return (
+      <Sheet
+        icon={ShieldCheck}
+        title="手机控制授权"
+        busy={busy}
+        close={close}
+        footer={
+          <button className="secondary" onClick={close} disabled={busy}>
+            返回控制
+          </button>
+        }
+      >
+        <p role="alert">授权、设备或连接已变化，原确认已失效。请返回核对最新状态。</p>
+      </Sheet>
+    )
   return (
     <Sheet
       title="手机控制授权"
@@ -1335,7 +1371,30 @@ function AccessSheet({
               className="primary"
               disabled={!allowed}
               onClick={async () => {
-                if (!verify) return review(true)
+                if (!verify) {
+                  if (offer) freeze(gate.time + Number(minutes) * 60000)
+                  return review(true)
+                }
+                if (offer) {
+                  if (
+                    await act(
+                      'enable/alongside',
+                      {
+                        device: id,
+                        minutes: Number(minutes),
+                        rights: selected,
+                        until: deadline,
+                        confirm: true,
+                        ticket: offer.ticket,
+                        focus: offer.project,
+                        focusUntil: offer.until,
+                      },
+                      '已开启临时控制，原桌面授权保留',
+                    )
+                  )
+                    close()
+                  return
+                }
                 if (
                   await act(
                     'enable',
@@ -1346,7 +1405,7 @@ function AccessSheet({
                   close()
               }}
             >
-              {verify ? '确认授权' : '核对权限'}
+              {verify ? (offer ? '确认另开临时控制' : '确认授权') : '核对权限'}
             </button>
           )}
         </>
@@ -1375,11 +1434,20 @@ function AccessSheet({
           </div>
         </>
       ) : other ? (
-        <p>另一项目已启用手机控制，请先在对应项目中关闭授权。</p>
+        <p>另一项目已启用手机控制，请先在对应项目中核对授权。</p>
       ) : !status.devices.length ? (
         <p>请先在电脑「手机访问 → 外出访问」批准自己的 Tailscale 设备。局域网临时配对只能查看。</p>
       ) : (
         <>
+          {offer && focus && (
+            <Alongside target={project} offer={offer} focus={focus} until={verify ? deadline : undefined} />
+          )}
+          {offer && offer.expires - gate.time < 30000 && (
+            <p className="ct-note">
+              本次核对还剩 {Math.max(1, Math.ceil((offer.expires - gate.time) / 1000))}{' '}
+              秒。失效后请关闭并重新打开授权页。
+            </p>
+          )}
           {verify ? (
             <div className="ct-stack">
               {available ? (
@@ -1400,13 +1468,21 @@ function AccessSheet({
           ) : (
             <>
               <div className="ct-split">
-                <Choice title="控制设备" label="控制设备" selected={available ? id : ''} select={pick}>
+                <Choice
+                  title="控制设备"
+                  label="控制设备"
+                  selected={available ? id : ''}
+                  locked={!!offer}
+                  select={pick}
+                >
                   <option value="">选择外出设备</option>
-                  {status.devices.map((d) => (
-                    <option value={d.id} key={d.id}>
-                      {d.name} · {d.os}
-                    </option>
-                  ))}
+                  {status.devices
+                    .filter((d) => !offer || d.id === offer.device)
+                    .map((d) => (
+                      <option value={d.id} key={d.id}>
+                        {d.name} · {d.os}
+                      </option>
+                    ))}
                 </Choice>
                 <Choice title="控制时长" label="有效期" selected={minutes} select={setDuration}>
                   <option value="30">30 分钟</option>

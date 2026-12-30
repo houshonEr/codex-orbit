@@ -603,10 +603,16 @@ class Handler(BaseHTTPRequestHandler):
         else:
             snapshot = app.computer.get(force=force)
 
+        viewer = None
+
         def current():
+            nonlocal viewer
             if scope and app.accounts.current() != scope:
                 return False
             if grant:
+                if path in ("/api/control/hub", "/api/control/trust/switch"):
+                    viewer = app.remote.viewer(grant, raw)
+                    return viewer is not None
                 return app.remote.authenticated(grant, raw)
             return local or (app.lan_is_current() and app.share.check(raw))
 
@@ -619,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error("账号或项目已变化，请刷新后再操作。", 409)
             try:
                 data = app.control.act(
-                    path.removeprefix("/api/control/"), body, scope, snapshot, grant, current
+                    path.removeprefix("/api/control/"), body, scope, snapshot, grant, current, viewer=viewer
                 )
                 if path in ("/api/control/hub", "/api/control/summary") and app.relay:
                     # The text-only dialogue has an independent grant. Resolve its

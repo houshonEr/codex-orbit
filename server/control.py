@@ -11,6 +11,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 from .accounts import credential_revision
+from .alongside import Alongside
 from .auto_desktop import Automatic
 from .background import BackgroundHost
 from .codex import CodexError
@@ -61,6 +62,7 @@ RESUMED_ACTIONS = {
     "trust/end",
 }
 TRUST_PC = {"trust/save", "trust/forget", "trust/auto", "trust/batch", "trust/manage"}
+ENABLE = {"project", "device", "minutes", "rights", "confirm"}
 SIMPLE = {
     "summary": set(),
     "hub": set(),
@@ -72,7 +74,8 @@ SIMPLE = {
     "trust/resume": {"project", "id", "nonce", "confirm"},
     "status": {"project"},
     "disable": {"project"},
-    "enable": {"project", "device", "minutes", "rights", "confirm"},
+    "enable": ENABLE,
+    "enable/alongside": ENABLE | {"ticket", "focus", "focusUntil", "until"},
 }
 TASK = {
     "preview": {"mode", "task", "prompt", "image", "upload", "write", "model", "effort", "queue"},
@@ -137,6 +140,7 @@ def _check_fields(op, fields):
             "days",
             "confirm",
             "until",
+            "focusUntil",
             "allowed",
             "paused",
             "queue",
@@ -153,10 +157,16 @@ def _check_fields(op, fields):
         check_manage(fields)
     if op == "trust/batch":
         check_batch(fields)
-    if op in ("trust/return", "trust/pick", "trust/switch", "trust/batch") and not re.fullmatch(
-        "[a-f0-9]{32}", fields["ticket"]
-    ):
-        raise ValueError("自动接管凭据已失效，请刷新。")
+    if op == "enable/alongside" and any(type(fields[k]) is not int for k in ("until", "focusUntil")):
+        raise ValueError("请重新核对授权截止时间。")
+    if op in (
+        "trust/return",
+        "trust/pick",
+        "trust/switch",
+        "trust/batch",
+        "enable/alongside",
+    ) and not re.fullmatch("[a-f0-9]{32}", fields["ticket"]):
+        raise ValueError("确认已失效，请刷新后重新核对。")
     if "nonce" in fields and not re.fullmatch("[a-fA-F0-9]{32}", fields["nonce"]):
         raise ValueError("操作编号无效，请刷新后再试。")
 
@@ -235,6 +245,7 @@ class Control:
         self.desktop = Desktop(self)
         self.auto = Automatic(self)
         self.picker = Picker(self)
+        self.alongside = Alongside(self)
         self.hub = Hub(self)
         self.policy = Policy(self)
         self.checkpoints = {}
@@ -515,6 +526,7 @@ class Control:
                 and not self._same_root(lease, scope, view)
             ):
                 self._disable(lease)
+        self.picker.prune_receipt()
         self.deliveries.prune(allowed)
         if allowed is not None:
             self.paused.intersection_update(allowed)
@@ -834,6 +846,8 @@ class Control:
             log=log,
         )
         result["receipts"] = self.deliveries.for_project(project, result["channel"])
+        if not grant:
+            result["alongside"] = self.alongside.read(project, scope, view, devices)
         result["inbox"] = project_inbox(
             self, project, grant, lease, view, desktop=result["desktop"], live=result["live"]
         )
@@ -900,7 +914,7 @@ class Control:
             or grant
             and (
                 grant.principal != scope.principal
-                or op in ("enable", "disable")
+                or op in ("enable", "enable/alongside", "disable")
                 or op in TRUST_PC
                 or op in PC_ONLY
                 or op in LOCAL
@@ -1283,7 +1297,7 @@ class Control:
         if op == "send" or op == "pause" and not fields["paused"]:
             self._drain(scope, view, fields["project"])
 
-    def act(self, op, body, scope, view, grant, current):
+    def act(self, op, body, scope, view, grant, current, *, viewer=None):
         fields = dict(body)
         cap = fields.pop("until", None) if op == "enable" and not grant else None
         known = fields.pop("known", "") if op == "status" else ""
@@ -1300,20 +1314,24 @@ class Control:
         # again afterwards, in the same critical section as the requested change.
         # Do not delay a desktop stop or a decision on an unrelated device lookup. Device
         # labels are for display only. Grant creation always fetches and checks the peer anew.
+        enabling = op in ("enable", "enable/alongside")
         devices = (
             self._devices(scope)
-            if not grant and op in ("status", "enable", "hub", "trust/batch", "trust/manage")
+            if not grant and (enabling or op in ("status", "hub", "trust/batch", "trust/manage"))
             else None
         )
         approving = op == "trust/batch" or (op == "trust/manage" and fields["action"] == "renew")
         approved = self.app.remote.approved_grant(fields["device"]) if approving else None
-        candidate = self._candidate(scope, fields, devices, view, cap) if op == "enable" else None
+        candidate = (
+            self._candidate(scope, fields, devices, view, fields.get("until", cap)) if enabling else None
+        )
         if op == "preview":
             spec = prepare(self.app, scope, view, {k: v for k, v in fields.items() if k != "channel"})
         if (
             op
             in (
                 "enable",
+                "enable/alongside",
                 "send",
                 "pause",
                 "trust/resume",
@@ -1339,18 +1357,20 @@ class Control:
                     self.hub.add(fields, scope, view, devices, approved)
                 elif op == "trust/manage":
                     self.policy.apply(fields, scope, view, devices, approved)
-                hub = self.hub.read(scope, view, grant, devices or [])
+                hub = self.hub.read(scope, view, grant, devices or [], viewer=viewer)
                 if not grant:
                     hub["management"] = self.policy.read(scope, view, devices)
                 return hub
             if candidate:
-                if self.lease:
+                if op == "enable" and self.lease:
                     raise ValueError("请先关闭已有的手机控制授权。")
                 if not self.app.remote.valid_grant(candidate.grant) or not self._same_root(
                     candidate, scope, view
                 ):
                     raise RemoteDenied()
-                if self._trust(project, None, view):
+                if op == "enable/alongside":
+                    self.alongside.confirm(fields, candidate, scope, view, devices)
+                elif self._trust(project, None, view):
                     raise ValueError("本项目已记住接管权限。要更换授权，请先撤销设备信任。")
                 self.temporary = candidate
                 self._log(project, "开启手机控制")
@@ -1361,7 +1381,7 @@ class Control:
                 self._forget(project)
                 self._disable(target)
             elif op in ("trust/pick", "trust/switch"):
-                self.picker.choose(fields, scope, view, grant, across=op == "trust/switch")
+                self.picker.choose(fields, scope, view, grant, across=op == "trust/switch", viewer=viewer)
             elif op == "trust/return":
                 self.auto.advance(fields, scope, view, grant)
             elif op == "trust/resume":

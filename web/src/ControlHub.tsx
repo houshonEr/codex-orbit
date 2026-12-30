@@ -41,6 +41,7 @@ import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubP
 import { TemporaryBanner, TemporaryNote, temporaryMember } from './TemporaryControl'
 import { HubWork, WorkSummary, workGroups, type Work } from './HubWork'
 import { HubStart } from './HubStart'
+import { useSwitchReceipt } from './SwitchReceipt'
 
 type Turn = {
   task: string
@@ -50,6 +51,7 @@ type Turn = {
   selectable: boolean
 }
 type Member = {
+  switchRef?: string
   trustedUntil?: number
   trustedRights?: Right[]
   project: string
@@ -61,6 +63,7 @@ type Member = {
   ticket: string
 }
 export type Hub = {
+  lastSwitch?: { ref: string; project: string; task: string; received: number }
   work?: Work[]
   temporaryProject?: string
   temporaryUntil?: number
@@ -132,6 +135,8 @@ export function useHub({
   const [error, fail] = useState('')
   const [offline, unavailable] = useState(false)
   const [notice, tell] = useState('')
+  const [missing, missed] = useState<Row>()
+  const sampled = useRef(0)
   const [fresh, mark] = useState(false)
   const remember = usePreviousTurn(recent, data, board, fresh)
   const serial = useRef(0)
@@ -142,6 +147,7 @@ export function useHub({
   const read = useCallback(async () => {
     if (!visible() || reading.current || writing.current) return
     const id = serial.current
+    const started = performance.now()
     reading.current = true
     try {
       const result = await api<Hub>('control/hub', {}, AbortSignal.timeout(12000))
@@ -158,6 +164,7 @@ export function useHub({
       // Publish the snapshot and its buttons in the same turn. Otherwise a
       // click between a poll and React’s commit can fail the identity check.
       flushSync(() => {
+        sampled.current = started
         current.current = result
         set(result)
         mark(true)
@@ -218,6 +225,7 @@ export function useHub({
     }
   }, [read])
   const clear = () => {
+    missed(undefined)
     fail('')
     tell('')
   }
@@ -245,6 +253,7 @@ export function useHub({
             member &&
             member.ticket &&
             member.ticket === action.member.ticket &&
+            member.switchRef === action.member.switchRef &&
             member.tasks.some(
               (t) => t.task === action.task.id && t.selectable && t.state === action.turn.state,
             )
@@ -294,6 +303,7 @@ export function useHub({
       return true
     } catch (e) {
       if (id === serial.current) {
+        if (!batch && !(e instanceof HttpError && e.status < 500)) missed(action)
         fail(
           e instanceof HttpError && e.status < 500 ? e.message : '未收到回执，请核对最新状态。不会自动重发。',
         )
@@ -312,6 +322,10 @@ export function useHub({
   }
   return {
     data,
+    missing,
+    sampled: sampled.current,
+    visibleProject: (id: string) => board.projects.find((p) => p.id === id && id !== 'unassigned'),
+    viewOnly: (id: string) => open(id, undefined, true),
     epoch: epoch.current,
     current: () => !!data && current.current === data && visible() && !writing.current,
     busy,
@@ -893,6 +907,7 @@ export function Switch({
   const temporary = temporaryMember(data)
   const leavingTemp = !!temporary && temporary.project === data.activeProject
   const returning = !!temporary && temporary.project === project.id && !leavingTemp
+  const receipt = useSwitchReceipt(gate, row, data, latestTask)
   const valid =
     gate.fresh &&
     row.epoch === gate.epoch &&
@@ -902,6 +917,7 @@ export function Switch({
     latestTask.state === turn.state &&
     !latestTask.archived &&
     latestTask.number === task.number &&
+    latest?.switchRef === member.switchRef &&
     latest?.ticket === member.ticket &&
     latest.tasks.some((t) => t.task === task.id && t.state === turn.state && t.selectable)
   const paused = turn.state === 'interrupted'
@@ -912,21 +928,25 @@ export function Switch({
       icon={MonitorSmartphone}
       busy={gate.busy}
       close={close}
-      error={gate.error}
+      error={receipt ? undefined : gate.error}
       footer={
         <>
           <button className="secondary" disabled={gate.busy} onClick={close}>
             返回
           </button>
-          {valid && (
-            <button className="primary" disabled={gate.busy} onClick={() => void gate.submit(row)}>
-              {paused ? '确认定位' : '确认接管'}
-            </button>
-          )}
+          {receipt
+            ? receipt.actions
+            : valid && (
+                <button className="primary" disabled={gate.busy} onClick={() => void gate.submit(row)}>
+                  {paused ? '确认定位' : '确认接管'}
+                </button>
+              )}
         </>
       }
     >
-      {!valid ? (
+      {receipt ? (
+        receipt.body
+      ) : !valid ? (
         <p role="alert">
           {gate.offline
             ? '原确认已失效。请返回任务台，连接恢复后重新选择。'

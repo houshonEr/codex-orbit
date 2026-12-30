@@ -53,6 +53,7 @@ class Grant:
 class Session:
     grant: Grant
     deadline: float
+    viewer: object = field(default_factory=object, repr=False, compare=False)
 
 
 @dataclass
@@ -307,15 +308,19 @@ class Remote:
             return self._valid(grant)
 
     def authenticated(self, grant: Grant, raw_cookie: str | None) -> bool:
+        return self.viewer(grant, raw_cookie) is not None
+
+    def viewer(self, grant: Grant, raw_cookie: str | None) -> object | None:
+        """Identity for session-local UI state. This marker cannot authorize any request."""
         token = remote_token(raw_cookie)
         with self._mutex:
             if not self._valid(grant):
-                return False
+                return None
             session = self._sessions.get(token)
             if session and session.grant == grant:
                 self._last[grant.device] = int(time.time() * 1000)
-                return True
-            return False
+                return session.viewer
+            return None
 
     def _login(self, grant: Grant):
         # Bound the number of open sessions per device, evict the oldest first.

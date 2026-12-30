@@ -132,7 +132,9 @@ class Desktop:
 
     def disconnect(self):
         self.control.picker.clear()
+        self.control.alongside.offers.clear()
         if self.session:
+            self.session.last_switch = None
             if self.session.delivery:
                 self.session.delivery.settle("uncertain")
                 self.session.delivery = None
@@ -355,6 +357,7 @@ class Binding:
         self.mobile = False
         self.route: Route | None = None
         self.permission = object()
+        self.last_switch = None
         self.wake = threading.Event()
         self.action = self.head = self.screen = self.receipt = None
         self.delivery = None
@@ -379,6 +382,7 @@ class Binding:
 
     def permission_changed(self):
         self.route = None
+        self.last_switch = None
         self.c.picker.clear()
         # Permission epochs keep a revoked confirmation invalid even after a new opt-in.
         self.permission = object()
@@ -659,6 +663,7 @@ class Binding:
             if self.service.session is self:
                 if updated and kind == "recover":
                     self.task = updated["task"]
+                    self.last_switch = None
                 if kind in ("accept", "decline", "recover", "suspend"):
                     self.reset_probe()
                 if updated and permission is self.permission and kind in ("recover", "reveal"):
