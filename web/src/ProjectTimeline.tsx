@@ -1,11 +1,21 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Columns2, FileDiff, ImageOff, SplitSquareHorizontal } from 'lucide-react'
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronRight,
+  Columns2,
+  FileDiff,
+  ImageOff,
+  Search,
+  SplitSquareHorizontal,
+} from 'lucide-react'
 import { useFeed } from './feed'
 import Gallery from './Gallery'
-import { pad, roles, when, type Photo, type Task, type TaskActions } from './model'
+import { roles, type Photo, type Task, type TaskActions } from './model'
 import { Close, Modal, StateBadge } from './ui'
 import { TurnDesk, useTurn } from './TurnDesk'
 import './evolution.css'
+import { stamp, TurnPicker, type Side } from './TurnPicker'
 
 interface Props {
   items: Task[]
@@ -15,6 +25,8 @@ interface Props {
   onMark: (task: string) => void
 }
 type Pair = [string, string]
+// A live turn may gain replies and a new revision. Its identity must stay the same.
+const identity = (t: Task) => [t.project, t.thread, t.id, t.number, t.started].join('/')
 
 function summary(task: Task) {
   return task.brief?.focus || task.step || task.summary || '暂时没有公开回复'
@@ -44,7 +56,9 @@ function recommend(tasks: Task[], anchor?: Task): Pair {
     candidates.find((t) => t.updated < subject.updated && t.thread === subject.thread) ??
     candidates.find((t) => t.updated < subject.updated) ??
     candidates.at(-1)!
-  return other.updated <= subject.updated ? [other.id, subject.id] : [subject.id, other.id]
+  return other.updated <= subject.updated
+    ? [identity(other), identity(subject)]
+    : [identity(subject), identity(other)]
 }
 
 export default function ProjectTimeline({ items, all, actions, now, onMark }: Props) {
@@ -52,8 +66,6 @@ export default function ProjectTimeline({ items, all, actions, now, onMark }: Pr
   // The board supplies all tasks in this project in newest-first order, independently of timeline filters.
   const tasks = all
   const canCompare = tasks.length > 1 && tasks[0].project !== 'unassigned'
-  const a = pair && tasks.find((t) => t.id === pair[0])
-  const b = pair && tasks.find((t) => t.id === pair[1])
   return (
     <>
       <TurnDesk
@@ -64,14 +76,9 @@ export default function ProjectTimeline({ items, all, actions, now, onMark }: Pr
         mark={onMark}
         compare={canCompare ? (task) => select(recommend(tasks, task)) : undefined}
       />
-      {canCompare && a && b && <Comparison tasks={tasks} a={a} b={b} select={select} open={actions.open} />}
+      {pair && <Comparison tasks={tasks} pair={pair} select={select} open={actions.open} />}
     </>
   )
-}
-
-function stamp(t: Task) {
-  const d = new Date(t.updated)
-  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${when(t.updated)} · 第 ${t.number} 轮`
 }
 
 function choosePictures(left: Photo[], right: Photo[], chosen: Pair) {
@@ -81,30 +88,109 @@ function choosePictures(left: Photo[], right: Photo[], chosen: Pair) {
     images.find((img) => img.role === 'result' && !sameImage(img, except)) ??
     images.find((img) => img.role === 'review' && !sameImage(img, except)) ??
     images.find((img) => img.role !== 'input')
-  const first = a ?? pick(left, b)
-  const second = b ?? pick(right, first)
-  return [a ?? pick(left, second), second]
+  const first = chosen[0] ? a : pick(left, b)
+  const second = chosen[1] ? b : pick(right, first)
+  return [chosen[0] ? a : pick(left, second), second]
 }
 
-function Comparison({
+interface CompareProps {
+  tasks: Task[]
+  select: (pair?: Pair) => void
+  open: (task: Task) => void
+}
+
+function Comparison({ pair, tasks, select, open }: CompareProps & { pair: Pair }) {
+  const a = tasks.find((t) => identity(t) === pair[0])
+  const b = tasks.find((t) => identity(t) === pair[1])
+  const [expired, expire] = useState(false)
+  const [picker, search] = useState<Side>()
+  const [gallery, show] = useState<Photo[]>()
+  // Keep the back gesture local to each layer. No task, project or image identifiers in history.
+  useEffect(() => {
+    if (!history.state?.orbitCompare) history.pushState({ orbitCompare: true }, '')
+    const back = (event: PopStateEvent) => {
+      if (event.state?.orbit) return
+      if (!event.state?.orbitGallery) show(undefined)
+      if (!event.state?.orbitTurnPicker) search(undefined)
+      if (!event.state?.orbitCompare) select()
+    }
+    window.addEventListener('popstate', back)
+    return () => window.removeEventListener('popstate', back)
+  }, [select])
+  useEffect(() => {
+    if (expired || (a && b)) return
+    // Discard this comparison even if a later poll reintroduces a similar turn.
+    expire(true)
+    if (history.state?.orbitGallery || history.state?.orbitTurnPicker) history.back()
+  }, [a, b, expired])
+  const close = () => (history.state?.orbitCompare ? history.back() : select())
+  const find = (side: Side) => {
+    history.pushState({ orbitCompare: true, orbitTurnPicker: true }, '')
+    search(side)
+  }
+  const preview = (images: Photo[]) => {
+    history.pushState({ orbitCompare: true, orbitGallery: true }, '')
+    show(images)
+  }
+  if (!a || !b || expired)
+    return (
+      <Modal className="tp-expired" label="对比已失效" close={close}>
+        <h2>对比已失效</h2>
+        <p>所选轮次已变化或不再可见，请返回时间轴重新选择。</p>
+        <button className="secondary" onClick={close}>
+          返回时间轴
+        </button>
+      </Modal>
+    )
+  return (
+    <>
+      <Columns
+        a={a}
+        b={b}
+        tasks={tasks}
+        select={select}
+        open={open}
+        picker={picker}
+        find={find}
+        close={close}
+        preview={preview}
+      />
+      {gallery && <Gallery images={gallery} start={0} paired={gallery.length === 2} close={close} />}
+    </>
+  )
+}
+
+function useComparisonTurn(task: Task) {
+  const turn = useTurn(task)
+  return turn.detail && identity(turn.detail) !== identity(task) ? { ...turn, detail: undefined } : turn
+}
+
+function Columns({
   a,
   b,
   tasks,
   select,
   open,
-}: {
+  picker,
+  find,
+  close,
+  preview,
+}: CompareProps & {
   a: Task
   b: Task
-  tasks: Task[]
-  select: (pair?: Pair) => void
-  open: (task: Task) => void
+  picker?: Side
+  find: (side: Side) => void
+  close: () => void
+  preview: (photos: Photo[]) => void
 }) {
   const { imageUrl } = useFeed()
-  const left = useTurn(a)
-  const right = useTurn(b)
+  // Keep each detail request attached to the turn, even while swapping during a load.
+  const [flipped, flip] = useState(false)
+  const one = useComparisonTurn(flipped ? b : a)
+  const two = useComparisonTurn(flipped ? a : b)
+  const [left, right] = flipped ? [two, one] : [one, two]
   const [chosen, choose] = useState<Pair>(['', ''])
   const [failed, fail] = useState<string[]>([])
-  const [gallery, show] = useState<Photo[]>()
   const [first, second] = choosePictures(left.detail?.images ?? [], right.detail?.images ?? [], chosen)
   const missing = first && second && (failed.includes(first.id) || failed.includes(second.id))
   const same = sameImage(first, second)
@@ -113,21 +199,16 @@ function Comparison({
   const ready = first && second && !same && !missing
   const shared = new Set(left.detail?.changes.map((c) => c.name))
   const common = new Set(right.detail?.changes.filter((c) => shared.has(c.name)).map((c) => c.name))
-  // Keep the back gesture local to each layer. No task, project or image identifiers in history.
-  useEffect(() => {
-    if (!history.state?.orbitCompare) history.pushState({ orbitCompare: true }, '')
-    const back = (event: PopStateEvent) => {
-      if (event.state?.orbit) return
-      if (!event.state?.orbitGallery) show(undefined)
-      if (!event.state?.orbitCompare) select()
-    }
-    window.addEventListener('popstate', back)
-    return () => window.removeEventListener('popstate', back)
-  }, [select])
-  const close = () => (history.state?.orbitCompare ? history.back() : select())
-  const preview = (images: Photo[]) => {
-    history.pushState({ orbitCompare: true, orbitGallery: true }, '')
-    show(images)
+
+  function replace(side: Side, task?: Task) {
+    if (!task || task.project !== a.project || task.id === a.id || task.id === b.id) return
+    select(side === 'A' ? [identity(task), identity(b)] : [identity(a), identity(task)])
+    choose(side === 'A' ? ['', second?.id || chosen[1]] : [first?.id || chosen[0], ''])
+  }
+  function swap() {
+    choose([second?.id || chosen[1], first?.id || chosen[0]])
+    select([identity(b), identity(a)])
+    flip(!flipped)
   }
 
   return (
@@ -138,13 +219,31 @@ function Comparison({
             <h2>
               <Columns2 size={18} />
               跨轮对比
+              <small className="tp-relation">
+                {a.thread && a.thread === b.thread ? '同一对话' : '不同对话'}
+              </small>
             </h2>
             <Close action={close} label="关闭跨轮对比" />
           </header>
+          <div className="tp-tools">
+            <button aria-haspopup="dialog" onClick={() => find('A')}>
+              <Search size={15} />
+              查找 A
+            </button>
+            <button onClick={swap} aria-label="交换 A 和 B" title="交换轮次和选图">
+              <ArrowLeftRight size={16} />
+              交换
+            </button>
+            <button aria-haspopup="dialog" onClick={() => find('B')}>
+              <Search size={15} />
+              查找 B
+            </button>
+          </div>
           <div className="evo-columns">
             {[left, right].map(({ task, detail, pending, retry }, i) => {
               const side = i ? 'B' : 'A'
               const photo = i ? second : first
+              const lostImage = !!chosen[i] && !photo
               const other = i ? a : b
               return (
                 <section key={side} aria-label={'任务 ' + side}>
@@ -157,8 +256,10 @@ function Comparison({
                       value={task.id}
                       onChange={(e) => {
                         const id = e.target.value
-                        select(i ? [a.id, id] : [id, b.id])
-                        choose(i ? [chosen[0], ''] : ['', chosen[1]])
+                        replace(
+                          side,
+                          tasks.find((t) => t.id === id),
+                        )
                       }}
                     >
                       {tasks.map((t) => (
@@ -197,13 +298,21 @@ function Comparison({
                         ) : (
                           <>
                             <ImageOff size={18} />
-                            {photo ? '图片不可读取' : detail.images.length ? '仅有输入图' : '未记录图片'}
+                            {lostImage
+                              ? '原选图片已不可用'
+                              : photo
+                                ? '图片不可读取'
+                                : detail.images.length
+                                  ? '仅有输入图'
+                                  : '未记录图片'}
                           </>
                         )}
                       </div>
                       {!!detail.images.length && (
                         <label className="select-input">
-                          <span>{photo ? pictureLabel(photo) : '选择输入图'}</span>
+                          <span>
+                            {photo ? pictureLabel(photo) : lostImage ? '重新选择图片' : '选择输入图'}
+                          </span>
                           <ChevronDown size={14} />
                           <select
                             aria-label={'选择图片 ' + side}
@@ -215,7 +324,7 @@ function Comparison({
                           >
                             {!photo && (
                               <option value="" disabled>
-                                选择输入图
+                                {lostImage ? '重新选择图片' : '选择输入图'}
                               </option>
                             )}
                             {detail.images.map((img) => (
@@ -281,7 +390,19 @@ function Comparison({
           </div>
         </div>
       </Modal>
-      {gallery && <Gallery images={gallery} start={0} paired={gallery.length === 2} close={close} />}
+      {picker && (
+        <TurnPicker
+          tasks={tasks}
+          side={picker}
+          current={picker === 'A' ? a : b}
+          other={picker === 'A' ? b : a}
+          close={close}
+          choose={(t) => {
+            replace(picker, t)
+            close()
+          }}
+        />
+      )}
     </>
   )
 }

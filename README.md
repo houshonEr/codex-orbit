@@ -2,27 +2,27 @@
 
 **在手机上给电脑的 Codex 发任务，核对审批，逐轮查看改动和成果图。** 星轨运行在你的 Windows 电脑上。可以从原对话接着做，也可以选一张历史快照，圈出希望修改的地方，再交给 Codex。
 
-**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v3.6.0/Codex-Orbit-3.6.0-windows-x64.zip)**　·　[第一次使用](docs/guide.md#下载与启动)　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
+**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v3.7.0/Codex-Orbit-3.7.0-windows-x64.zip)**　·　[第一次使用](docs/guide.md#下载与启动)　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
 
 **首次使用**　在存有任务的 Windows 电脑上完整解压，双击 `Orbit.exe`，按[账号关联步骤](docs/guide.md#关联自己的账号)登录。星轨读取这台电脑上的记录。手机用浏览器打开[电脑提供的地址](docs/guide.md#手机访问)，由电脑批准后访问。
 
-![在首页看两个项目，切换前核对权限](docs/twinwide540.webp)
+![从原文找到任务，按轮次核对成果和文件](docs/versionwide600.webp)
 
 *截图使用示例账号与模拟任务。星轨是独立开发的本地项目看板，与 OpenAI 无隶属关系。*
 
-## v3.6.0 · 在首页看两个项目，切换前核对权限
+## v3.7.0 · 从原文找到任务，按轮次核对成果和文件
 
-手机接管项目 B 后，项目 A 的临时控制可以继续保留。在 **任务总览** 分别查看两个项目的队列和待确认数量，点「全项目任务台」核对正在进行的轮次。
+想找上周改过的那张图，在 **任务记录 → 更多筛选** 选更新时间和「归档成果图 → 有」。记得当时的一句话，也可以搜索关键词，点结果卡上的匹配标签核对原文。
 
-| 同时看两个项目 | 核对本次权限 | 回到原接管页 |
+| 查看匹配片段 | 同一对话的几轮任务 | 追踪同一文件 |
 | --- | --- | --- |
-| ![双项目控制](docs/twinphone540.webp) | ![本次可用权限](docs/rightschange500.webp) | ![从临时项目返回](docs/returnphone520.webp) |
+| ![搜索命中](docs/findsource570.webp) | ![选择对照的两轮](docs/turnpairpicker610.webp) | ![查看多轮改动](docs/fileturnphone620.webp) |
 
-- [任务总览](docs/guide.md#总览查看两个控制项目)可按项目筛选进行中的任务，单看「等你回复」或「未读更新」。[最近完成](docs/guide.md#按项目回看最近完成)支持按项目展开，直接看回复与改动。
-- 选择任务后，[核对追加、暂停和审批的权限及期限](docs/guide.md#核对本次可用权限)。暂时被占用时，可在切换面板点[可用时提醒我](docs/guide.md#关注暂不可接管的轮次)。仅当前面板在前台时提醒，仍需主动确认。
-- 点「查看临时控制」处理 A 的队列，再点[返回接管页](docs/guide.md#从临时控制返回接管页)。手机会核对 B 的原项目与轮次，无需重新接管。遇到限制时可查阅[控制指南](docs/guide.md#按问题查找操作步骤)。
+- [核对命中](docs/guide.md#核对搜索命中)只读取选中的任务详情。[更多筛选](docs/guide.md#按日期和成果筛选)支持日期、回复、文件、未读和归档图片组合查找。还可以[按对话](docs/guide.md#按对话整理任务记录)展开多轮记录。
+- 在项目工作台[查找项目版本](docs/guide.md#在项目成果中查找版本)，试试 `海报 V3` 或 `第 2 轮`。[跨轮对比](docs/guide.md#查找跨轮对比的两侧任务)可分别选择两轮任务，交换两侧时保留选图。
+- [文件汇总](docs/guide.md#按轮次追踪文件改动)能筛出多轮修改的文件，逐轮查看补丁。累计行数包括反复修改同一行的记录。
 
-[核对本次可用权限图文教程](docs/guide.md#核对本次可用权限) · [手机信任](docs/guide.md#手机信任) · [设备和权限](docs/privacy.md#桌面接管的范围) · [本版更新](docs/changes-3.6.0.md)
+[核对搜索命中图文教程](docs/guide.md#核对搜索命中) · [手机信任](docs/guide.md#手机信任) · [设备和权限](docs/privacy.md#桌面接管的范围) · [本版更新](docs/changes-3.7.0.md)
 
 ### 选择合适的控制方式
 
@@ -52,7 +52,7 @@
 
 **请只授权可信设备。** 手机原有的查看权限不会自动升级。控制授权覆盖这个项目中由星轨发起的电脑和手机任务，也适用于主动打开的共享终端。需要改代码时才选择「允许写入项目」。沙箱内允许的操作可能直接执行，审批不会逐条出现。本机插件、钩子和 MCP 也可能生效。其他独立客户端的任务请在原端或已配对的官方手机应用处理。
 
-[远程控制图文教程](docs/guide.md#远程控制) · [权限及数据范围](docs/privacy.md) · [完整更新说明](docs/changes-3.6.0.md)
+[远程控制图文教程](docs/guide.md#远程控制) · [权限及数据范围](docs/privacy.md) · [完整更新说明](docs/changes-3.7.0.md)
 
 ## 从进展到验收
 
@@ -81,7 +81,7 @@
 
 换电脑时，先在新机关联同一账号和工作区，再选择「合并恢复」。预检会列出每类记录的新增数量，已有项目资料保留本机版本。私有 ZIP 未加密，请妥善保管。原始 Codex 记录、登录、手机授权和监控目录需在新机另行准备。
 
-[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-3.6.0.md)
+[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-3.7.0.md)
 
 ## 单独提问，只发送文字
 
@@ -148,11 +148,11 @@
 
 | 下载 | 适用情况 |
 | --- | --- |
-| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v3.6.0/Codex-Orbit-3.6.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
-| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v3.6.0/Codex-Orbit-3.6.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
-| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v3.6.0/Codex-Orbit-3.6.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
+| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v3.7.0/Codex-Orbit-3.7.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
+| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v3.7.0/Codex-Orbit-3.7.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
+| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v3.7.0/Codex-Orbit-3.7.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
 
-两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v3.6.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
+两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v3.7.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
 
 ## 在手机上接着看
 
@@ -180,6 +180,6 @@
 | 手机能看却不能发任务 | 确认使用外出地址，在电脑「远程控制」核对设备、项目、执行权限和有效期。重启后重新开启临时权限。 |
 | 手机打不开 | 请使用电脑生成的手机地址。手机里的 `127.0.0.1` 指向手机自己。检查电脑休眠和两端网络。 |
 
-[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-3.6.0.md)
+[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-3.7.0.md)
 
 在 [Issues](https://github.com/houshonEr/codex-orbit/issues) 反馈时请只附版本号、现象和脱敏后的复现步骤。请勿公开真实任务、账号、设备地址、二维码、登录链接或配置文件。

@@ -1,0 +1,259 @@
+.ft-panel .desk-section-head {
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+.ft-panel .desk-file-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 22%) minmax(185px, 30%);
+  gap: 9px;
+  margin-bottom: 10px;
+}
+.ft-panel .desk-file-tools .select-input {
+  justify-content: flex-start;
+  max-width: none;
+  background: var(--card);
+  color: var(--muted);
+}
+.ft-panel .select-input > span {
+  max-width: none;
+  flex: 1;
+}
+.ft-panel .select-input:focus-within {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--teal) 18%, transparent);
+}
+.ft-selected {
+  grid-column: 1/-1;
+  color: var(--teal);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ft-panel > p[role='status'] {
+  color: var(--orange);
+  margin: 0 0 7px;
+}
+.ft-options,
+.ft-options > button,
+.ft-panel .ft-entry small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ft-options {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 6px 0 13px;
+}
+.ft-options > button {
+  min-height: 35px;
+  border-radius: 9px;
+  color: var(--teal);
+  font-size: 13px;
+  border: 1px solid var(--line);
+  padding: 0 10px;
+  background: var(--card);
+}
+.ft-options .ft-many b {
+  font: 550 12px var(--mono);
+}
+.ft-options > button:hover,
+.ft-options > button[aria-pressed='true'] {
+  background: var(--soft-green);
+  border-color: color-mix(in srgb, var(--teal) 52%, var(--line));
+}
+.ft-options .toggle button {
+  width: auto;
+  padding-inline: 12px;
+  min-height: 29px;
+  font-size: 13px;
+}
+.ft-panel .ft-entry {
+  border-radius: 11px;
+  margin-bottom: 8px;
+}
+.ft-panel .ft-entry[open] {
+  border-color: color-mix(in srgb, var(--teal) 45%, var(--line));
+}
+.ft-entry summary {
+  cursor: pointer;
+}
+.ft-entry summary:hover,
+.ft-entry[open] summary {
+  background: var(--wash);
+}
+.ft-entry summary:focus-visible,
+.ft-entry button:focus-visible {
+  outline-offset: -3px;
+  scroll-margin-block: calc(var(--bar) + 72px) 90px;
+}
+.ft-panel .ft-entry code {
+  color: var(--muted);
+  line-height: 1.6;
+}
+.ft-entry code strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ft-panel .ft-entry small {
+  font-size: 12px;
+  gap: 16px;
+}
+.ft-entry small span:first-child {
+  padding: 2px 8px;
+  border-radius: 7px;
+}
+.ft-entry small[data-many='true'] span:first-child {
+  background: var(--soft-green);
+  color: var(--teal);
+  font-weight: 640;
+}
+.ft-entry small time {
+  min-width: 82px;
+  text-align: right;
+}
+.ft-panel .ft-entry .diff {
+  min-width: 104px;
+  justify-content: flex-end;
+  gap: 9px;
+}
+.ft-panel .ft-entry button.ft-link {
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-areas: 'round title time lines arrow';
+  background: color-mix(in srgb, var(--surface) 54%, var(--card));
+  padding-left: 42px;
+}
+.ft-panel .ft-entry .ft-link:hover {
+  background: var(--wash);
+}
+.ft-number {
+  grid-area: round;
+  font-size: 12px;
+  font-weight: 580;
+}
+.ft-title {
+  grid-area: title;
+  color: var(--ink);
+}
+.ft-link:hover .ft-title {
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ft-link time {
+  grid-area: time;
+}
+.ft-entry .diff {
+  grid-area: lines;
+}
+.ft-link svg {
+  grid-area: arrow;
+}
+.ft-panel .ft-entry summary {
+  grid-template-areas: 'toggle name meta lines';
+}
+.ft-entry summary > svg {
+  grid-area: toggle;
+}
+.ft-entry summary code {
+  grid-area: name;
+}
+.ft-entry summary small {
+  grid-area: meta;
+}
+.ft-panel .ft-entry .ft-next {
+  display: flex;
+  justify-content: center;
+}
+@media (max-width: 900px) {
+  .ft-panel .desk-file-tools {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  }
+  .ft-panel .project-search {
+    grid-column: 1/-1;
+  }
+  .ft-panel .ft-entry small {
+    gap: 8px;
+  }
+  .ft-entry small time {
+    min-width: 0;
+  }
+  .ft-panel .ft-entry .diff {
+    min-width: 74px;
+  }
+}
+@media (max-width: 760px) {
+  .ft-panel > p {
+    font-size: 12px;
+    line-height: 1.65;
+    margin-bottom: 12px;
+  }
+  .ft-panel .desk-file-tools {
+    gap: 8px;
+  }
+  .ft-panel .select-input {
+    font-size: 12px;
+    padding-inline: 8px;
+    gap: 5px;
+  }
+  .ft-options > button,
+  .ft-options .toggle button {
+    font-size: 12px;
+    padding-inline: 9px;
+  }
+  .ft-options > button {
+    min-height: 40px;
+  }
+  .ft-options .toggle button {
+    min-height: 34px;
+  }
+  .ft-panel .ft-entry summary {
+    grid-template-columns: 15px minmax(0, 1fr) auto;
+    grid-template-areas: 'toggle name name' '. meta lines';
+    row-gap: 6px;
+    padding: 11px;
+  }
+  .ft-panel .ft-entry small {
+    flex-wrap: wrap;
+    font-size: 11px;
+    gap: 3px 9px;
+  }
+  .ft-entry small time {
+    font-size: 11px;
+  }
+  .ft-entry small span:first-child {
+    padding: 2px 6px;
+  }
+  .ft-panel .ft-entry button.ft-link {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'round lines arrow' 'title title title' 'time time time';
+    gap: 4px 9px;
+    padding: 11px 12px 11px 24px;
+  }
+  .ft-panel .ft-entry .diff {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 1px 7px;
+  }
+  .ft-link time {
+    font-size: 11px;
+  }
+  .ft-selected {
+    font-size: 12px;
+  }
+}
+@media (max-width: 375px) {
+  .ft-panel .ft-entry summary {
+    padding-inline: 9px;
+    grid-template-columns: 14px minmax(0, 1fr) minmax(48px, auto);
+    column-gap: 6px;
+  }
+  .ft-panel .ft-entry small {
+    gap: 3px 6px;
+  }
+  .ft-panel .ft-entry .diff {
+    font-size: 11px;
+  }
+  .ft-options .toggle button {
+    padding-inline: 7px;
+  }
+}

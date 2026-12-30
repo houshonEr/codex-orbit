@@ -1,11 +1,13 @@
 import { CompletedRecap } from './CompletedRecap'
 import { CommandStrip } from './CommandLinks'
+import { FilterChips, MoreFilters, useRecordFilters } from './RecordFilters'
 import { Attention, LatestArt, useHomeLayout } from './HomePanels'
 import { useRunning } from './HomeRunning'
-import { useFeed } from './feed'
+import { RecordMatch, SearchStatus, useRecordSearch } from './RecordSearch'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MiniActivity } from './Trace'
 import { ProjectEvolution } from './Evolution'
+import { RecordLayout, RecordThreads } from './RecordThreads'
 import { ProjectDesk } from './Projects'
 export { Projects } from './Projects'
 import { ActivityPanel, ProjectPulse, PlanProgress } from './Mission'
@@ -44,7 +46,7 @@ import {
   relative,
   states,
 } from './model'
-import { Cover, Empty, LayoutButtons, ProjectLabel, SaveButton, Spinner, StateBadge } from './ui'
+import { Cover, Empty, LayoutButtons, ProjectLabel, SaveButton, StateBadge } from './ui'
 
 interface Common {
   board: Board
@@ -69,11 +71,13 @@ function TaskCard({
   actions,
   now,
   row = false,
+  query,
 }: {
   task: Task
   actions: TaskActions
   now: number
   row?: boolean
+  query?: string
 }) {
   const project = projectFor(actions.projects, task.project)
   const live = task.state === 'running'
@@ -102,6 +106,23 @@ function TaskCard({
           </button>
         </h3>
         <p className="excerpt">{highlight || '暂时没有公开回复'}</p>
+        {query && (
+          <RecordMatch
+            key={JSON.stringify([
+              query,
+              project.name,
+              task.rev,
+              task.project,
+              task.thread,
+              task.number,
+              task.started,
+            ])}
+            task={task}
+            project={project}
+            query={query}
+            open={() => actions.open(task)}
+          />
+        )}
         {live && (
           <PlanProgress task={task} highlight={highlight} open={() => actions.open(task, 'progress')} />
         )}
@@ -141,17 +162,26 @@ function Tasks({
   now,
   layout,
   feature = false,
+  query,
 }: {
   items: Task[]
   actions: TaskActions
   now: number
   layout: Layout
   feature?: boolean
+  query?: string
 }) {
   return (
     <div className={`tasks ${layout} ${feature ? 'featured' : ''} n${Math.min(3, items.length)}`}>
       {items.map((task) => (
-        <TaskCard key={task.id} actions={actions} task={task} now={now} row={layout === 'list'} />
+        <TaskCard
+          key={task.id}
+          actions={actions}
+          task={task}
+          now={now}
+          row={layout === 'list'}
+          query={query}
+        />
       ))}
     </div>
   )
@@ -340,7 +370,7 @@ export function Records({
   setFilter,
   navigate,
 }: RecordsProps) {
-  const { api } = useFeed()
+  const search = useRecordSearch(query, board)
   const [milestone, mark] = useState<string | null>(null)
   const session = actions.deskSession
   const [resume] = useState(() => {
@@ -358,36 +388,11 @@ export function Records({
   const [photos, setPhotos] = useState(resume?.photos ?? false)
   const [desc, setDesc] = useState(resume?.desc ?? true)
   const [projectId, setProjectId] = useState('')
-  const [hits, setHits] = useState<Set<string> | null>(null)
-  const [searchError, setSearchError] = useState(false)
-  const [waiting, setWaiting] = useState(false)
+  const { hits, waiting } = search
   const isQuery = Boolean(query)
   const saved = !isQuery && view === 'saved'
-  useEffect(() => {
-    if (!query) {
-      setHits(null)
-      setWaiting(false)
-      return
-    }
-    const controller = new AbortController()
-    setSearchError(false)
-    setWaiting(true)
-    const timer = setTimeout(async () => {
-      try {
-        const ids = await api<string[]>('search', { q: query }, controller.signal)
-        if (!controller.signal.aborted) setHits(new Set(ids))
-      } catch {
-        if (!controller.signal.aborted) setSearchError(true)
-      } finally {
-        if (!controller.signal.aborted) setWaiting(false)
-      }
-    }, 160)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [query, board, api])
-  const scope = JSON.stringify([period, photos, desc, projectId, query, filter, unreadOnly])
+  const details = useRecordFilters(project ? undefined : board, actions.unread, now, period, changePeriod)
+  const scope = JSON.stringify([period, photos, desc, projectId, query, filter, unreadOnly, details.value])
   const previousScope = useRef(scope)
   useEffect(() => {
     if (previousScope.current !== scope) setMore(PAGE)
@@ -397,10 +402,7 @@ export function Records({
     if (session && project)
       recordOptions.set(session, { project: project.id, more, period, photos, desc, timeline, unreadOnly })
   }, [session, project, more, period, photos, desc, timeline, unreadOnly])
-  const candidates = useMemo(() => {
-    const threshold = period
-      ? [0, new Date(now).setHours(0, 0, 0, 0), now - 7 * 86400000, now - 30 * 86400000][period]
-      : 0
+  const base = useMemo(() => {
     return board.tasks.filter(
       (t) =>
         (!saved || actions.saved.has(t.id)) &&
@@ -408,13 +410,10 @@ export function Records({
         (!project || t.project === project.id) &&
         (!projectId || t.project === projectId) &&
         (!photos || t.imageCount > 0) &&
-        (!isQuery || hits?.has(t.id)) &&
-        t.updated >= threshold,
+        (!isQuery || hits?.has(t.id)),
     )
   }, [
     board.tasks,
-    now,
-    period,
     project,
     projectId,
     photos,
@@ -425,6 +424,7 @@ export function Records({
     unreadOnly,
     actions.unread,
   ])
+  const candidates = details.evaluate(base)
   const filtered = filter === 'all' ? candidates : candidates.filter((t) => t.state === filter)
   const items = desc ? filtered : [...filtered].reverse()
   const reset = () => {
@@ -432,11 +432,13 @@ export function Records({
     unread(false)
     setFilter('all')
     setProjectId('')
-    changePeriod(0)
+    details.reset()
     setDesc(true)
   }
-  const refined = !!(unreadOnly || photos || period || projectId || filter !== 'all')
-  const loading = isQuery && (!hits || (waiting && !candidates.length))
+  const refined = !!(unreadOnly || photos || period || projectId || filter !== 'all' || details.active)
+  const loading = isQuery && (!hits || (waiting && !items.length))
+  const historyPage = view === 'history' && !project && !isQuery && !saved
+  const [grouped, group] = useState(false)
   const list = (
     <>
       <div className="tabs filters" role="group" aria-label="任务状态">
@@ -446,12 +448,12 @@ export function Records({
           return (
             <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
               {f === 'all' ? '全部' : states[f]}
-              <span>{count}</span>
+              <span>{loading ? '—' : count}</span>
             </button>
           )
         })}
       </div>
-      <div className="tools">
+      <div className={project ? 'tools' : 'tools rf-tools'}>
         {!project && (
           <label className="select-input">
             <ListFilter size={15} />
@@ -469,13 +471,18 @@ export function Records({
         )}
         <label className="select-input">
           <Clock3 size={14} />
-          <span>{periodNames[period]}</span>
+          <span>{details.custom ? '自选日期' : periodNames[period]}</span>
           <ChevronDown size={13} />
           <select
             aria-label="按更新时间筛选"
-            value={period}
-            onChange={(e) => changePeriod(Number(e.target.value))}
+            value={details.custom ? 'custom' : period}
+            onChange={(e) => details.preset(Number(e.target.value))}
           >
+            {details.custom && (
+              <option value="custom" disabled>
+                自选日期
+              </option>
+            )}
             {periodNames.map((p, i) => (
               <option key={p} value={i}>
                 {p}
@@ -487,6 +494,16 @@ export function Records({
           <Images size={15} />
           有图片
         </button>
+        {!project && (
+          <MoreFilters
+            details={details}
+            base={base}
+            state={filter}
+            period={periodNames[period]}
+            pending={isQuery && waiting}
+            failed={search.failed}
+          />
+        )}
         {unreadOnly && (
           <button className="tool-btn" aria-pressed="true" onClick={() => unread(false)}>
             仅未读
@@ -503,20 +520,24 @@ export function Records({
             <ArrowUpDown size={14} />
             {desc ? '最近更新' : '最早更新'}
           </button>
-          <LayoutButtons
-            layout={layout}
-            change={(m) => {
-              setTimeline(false)
-              setLayout(m)
-            }}
-            timeline={project ? { active: timeline, show: () => setTimeline(true) } : undefined}
-          />
+          {historyPage ? (
+            <RecordLayout layout={layout} grouped={grouped} group={group} change={setLayout} />
+          ) : (
+            <LayoutButtons
+              layout={layout}
+              change={(m) => {
+                setTimeline(false)
+                setLayout(m)
+              }}
+              timeline={project ? { active: timeline, show: () => setTimeline(true) } : undefined}
+            />
+          )}
         </div>
+        {!project && details.active && <FilterChips details={details} />}
       </div>
-      {searchError && isQuery ? (
-        <Empty icon={CircleHelp} title="搜索暂时不可用" text="检查本地服务是否仍在运行。" />
-      ) : loading ? (
-        <Spinner label="正在搜索请求、进展和结果" />
+      {isQuery && <SearchStatus search={search} total={items.length} />}
+      {loading ? null : items.length && historyPage && grouped ? (
+        <RecordThreads key={scope} items={items} actions={actions} now={now} desc={desc} page={PAGE} />
       ) : items.length ? (
         <>
           {project && timeline ? (
@@ -528,7 +549,7 @@ export function Records({
               now={now}
             />
           ) : (
-            <Tasks actions={actions} items={items.slice(0, more)} layout={layout} now={now} />
+            <Tasks actions={actions} items={items.slice(0, more)} layout={layout} now={now} query={query} />
           )}
           {more < items.length ? (
             <button className="load-more" onClick={() => setMore(more + PAGE)}>
@@ -556,7 +577,13 @@ export function Records({
         <Empty
           title="没有匹配的任务"
           icon={SearchX}
-          text={isQuery ? '试试任务标题、文件名或回复中的关键词。' : '当前条件下没有记录。'}
+          text={
+            isQuery
+              ? refined && hits?.size
+                ? '当前筛选隐藏了匹配项。清除筛选可保留搜索词。'
+                : '试试更短的词。空格分开的关键词需要同时出现。'
+              : '当前条件下没有记录。'
+          }
         >
           {refined ? (
             <button className="secondary" onClick={reset}>
@@ -600,7 +627,7 @@ export function Records({
             </div>
             <h1>
               {isQuery ? '搜索结果' : saved ? '我的收藏' : '任务记录'}
-              <span className="count">{items.length}</span>
+              <span className="count">{loading ? '—' : items.length}</span>
             </h1>
             {isQuery && (
               <button className="query-chip" onClick={clearQuery}>

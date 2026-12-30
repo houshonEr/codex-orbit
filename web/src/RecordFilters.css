@@ -1,0 +1,327 @@
+.rf-open b,
+.rf-total b {
+  font: 600 13px var(--mono);
+}
+.rf-tools .rf-open[aria-pressed='true'] {
+  background: var(--soft-green);
+  border-color: var(--green);
+  color: var(--forest);
+}
+.rf-tags,
+.rf-tags button,
+.rf-dialog header,
+.rf-dialog footer,
+.rf-dialog .rf-dates > div,
+.rf-line,
+.rf-line strong,
+.rf-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rf-tags {
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rf-tags button {
+  background: var(--soft-green);
+  color: var(--teal);
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  min-height: 33px;
+}
+.rf-tags button:hover {
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.rf-tags span {
+  font-size: 12px;
+  color: var(--muted);
+}
+dialog.rf-dialog {
+  background: var(--card);
+  border-radius: 18px;
+  box-shadow: 0 18px 72px #14282040;
+  border: 1px solid var(--line);
+  width: min(552px, calc(100vw - 30px));
+}
+.rf-dialog section {
+  max-height: min(780px, calc(100dvh - 42px));
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+}
+.rf-dialog header,
+.rf-dialog footer {
+  padding: 13px 22px;
+}
+.rf-dialog header {
+  border-bottom: 1px solid var(--line);
+  color: var(--teal);
+}
+.rf-dialog h2 {
+  font-size: 18px;
+  color: var(--ink);
+}
+.rf-dialog header .close {
+  position: static;
+  margin-left: auto;
+}
+.rf-body {
+  padding: 20px 22px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.rf-dates {
+  padding: 12px 15px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.rf-dates > div {
+  color: var(--teal);
+}
+.rf-dates .text-link {
+  margin-left: auto;
+  font-size: 12px;
+}
+.rf-dates > div:first-child {
+  min-height: 32px;
+}
+.rf-calendar {
+  margin: 6px 0 10px;
+}
+.rf-date {
+  color: var(--muted);
+  font-size: 12px;
+  flex: 1;
+  min-width: 0;
+}
+.rf-date input[type='date'] {
+  box-sizing: border-box;
+  display: block;
+  margin-top: 4px;
+  padding: 7px 9px;
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: 500 14px var(--ui);
+}
+.rf-body p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+}
+.rf-criteria {
+  margin: 13px 0 8px;
+}
+.rf-line {
+  justify-content: space-between;
+  padding: 7px 0;
+  gap: 12px;
+}
+.rf-line strong {
+  font-size: 14px;
+  font-weight: 540;
+  color: var(--ink);
+}
+.rf-line strong svg {
+  color: var(--teal);
+}
+.rf-line > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 59%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 11px;
+  padding: 3px;
+  gap: 4px;
+}
+.rf-line button {
+  min-height: 36px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.rf-line button:enabled:hover {
+  color: var(--teal);
+  background: var(--card);
+}
+.rf-line button[aria-pressed='true']:first-child {
+  color: var(--teal);
+  background: var(--card);
+  box-shadow: 0 1px 4px #12282020;
+}
+.rf-line button[aria-pressed='true']:not(:first-child) {
+  background: var(--teal);
+  color: var(--card);
+  font-weight: 590;
+}
+.rf-dialog footer {
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 8px;
+}
+.rf-dialog footer button {
+  font-size: 13px;
+  min-height: 41px;
+}
+.rf-dialog footer .text-link {
+  padding-inline: 4px;
+  justify-content: center;
+}
+.rf-total {
+  font-size: 13px;
+  color: var(--teal);
+}
+.rf-total b {
+  font-size: 15px;
+}
+.rf-error {
+  grid-column: 1/-1;
+  font-size: 13px;
+  color: var(--orange);
+  padding-bottom: 3px;
+}
+@media (max-width: 780px) {
+  .tools.rf-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .tools.rf-tools .tool-right,
+  .rf-tags {
+    grid-column: 1/-1;
+  }
+  .tools.rf-tools .tool-right {
+    margin-left: 0;
+    justify-content: space-between;
+  }
+  .tools.rf-tools .tool-btn,
+  .tools.rf-tools .select-input {
+    height: 41px;
+    padding-inline: 8px;
+  }
+  .tools.rf-tools .select-input span {
+    max-width: none;
+    flex: 1;
+  }
+  .tools.rf-tools .reset-btn {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: start;
+    margin: 0;
+    height: 32px;
+  }
+  .tools.rf-tools .rf-tags {
+    grid-row: 3;
+  }
+  .tools.rf-tools:has(.reset-btn) .tool-right {
+    grid-row: 3;
+    grid-column: 1/-1;
+    justify-content: flex-end;
+    gap: 13px;
+    width: fit-content;
+    justify-self: end;
+  }
+  .tools.rf-tools:has(.rf-tags) :is(.reset-btn, .tool-right) {
+    grid-row: 4;
+  }
+}
+@media (max-width: 520px) {
+  dialog.rf-dialog {
+    width: calc(100vw - 18px);
+    border-radius: 15px;
+  }
+  .rf-dialog section {
+    max-height: calc(100dvh - 24px);
+  }
+  .rf-dialog header,
+  .rf-dialog footer,
+  .rf-body {
+    padding: 12px 15px;
+  }
+  .rf-dialog header {
+    padding-block: 8px;
+  }
+  .rf-dates {
+    padding: 8px 10px 10px;
+  }
+  .rf-date input[type='date'] {
+    font-size: 15px;
+    padding: 4px;
+  }
+  .rf-criteria {
+    margin-block: 9px 4px;
+  }
+  .rf-line > div {
+    width: 61%;
+    gap: 2px;
+  }
+  .rf-line button {
+    min-height: 38px;
+  }
+  .rf-line strong {
+    font-size: 13px;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .rf-line {
+    padding: 5px 0;
+    gap: 6px;
+  }
+  .rf-dialog footer {
+    grid-template-columns: 1fr auto auto;
+  }
+  .rf-total {
+    grid-column: 1/-1;
+  }
+  .rf-dialog footer button {
+    padding-inline: 12px;
+  }
+  .rf-dialog footer .text-link {
+    justify-self: start;
+  }
+}
+@media (max-width: 360px) {
+  .rf-dialog header,
+  .rf-dialog footer,
+  .rf-body {
+    padding-inline: 10px;
+  }
+  .rf-date input[type='date'] {
+    font-size: 13px;
+    padding-inline: 2px;
+  }
+  .rf-line strong svg,
+  .rf-dialog footer .primary svg {
+    display: none;
+  }
+  .rf-dialog footer {
+    gap: 6px;
+  }
+  .rf-dialog footer button {
+    font-size: 12px;
+    padding-inline: 10px;
+  }
+}
+@media (max-height: 530px) {
+  .rf-dialog section {
+    max-height: calc(100dvh - 14px);
+  }
+  .rf-dialog header,
+  .rf-dialog footer {
+    padding-block: 6px;
+  }
+  .rf-dialog footer {
+    gap: 5px;
+  }
+}

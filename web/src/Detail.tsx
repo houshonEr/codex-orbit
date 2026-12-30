@@ -620,7 +620,12 @@ export default function DetailPanel({
   useEffect(() => {
     if (!canLink) setLink(false)
   }, [canLink])
-  const thread = tasks.filter((t) => t.thread === task.thread).sort((a, b) => b.number - a.number)
+  const thread =
+    task.project?.trim() && task.thread?.trim()
+      ? tasks
+          .filter((t) => t.project === task.project && t.thread === task.thread)
+          .sort((a, b) => b.number - a.number)
+      : [task]
   const d = detail
   const tabs: [Tab, string, number?][] = [
     ['result', task.state === 'running' ? '任务概况' : '任务结果'],

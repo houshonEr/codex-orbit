@@ -450,9 +450,15 @@ class ControlTests(unittest.TestCase):
         engine = self.engine()
         self.submit(mobile=True, queue=True)
         ident = self.submit(queue=True)
-        self.center.lease.until = 0
+        # tick() releases the lock while reading the board. By the time it
+        # returns the queued PC job may already own the same project slot.
+        with self.center.lock:
+            mobile = self.center.active[self.project]
+            self.assertTrue(mobile.item["mobile"])
+            self.center.lease.until = 0
         self.center.tick()
-        self.join()
+        mobile.worker.join(1)
+        self.assertFalse(mobile.worker.is_alive())
         self.assertTrue(engine.stopping.is_set())
         self.assertFalse(self.call("status", mobile=True)["jobs"])
         self.assertFalse(self.call("status")["enabled"])
@@ -460,6 +466,11 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.call("status")["jobs"][0]["id"], ident)
         self.assertFalse(self.call("status")["jobs"][0]["mobile"])
         self.assertEqual(len(self.engines), 2)
+        self.assertFalse(self.engine(1).stopping.is_set())
+        with self.center.lock:
+            active = self.center.active[self.project]
+            self.assertEqual(active.item["id"], ident)
+            self.assertTrue(active.worker.is_alive())
 
     def test_revoked_device_and_changed_identity_hide_stale_approvals(self):
         self.enable()
