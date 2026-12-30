@@ -321,6 +321,18 @@ class Dispatch:
                 data["answerUntil"] = self._answer_until
             return data
 
+    def upgrade_state(self):
+        """A busy worker is unknown. Never copy a prompt, reply or request into maintenance."""
+        if not self._lock.acquire(False):
+            return None
+        try:
+            state = self._status["state"]
+            if state == "waiting" and time.monotonic() >= self._expires:
+                return None
+            return state
+        finally:
+            self._lock.release()
+
     def answer(self, request: str, answers: list[str]):
         if not isinstance(answers, list) or len(answers) != 1:
             raise CodexError("invalid")

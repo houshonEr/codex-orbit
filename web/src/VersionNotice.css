@@ -1,0 +1,229 @@
+.vn-note,
+.vn-line,
+.vn-versions,
+.vn-actions,
+.vn-actions button,
+.vn-badge {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.vn-note {
+  --vn-line: color-mix(in srgb, var(--teal) 22%, transparent);
+  padding: 12px var(--gap);
+  background: linear-gradient(
+    105deg,
+    var(--soft-green),
+    color-mix(in srgb, var(--soft-green) 43%, var(--card))
+  );
+  border-bottom: 1px solid var(--vn-line);
+  gap: 13px;
+  color: var(--teal);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.vn-note i {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  flex: none;
+  background: var(--card);
+  border-radius: 50%;
+  border: 1px solid var(--vn-line);
+}
+.vn-line {
+  gap: 5px 12px;
+  flex-wrap: wrap;
+}
+.vn-line strong {
+  font-size: 14px;
+  color: var(--teal);
+}
+.vn-versions {
+  font: 500 12px var(--mono);
+  gap: 5px 7px;
+  flex-wrap: wrap;
+}
+.vn-versions b {
+  font-weight: 500;
+}
+.vn-versions b:first-child {
+  color: var(--muted);
+}
+.vn-versions b:last-child {
+  padding: 3px 6px;
+  border-radius: 5px;
+  color: var(--teal);
+  background: color-mix(in srgb, var(--card) 76%, var(--soft-green));
+  border: 1px solid color-mix(in srgb, var(--teal) 23%, transparent);
+}
+.vn-note p {
+  color: var(--ink);
+  margin-top: 3px;
+}
+.vn-actions {
+  margin-left: auto;
+  flex: none;
+}
+.vn-actions button,
+.vn-badge {
+  justify-content: center;
+  white-space: nowrap;
+  font-size: 13px;
+  border-radius: 9px;
+  min-height: 38px;
+  padding-inline: 13px;
+  color: var(--teal);
+  font-weight: 580;
+}
+.vn-actions button:last-child,
+.vn-badge {
+  border: 1px solid color-mix(in srgb, var(--teal) 32%, transparent);
+  background: var(--card);
+}
+.vn-badge {
+  min-height: 36px;
+  font-size: 12px;
+  gap: 5px;
+  padding-inline: 10px;
+  background: var(--soft-green);
+  flex: none;
+}
+.vn-badge:hover,
+.vn-actions button:hover {
+  background: color-mix(in srgb, var(--teal) 10%, var(--card));
+  border-color: var(--teal);
+}
+.vn-dialog .popup-body {
+  gap: 16px;
+  color: var(--ink);
+  line-height: 1.65;
+}
+.vn-dialog h2 svg,
+.vn-check svg {
+  color: var(--teal);
+  flex: none;
+}
+.vn-check {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 13px 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 15px;
+}
+.vn-check svg {
+  margin-top: 2px;
+}
+.vn-check b {
+  color: var(--teal);
+}
+.vn-check p {
+  margin-top: 2px;
+}
+.vn-dialog .button-row button {
+  min-height: 43px;
+  font-size: 14px;
+}
+@media (max-width: 1230px) {
+  .topbar:has(.vn-badge) .date {
+    display: none;
+  }
+}
+@media (max-width: 940px) {
+  .topbar:has(.vn-badge) .mobile-brand {
+    display: none;
+  }
+  .vn-badge {
+    margin-right: auto;
+  }
+}
+@media (max-width: 720px) {
+  .vn-note {
+    gap: 10px;
+  }
+  .vn-note i {
+    display: none;
+  }
+  .vn-note p {
+    font-size: 12px;
+  }
+  .vn-actions {
+    gap: 4px;
+  }
+  .vn-actions button {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 595px) {
+  .vn-note {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+    padding: 12px var(--gap) 10px;
+  }
+  .vn-actions {
+    gap: 6px;
+  }
+  .vn-actions button {
+    padding-inline: 15px;
+    min-height: 40px;
+  }
+  .vn-line {
+    justify-content: space-between;
+  }
+  .vn-versions {
+    gap: 4px;
+  }
+  .vn-badge {
+    min-height: 36px;
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .topbar.searching .vn-badge span {
+    display: none;
+  }
+  .topbar.searching .vn-badge {
+    margin: 0;
+  }
+}
+@media (max-width: 365px) {
+  .vn-badge {
+    padding-inline: 6px;
+  }
+  .vn-badge svg {
+    display: none;
+  }
+  .topbar.searching .vn-badge svg {
+    display: block;
+  }
+  .vn-note .vn-line strong {
+    font-size: 13px;
+  }
+  .vn-note .vn-versions {
+    font-size: 11px;
+  }
+  .vn-check {
+    padding: 12px;
+    gap: 10px 7px;
+  }
+}
+@media (max-height: 500px) {
+  .vn-dialog.popup {
+    max-height: calc(100dvh - 14px - env(safe-area-inset-bottom));
+  }
+  .vn-dialog .popup-inside > header {
+    padding-block: 7px;
+  }
+  .vn-dialog .popup-body {
+    padding-block: 10px;
+    gap: 10px;
+  }
+  .vn-check {
+    padding-block: 8px;
+    row-gap: 8px;
+  }
+}

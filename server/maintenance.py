@@ -20,6 +20,7 @@ from typing import BinaryIO
 
 from . import VERSION, backup
 from .relay import History
+from .upgrade import upgrade_status
 
 RELEASES = "https://github.com/houshonEr/codex-orbit/releases"
 LATEST_API = "https://api.github.com/repos/houshonEr/codex-orbit/releases/latest"
@@ -273,6 +274,9 @@ class Maintenance:
                                 result = action(board, scope, view, file, current)
                     elif op != "check":
                         raise Refused("接口不存在", 404)
+                if op == "info":
+                    # Never enter the scheduler or the other controllers under Board.lock.
+                    result["upgrade"] = upgrade_status(app, scope, manifest)
                 if op == "check":
                     result = check_storage(paths, current)
                     result["healthy"] &= not warning

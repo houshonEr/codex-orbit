@@ -303,6 +303,22 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 `PhoneReturn` 只在已验证的 Tailscale 手机页面内临时记忆栏目，两种时钟共同限定返回期限。控制页只回到任务台。离开的看板会取消读取，丢弃迟到的返回。`tests/phone_return.mjs` 检查主动放弃、重复断开、过期、验证变化、拒绝访问、返回任务台与零控制写入。
 
+### 升级前检查界面
+
+`UpgradeReview` 使用维护页原有请求。前台有效期从发起请求起计算，离开窗口、断网及页面缓存恢复时作废旧读数。`tests/upgrade_review.mjs` 覆盖旧服务、忙碌、不完整、过期、前台恢复、迟到请求和只读行为。
+
+### 本机活动统计
+
+`server/upgrade.py` 分别尝试读取各控制器的内存状态，锁忙或归属不明时设置 `unknown`。检查不等待外部终端，不启动任务，也不调用控制状态刷新。`tests/test_upgrade.py` 核对范围变化、并发、待确认送达和只读约束。
+
+### 网页版本变更
+
+`VersionNotice` 只接受星轨的数字版本。当前版本变化、退到后台或断网时关闭待确认窗口。确认刷新前移除控制深链。`tests/version_notice.mjs` 检查版本比较、无效响应、回退、稍后查看、断网和不重放控制操作。
+
+### 安装目录选择
+
+Windows 升级助手接受拖入单个原 `Orbit.exe`，仅预选目录。安装前复核文件标识、版本信息和占用情况，错误选择不会回落到默认目录。`tests/test_installer.py` 用合成安装验证拖放参数、窗口拖放、失效目标和回滚。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

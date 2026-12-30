@@ -313,6 +313,21 @@ class Remote:
         with self._mutex:
             return self._valid(grant)
 
+    def matches_upgrade_snapshot(self, grant: Grant) -> bool:
+        """Advisory upgrade check only. _active() may expire sessions or close proofs."""
+        if not self._mutex.acquire(False):
+            return False
+        try:
+            generation, devices = self.settings.policy(grant.principal)
+            return (
+                self._principal == grant.principal
+                and self._generation == generation
+                and self._versions.get(grant.device) == grant.version
+                and devices.get(grant.device) == grant.mode
+            )
+        finally:
+            self._mutex.release()
+
     def authenticated(self, grant: Grant, raw_cookie: str | None) -> bool:
         return self.viewer(grant, raw_cookie) is not None
 

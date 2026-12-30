@@ -129,6 +129,11 @@ await fixture(async ({ pc, phone, call }) => {
         : null,
   })
   async function enter(p, local) {
+    // Keep the simulated link stable until the explicit network change below.
+    await p.addInitScript(() => {
+      const link = Object.assign(new EventTarget(), { effectiveType: '4g' })
+      Object.defineProperty(navigator, 'connection', { value: link, configurable: true })
+    })
     await p.route('**/api/board*', (r) => r.fulfill({ json: { ...board, tasks: turns } }))
     await p.route('**/api/control/**', (r) => {
       const op = r.request().url().split('/api/control/')[1]
@@ -213,6 +218,15 @@ await fixture(async ({ pc, phone, call }) => {
   await check(pc, 'desk')
   await pc.locator('[data-located=true]').waitFor({ state: 'detached' })
   assert.ok(await hub(pc, extras[8]).evaluate((el) => el === document.activeElement))
+  await hub(pc, extras[8]).press('Enter')
+  await locate(pc).waitFor()
+  await pc.evaluate(() => {
+    navigator.connection.effectiveType = '3g'
+    navigator.connection.dispatchEvent(new Event('change'))
+  })
+  await view(pc).getByRole('alert').waitFor()
+  assert.equal(await locate(pc).count(), 0)
+  await button(view(pc), '返回任务台').click()
   assert.deepEqual(writes, [])
   console.log('✓ Hub cards and list locate exactly the read-only preview trigger and retire the highlight')
 

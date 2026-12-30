@@ -536,6 +536,10 @@ await fixture(async ({ pc, phone, call }) => {
   await p.evaluate(() => window.dispatchEvent(new Event('online')))
   await modal(p).waitFor({ state: 'detached' })
   assert.equal(await files(p), 0)
+  // A change of verification method clears the previous viewing context.
+  await p.locator('.orbit-hero').waitFor()
+  assert.equal(await trigger(p).count(), 0)
+  await openGallery(p, true)
   await trigger(p).click()
   assert.equal(await chosen(p).count(), 0)
   await close(p)

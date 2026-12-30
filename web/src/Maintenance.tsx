@@ -23,9 +23,11 @@ import {
 import { useFeed } from './feed'
 import { HttpError } from './model'
 import { Modal, Close, Spinner } from './ui'
+import { UpgradeReview, useUpgradeReview, type Upgrade } from './UpgradeReview'
 import './maintenance.css'
 
 type Status = {
+  upgrade?: Upgrade
   version: string
   projects: number
   tasks: number
@@ -126,12 +128,18 @@ export default function Maintenance({
   close,
   refresh,
   version,
+  unavailable,
 }: {
+  unavailable: boolean
   close: () => void
   refresh: () => Promise<void>
   version: string
 }) {
   const feed = useFeed()
+  const review = useUpgradeReview(unavailable)
+  const [opened] = useState(version)
+  const [replaced, markReplaced] = useState(false)
+  const obsolete = replaced || version !== opened
   const [tab, select] = useState<Tab>('status')
   const [info, setInfo] = useState<Status>()
   const [audit, setAudit] = useState<Audit>()
@@ -144,6 +152,12 @@ export default function Maintenance({
   const [error, setError] = useState('')
   const file = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null)
+  // Never reuse a transfer ticket or an idle sample from a replaced process.
+  useEffect(() => {
+    if (!obsolete) return
+    markReplaced(true)
+    request.current?.abort()
+  }, [obsolete])
   const pending = Boolean(busy)
   const newRecords = plan && keys.some((key) => plan.added[key] > 0)
   const entry = tab === 'backup' ? backup : tab === 'restore' ? plan : undefined
@@ -158,6 +172,11 @@ export default function Maintenance({
       await work(AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]))
     } catch (e) {
       if (!controller.signal.aborted) {
+        if (action === 'info') {
+          // A manual refresh shows the failure in the upgrade panel itself.
+          if (!info) setError('无法读取本机状态，请先保留旧服务。检查连接后重试。')
+          return
+        }
         // A second tab can evict a transfer before the local expiry timer fires.
         if (e instanceof HttpError && e.status === 410 && entry) clear(entry)
         setError(
@@ -177,7 +196,22 @@ export default function Maintenance({
   }
 
   async function read(signal: AbortSignal) {
-    setInfo(await feed.api<Status>('maintenance/info', undefined, signal))
+    const finish = review.start()
+    const scope = AbortSignal.any([signal, AbortSignal.timeout(30000)])
+    try {
+      const next = await feed.api<Status>('maintenance/info', undefined, scope)
+      scope.throwIfAborted()
+      if (!next) throw new Error('无法读取维护状态')
+      if (next.version !== opened) {
+        markReplaced(true)
+        return
+      }
+      finish(next)
+      setInfo(next)
+    } catch (error) {
+      if (!signal.aborted) finish()
+      throw error
+    }
   }
 
   useEffect(() => {
@@ -281,6 +315,30 @@ export default function Maintenance({
       )
     })
   }
+  if (obsolete)
+    return (
+      <Modal className="popup maintenance-popup" label="维护中心" close={close}>
+        <div className="popup-inside">
+          <header>
+            <h2>
+              <Wrench size={20} />
+              维护中心
+            </h2>
+            <Close action={close} />
+          </header>
+          <div className="popup-body">
+            <p role="alert" className="maint-alert">
+              <CircleAlert size={16} />
+              电脑上的星轨版本已变化，原检查结果、下载链接和恢复预检已失效。
+            </p>
+            <p>请关闭后重新打开维护中心。如果刚才正在恢复，请先核对看板数据，避免重复操作。</p>
+            <button className="secondary" onClick={close}>
+              关闭并返回看板
+            </button>
+          </div>
+        </div>
+      </Modal>
+    )
   const installed = info?.version || version
   const leave = () => {
     if (busy === 'restore') return
@@ -357,6 +415,7 @@ export default function Maintenance({
                       部分数据读取异常，请重新同步并检查「成果存储」。
                     </p>
                   )}
+                  <UpgradeReview sample={review.sample} busy={pending} refresh={() => run('info', read)} />
                   <section className="maint-row">
                     <div>
                       <h3>
@@ -444,6 +503,7 @@ export default function Maintenance({
                         <ol>
                           <li>先创建私有备份并下载到安全位置。</li>
                           <li>在发布页下载 Windows x64 完整版，完整解压到新文件夹。</li>
+                          <li>回到「升级前检查」重新核对。若仍有活动或无法确认，请先保留旧服务。</li>
                           <li>
                             从托盘退出旧版，运行新包里的 OrbitSetup.exe，选择旧 Orbit.exe
                             所在目录，确认升级。保留新包以便回滚。

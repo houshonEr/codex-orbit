@@ -8,6 +8,7 @@ import { SignIn } from './Account'
 import { MobileSignIn } from './Remote'
 import App from './App'
 import { PhoneReturn, ReturnNotice } from './PhoneReturn'
+import { pageVersion } from './VersionNotice'
 
 const pairing = location.hash.match(/^#pair=([\w-]{24,64})$/)?.[1] || ''
 if (pairing) history.replaceState(null, '', location.pathname)
@@ -16,8 +17,18 @@ const clearTask = () => {
 }
 const stampOf = (info?: Info) => info?.account?.stamp || info?.view || ''
 
+// A restarted server can answer 200 guest without an intervening network
+// error. Do not let the last account's #control link run on sign-in again.
+// A newly opened link may pass through its first verification unchanged.
+function staleControl(prev: Info, next: Info) {
+  if (prev.transport !== next.transport || prev.verification !== next.verification) return true
+  if (prev.role === 'guest') return next.role === 'local' || pageVersion(prev) !== pageVersion(next)
+  return prev.role !== next.role || (!!stampOf(prev) && stampOf(prev) !== stampOf(next))
+}
+
 export default function Connection() {
   const [info, setInfo] = useState<Info>()
+  const [openingVersion, rememberVersion] = useState<string>()
   const [memory] = useState(() => new PhoneReturn())
   const [returnTo, startAt] = useState<ReturnType<PhoneReturn['take']>>()
   const [status, changeStatus] = useState<'connecting' | 'connected' | 'offline' | 'denied' | 'stopped'>(
@@ -52,7 +63,12 @@ export default function Connection() {
       try {
         const data = await api<Info>('info', undefined, controller.signal)
         if (request.current !== controller || stopped.current) return
+        // Keep the first successful sample for this document, even if a later
+        // disconnect temporarily unmounts App. Empty means the original is unknown.
+        rememberVersion((previous) => previous ?? pageVersion(data))
         const prev = latest.current
+        if (prev && location.hash === '#control' && staleControl(prev, data))
+          history.replaceState(null, '', location.pathname + location.search)
         if (prev && (stampOf(prev) !== stampOf(data) || prev.role !== data.role)) {
           setLibrary(undefined)
           const entering =
@@ -233,8 +249,11 @@ export default function Connection() {
   return (
     <FeedContext.Provider value={feed}>
       <App
-        key={[info.role, info.transport, computer ? 'computer' : 'scoped', stamp].join('.')}
+        key={[info.role, info.transport, info.verification, computer ? 'computer' : 'scoped', stamp].join(
+          '.',
+        )}
         info={info}
+        openingVersion={openingVersion || ''}
         returnTo={returnTo}
         noteSection={memory.remember}
         refreshInfo={refreshInfo}

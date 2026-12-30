@@ -199,6 +199,11 @@ await fixture(async ({ phone, call }) => {
       .webp({ quality: 94 })
       .toFile(dir + '/' + tag + '430.webp')
   }
+  // Keep the simulated link stable until the explicit network change below.
+  await page.addInitScript(() => {
+    const link = Object.assign(new EventTarget(), { effectiveType: '4g' })
+    Object.defineProperty(navigator, 'connection', { value: link, configurable: true })
+  })
   await enter()
   await hubPin(b).click()
   await hubPin(c).click()
@@ -329,14 +334,34 @@ await fixture(async ({ phone, call }) => {
   await pin(d).click()
   await select(d).click()
   await button(modal, '确认接管').waitFor()
-  // A reused task ID with unchanged project and round must not inherit a pin
-  // or carry forward a review made on a different conversation.
-  d.thread = 'changed-thread'
-  d.updated = Date.now()
-  d.rev = 'new-thread'
+  // Losing the link invalidates the review, not the still-identical pin.
+  await page.evaluate(() => {
+    navigator.connection.effectiveType = '3g'
+    navigator.connection.dispatchEvent(new Event('change'))
+  })
   await modal.getByText(/任务或授权已变化/).waitFor()
   assert.equal(await button(modal, '确认接管').count(), 0)
   await button(modal, '返回').click()
+  await pinned(d)
+  await select(d).click()
+  await button(modal, '确认接管').waitFor()
+  // A reused task ID with unchanged project and round must not inherit a pin
+  // or carry forward a review made on a different conversation.
+  // A network change can also invalidate the review. Wait for the board
+  // containing this specific replacement before checking the pin.
+  const replaced = page.waitForResponse(async (reply) => {
+    if (new URL(reply.url()).pathname !== '/api/board' || !reply.ok()) return false
+    const update = await reply.json()
+    return update.tasks.some((t) => t.id === d.id && t.thread === 'changed-thread' && t.rev === 'new-thread')
+  })
+  d.thread = 'changed-thread'
+  d.updated = Date.now()
+  d.rev = 'new-thread'
+  await replaced
+  await modal.getByText(/任务或授权已变化/).waitFor()
+  assert.equal(await button(modal, '确认接管').count(), 0)
+  await button(modal, '返回').click()
+  await card(d).locator('.hp-pin[aria-pressed="false"]').waitFor()
   assert.equal(await pin(d).getAttribute('aria-pressed'), 'false')
   await pin(d).click()
   d.state = 'done'

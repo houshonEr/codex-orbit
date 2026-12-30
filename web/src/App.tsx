@@ -57,6 +57,7 @@ import { Signals, backgroundAlerts } from './Signals'
 import { CollaborationProvider } from './Collab'
 import { CommandContext, useCommandSummary } from './CommandLinks'
 import { Deadline } from './DialogueDeadline'
+import { useVersionNotice } from './VersionNotice'
 import type { ControlSeed } from './Control'
 const Control = lazy(() =>
   import('./Control').catch(() => ({
@@ -122,6 +123,7 @@ const days = '日一二三四五六'
 
 interface Props {
   info: Info
+  openingVersion: string
   refreshInfo: () => Promise<void>
   choose: (all: boolean) => void
   changeAccount: () => void
@@ -131,6 +133,7 @@ interface Props {
 }
 export default function App({
   info,
+  openingVersion,
   refreshInfo,
   choose,
   changeAccount,
@@ -142,6 +145,7 @@ export default function App({
   const savedKey = feed.view ? 'saved.' + feed.view : 'saved'
   const isMobile = info.role === 'mobile'
   const [offline, setOffline] = useState(false)
+  const versionNotice = useVersionNotice(openingVersion, info, offline)
   const [board, setBoard] = useState<Board>(empty)
   const previous = useRef<BoardVersion | null>(null)
   const working = useRef<AbortController | undefined>(undefined)
@@ -630,6 +634,7 @@ export default function App({
             {date(now, true)}
             <span>星期{days[new Date(now).getDay()]}</span>
           </div>
+          {versionNotice.badge}
           <div className="search-input">
             <Search size={16} />
             <input
@@ -712,6 +717,7 @@ export default function App({
           )}
         </header>
         <main ref={content}>
+          {versionNotice.message}
           {(offline || board.warning || !auto) && (
             <div className="warn">
               <CircleAlert size={16} />
@@ -928,7 +934,12 @@ export default function App({
       )}
       {modal === 'maintenance' && editArchive && board.archive && (
         <Suspense fallback={<Spinner label="正在打开维护中心" />}>
-          <Maintenance version={info.version} refresh={updateArchive} close={() => setModal('')} />
+          <Maintenance
+            version={info.version}
+            unavailable={offline || !!board.warning}
+            refresh={updateArchive}
+            close={() => setModal('')}
+          />
         </Suspense>
       )}
       {modal === 'storage' && editArchive && board.archive && (
