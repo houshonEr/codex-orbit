@@ -8,6 +8,7 @@ import json
 import re
 import socket
 import sqlite3
+import sys
 import threading
 import zipfile
 from functools import lru_cache
@@ -106,6 +107,18 @@ class Server(ThreadingHTTPServer):
         sock, address = super().get_request()
         sock.settimeout(12)
         return sock, address
+
+    def handle_error(self, request, client_address):
+        # Socket setup and cleanup can fail outside Handler.handle_request.
+        # The standard fallback prints the peer, exception text and local paths.
+        error = sys.exception()
+        if isinstance(error, (ConnectionError, TimeoutError)) or sys.stderr is None:
+            return
+        try:
+            print("Orbit HTTP:", type(error).__name__, file=sys.stderr, flush=True)
+        except (OSError, ValueError):
+            # The desktop process can have a closed diagnostic stream.
+            pass
 
     def verify_request(self, request, client_address):
         if self.local:

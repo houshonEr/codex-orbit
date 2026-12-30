@@ -4,30 +4,21 @@ import {
   ArrowUpRight,
   Check,
   ChevronLeft,
-  Clipboard,
   Fingerprint,
   Laptop,
   LockKeyhole,
   Network,
-  Settings2,
   ShieldCheck,
   Smartphone,
   SmartphoneNfc,
   Unplug,
 } from 'lucide-react'
-import {
-  api,
-  copyText,
-  relative,
-  type AccessDevice,
-  type Challenge,
-  type PowerStatus,
-  type RemoteInfo,
-  type Verification,
-} from './model'
+import { api, type Challenge, type PowerStatus, type RemoteInfo, type Verification } from './model'
 import { ChallengeStep, GateLayout } from './Account'
 import { Spinner } from './ui'
 import { PowerControl } from './Power'
+import { OutsideEntry } from './OutsideEntry'
+import { useDeviceList, type ListedDevice } from './DeviceList'
 
 type Reply =
   { state: 'ready' | 'starting' | 'failed' | 'expired' | 'mismatch' } | ({ state: 'waiting' } & Challenge)
@@ -185,7 +176,7 @@ function DevicePolicy({
   save,
   busy,
 }: {
-  device: AccessDevice
+  device: ListedDevice
   cancel: () => void
   save: (mode: Verification) => void
   busy: boolean
@@ -193,14 +184,20 @@ function DevicePolicy({
   const [mode, choose] = useState<Verification>(device.mode || 'device')
   return (
     <div className="device-policy">
-      <button className="text-link" onClick={cancel}>
+      <button className="text-link" onClick={cancel} autoFocus disabled={busy}>
         <ChevronLeft size={16} />
         返回设备列表
       </button>
       <h3>
-        <Smartphone size={18} />
-        {device.name}
+        {device.phone ? <Smartphone size={18} /> : <Laptop size={18} />}
+        <bdi>{device.label}</bdi>
       </h3>
+      {device.duplicate && (
+        <p className="dv-change">
+          {device.os} · {device.online ? '在线' : '离线'}。同名序号只用于区分列表项。无法确认时，请先在
+          Tailscale 中为设备设置不同名称。
+        </p>
+      )}
       <p>
         此设备可以查看当前账号在本机的任务、结果和图片。查看授权在重启后保留，可随时撤销。手机对话需在项目中单独开启。
       </p>
@@ -237,9 +234,8 @@ export function RemoteDevices({ refresh, awake }: { refresh: () => void; awake?:
   const [info, setInfo] = useState<RemoteInfo>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [editing, edit] = useState('')
-  const [confirm, ask] = useState('')
+  const [entryFresh, verifyEntry] = useState(false)
+  const devices = useDeviceList(info, busy, policy)
   const [retry, retryNow] = useState(0)
   useEffect(() => {
     if (busy) return
@@ -249,9 +245,15 @@ export function RemoteDevices({ refresh, awake }: { refresh: () => void; awake?:
       if (!document.hidden) {
         try {
           const data = await api<RemoteInfo>('remote/info')
-          if (active) setInfo(data)
+          if (active) {
+            setInfo(data)
+            verifyEntry(true)
+          }
         } catch {
-          if (active) setError('无法连接星轨服务。请在电脑上检查运行状态。')
+          if (active) {
+            verifyEntry(false)
+            setError('无法连接星轨服务。请在电脑上检查运行状态。')
+          }
         }
       }
       if (active) timer = setTimeout(check, 6000)
@@ -269,18 +271,18 @@ export function RemoteDevices({ refresh, awake }: { refresh: () => void; awake?:
     try {
       const data = await api<RemoteInfo>('remote/' + action, { device, mode, account: info?.account })
       setInfo(data)
-      edit('')
-      ask('')
+      verifyEntry(true)
+      devices.end()
       refresh()
     } catch (e) {
+      verifyEntry(false)
       setError((e as Error).message || '操作未完成，请重试。')
     } finally {
       setBusy(false)
     }
   }
   if (!info && !error) return <Spinner label="正在检测 Tailscale 设备" />
-  const device = info?.devices.find((item) => item.id === editing)
-  const revoking = info?.devices.find((item) => item.id === confirm)
+  const { device, revoking } = devices
   return (
     <div className="outside">
       {error && (
@@ -302,7 +304,7 @@ export function RemoteDevices({ refresh, awake }: { refresh: () => void; awake?:
           key={device.id}
           device={device}
           cancel={() => {
-            edit('')
+            devices.end()
             setError('')
           }}
           busy={busy}
@@ -312,27 +314,11 @@ export function RemoteDevices({ refresh, awake }: { refresh: () => void; awake?:
         info && (
           <>
             {info.url && info.qr ? (
-              <div className="outside-entry">
-                <img src={info.qr} alt="外出访问二维码" width="119" height="119" />
-                <div>
-                  <strong>
-                    <ShieldCheck size={17} />
-                    外出访问已开启
-                  </strong>
-                  <p>在已授权的手机上连接 Tailscale，扫码打开并收藏此网址。</p>
-                  <button
-                    className="copy-url"
-                    aria-label="复制外出地址"
-                    onClick={async () => {
-                      setCopied(await copyText(info.url!))
-                      setTimeout(() => setCopied(false), 1800)
-                    }}
-                  >
-                    {copied ? '已复制网址' : info.url}
-                    {copied ? <Check size={14} /> : <Clipboard size={14} />}
-                  </button>
-                </div>
-              </div>
+              <OutsideEntry
+                info={info}
+                fresh={entryFresh}
+                blocked={!!(error || busy || devices.all || revoking)}
+              />
             ) : info.state === 'ready' ? (
               <div className="remote-intro">
                 <Network size={23} />
@@ -359,64 +345,23 @@ export function RemoteDevices({ refresh, awake }: { refresh: () => void; awake?:
               </div>
             )}
             {info.error && <p className="form-error">无法打开私网地址，请重新连接 Tailscale。</p>}
-            <div className="device-group">
-              <div className="device-subhead">
-                <strong>我的设备</strong>
-                <span>{info.approved} 台已授权</span>
-              </div>
-              {!info.devices.length && (
-                <p className="muted">手机连接到你的 Tailscale 私网后会自动出现在这里。</p>
-              )}
-              {info.devices.map((item) => (
-                <div key={item.id} className="device-item">
-                  <span className={'peer-icon' + (item.online ? ' online' : '')}>
-                    {item.phone ? <Smartphone size={18} /> : <Laptop size={18} />}
-                    <i />
-                  </span>
-                  <div>
-                    <b>{item.name}</b>
-                    <p>
-                      {item.os} · {item.online ? '在线' : '离线'}
-                      {item.approved && item.mode ? ' · ' + policy[item.mode][0] : ''}
-                    </p>
-                    {!!item.lastUsed && (
-                      <p>
-                        {relative(item.lastUsed, Date.now())}访问 · {item.sessions} 个会话
-                      </p>
-                    )}
-                  </div>
-                  {item.approved ? (
-                    <div className="device-controls">
-                      {!item.unavailable && (
-                        <button
-                          className="icon-btn"
-                          aria-label={'修改 ' + item.name + ' 的验证方式'}
-                          title="验证方式"
-                          onClick={() => edit(item.id)}
-                        >
-                          <Settings2 size={16} />
-                        </button>
-                      )}
-                      <button className="text-link revoke" disabled={busy} onClick={() => ask(item.id)}>
-                        撤销
-                      </button>
-                    </div>
-                  ) : (
-                    <button className="secondary" disabled={busy} onClick={() => edit(item.id)}>
-                      授权
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-            {confirm === 'all' || revoking ? (
-              <div className="confirm">
+            {devices.list}
+            {devices.all || revoking ? (
+              <div className="confirm dv-confirm" key={revoking?.id ?? 'all'}>
                 <p>
-                  将立即断开{revoking ? '「' + revoking.name + '」' : '所有外出设备'}
+                  将立即断开{revoking ? <bdi>「{revoking.label}」</bdi> : '所有外出设备'}
                   的会话。再次访问需要重新授权。
                 </p>
+                {revoking?.duplicate && (
+                  <p>
+                    {revoking.unavailable
+                      ? '暂不可用'
+                      : revoking.os + ' · ' + (revoking.online ? '在线' : '离线')}
+                    。请核对同名设备，无法确认时请取消。
+                  </p>
+                )}
                 <div className="button-row">
-                  <button className="secondary" onClick={() => ask('')}>
+                  <button className="secondary" autoFocus disabled={busy} onClick={devices.end}>
                     取消
                   </button>
                   <button
@@ -444,7 +389,7 @@ export function RemoteDevices({ refresh, awake }: { refresh: () => void; awake?:
                   </p>
                 </details>
                 {info.enabled && (
-                  <button className="stop-service" disabled={busy} onClick={() => ask('all')}>
+                  <button className="stop-service" disabled={busy} onClick={devices.disable}>
                     <Unplug size={15} />
                     关闭全部外出访问
                   </button>

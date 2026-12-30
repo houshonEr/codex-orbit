@@ -319,6 +319,22 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 Windows 升级助手接受拖入单个原 `Orbit.exe`，仅预选目录。安装前复核文件标识、版本信息和占用情况，错误选择不会回落到默认目录。`tests/test_installer.py` 用合成安装验证拖放参数、窗口拖放、失效目标和回滚。
 
+### 设备列表和确认
+
+`DeviceList` 在筛选前处理同名标签，按设备记录关联确认项。账号、目标设备、授权方式或整组撤销的对象变化时，旧确认失效。`tests/device_list.mjs` 覆盖多台同名设备、状态变化、组合筛选、不可用记录、焦点归位和窄屏。
+
+### 访问入口显示
+
+`OutsideEntry` 使用当前设备清单和验证范围。自动轮询不会延长用户本次展开的期限。状态失效时移除二维码和复制控件。`tests/entry_privacy.mjs` 与 `tests/linked_browser.mjs` 核对手动展开、模拟扫码、退到后台、超时、撤销和异常重试。
+
+### 手机连接说明
+
+`MobileConnection` 只用已有的连接信息区分外出访问、局域网配对和未知状态。手机设置中的查看与退出说明分开呈现。`tests/mobile_connection.mjs` 覆盖两种外出验证、局域网范围、未知字段、窄屏和退出流程。
+
+### HTTP 连接中断时的输出
+
+`Server.handle_error` 处理请求分发范围外的连接异常，避免标准回退输出包含客户端地址、异常原文或本机路径。`tests/test_http_output.py` 用模拟连接覆盖三个监听入口和已关闭的诊断流。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

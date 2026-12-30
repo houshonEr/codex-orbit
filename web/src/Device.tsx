@@ -24,6 +24,7 @@ import { RemoteDevices } from './Remote'
 import { PowerControl } from './Power'
 import { useFeed } from './feed'
 import { ThemePreference } from './Theme'
+import { MobileConnection } from './MobileConnection'
 
 export function Pair({ pairKey, connected }: { pairKey: string; connected: () => void }) {
   const [value, setValue] = useState('')
@@ -313,6 +314,21 @@ export function Preferences({
   const [confirm, ask] = useState(false)
   const [error, setError] = useState('')
   const local = info.role === 'local'
+  const counts = (
+    <>
+      <p>
+        {board.threads} 个主对话 · {board.tasks.length} 轮任务
+      </p>
+      <p>
+        {board.mode === 'missing'
+          ? '未找到本地记录'
+          : board.warning
+            ? '读取异常，正在重试'
+            : '数据源 ' + (board.mode === 'empty' ? '暂无记录' : board.mode.toUpperCase())}{' '}
+        · {last ? '最近检查于 ' + when(last, true) : '等待连接'}
+      </p>
+    </>
+  )
   async function off() {
     try {
       await api(local ? 'stop' : 'logout', {})
@@ -332,33 +348,17 @@ export function Preferences({
           <Close action={close} />
         </header>
         <div className="popup-body preferences">
-          <div className="data-info">
-            <div>
-              <b>
-                {local
-                  ? computer
-                    ? '本机全部'
-                    : info.account
-                      ? '当前 Codex 账号'
-                      : '本机 Codex'
-                  : info.transport === 'tailnet'
-                    ? 'Tailscale 外出访问'
-                    : '已配对的电脑'}
-              </b>
-              <span className="mono">v{info.version}</span>
+          {local ? (
+            <div className="data-info">
+              <div>
+                <b>{computer ? '本机全部' : info.account ? '当前 Codex 账号' : '本机 Codex'}</b>
+                <span className="mono">v{info.version}</span>
+              </div>
+              {counts}
             </div>
-            <p>
-              {board.threads} 个主对话 · {board.tasks.length} 轮任务
-            </p>
-            <p>
-              {board.mode === 'missing'
-                ? '未找到本地记录'
-                : board.warning
-                  ? '读取异常，正在重试'
-                  : '数据源 ' + (board.mode === 'empty' ? '暂无记录' : board.mode.toUpperCase())}{' '}
-              · {last ? '最近检查于 ' + when(last, true) : '等待连接'}
-            </p>
-          </div>
+          ) : (
+            <MobileConnection info={info}>{counts}</MobileConnection>
+          )}
           <div className="preference">
             <div>
               <strong>自动同步</strong>
@@ -449,9 +449,10 @@ export function Preferences({
           <div className="about-note">
             <InfoIcon size={16} />
             <p>
-              {info.view || (info.account && !computer)
-                ? '仅显示当前账号和工作区在这台电脑上的记录。'
-                : '查看本机全部记录，可能含有之前登录的其他账号。'}
+              {local &&
+                (info.view || (info.account && !computer)
+                  ? '仅显示当前账号和工作区在这台电脑上的记录。'
+                  : '查看本机全部记录，可能含有之前登录的其他账号。')}
               每轮请求计为一项任务。收藏只保存在当前浏览器中。
             </p>
           </div>

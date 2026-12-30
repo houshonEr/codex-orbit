@@ -1,0 +1,105 @@
+.mobile-connection {
+  --mc-accent: var(--teal);
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--soft-green) 65%, var(--card)),
+    var(--card) 62%
+  );
+  overflow-wrap: anywhere;
+}
+.mobile-connection[data-unverified='true'] {
+  --mc-accent: var(--orange);
+  background: var(--surface);
+}
+.mc-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 12px 14px 0;
+}
+.mc-symbol {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--mc-accent) 20%, var(--card));
+  color: var(--mc-accent);
+}
+.mc-top h3,
+.mc-top .mono {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.mc-kind {
+  grid-column: 2/-1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+  line-height: 1.45;
+}
+.mc-kind strong {
+  font-size: 16px;
+  color: var(--mc-accent);
+}
+.mc-kind span {
+  border-radius: 6px;
+  background: var(--soft-green);
+  color: var(--forest);
+  border: 1px solid color-mix(in srgb, var(--teal) 17%, transparent);
+  font-weight: 550;
+  font-size: 11px;
+  padding: 1px 7px;
+}
+.mobile-connection dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 7px 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 13px 14px;
+}
+.mobile-connection dt {
+  color: var(--teal);
+  font-weight: 600;
+}
+.mobile-connection dd,
+.mobile-connection ~ :is(.preference, .about-note) p {
+  text-wrap: balance;
+}
+.mobile-connection dd {
+  margin: 0;
+}
+.mobile-connection ~ .preference .switch {
+  flex: 0 0 40px;
+}
+.mobile-connection footer {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 365px) {
+  .mc-top {
+    gap: 2px 8px;
+    padding-inline: 10px;
+  }
+  .mobile-connection dl {
+    margin: 11px 10px;
+    column-gap: 8px;
+  }
+  .mobile-connection footer {
+    padding-inline: 10px;
+  }
+  .mc-kind strong {
+    font-size: 15px;
+  }
+}
