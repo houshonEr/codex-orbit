@@ -25,14 +25,8 @@ import { InboxEntry, InboxList, type InboxFilter } from './ControlInbox'
 import { type Dialogue, useDialogue } from './DialogueDeadline'
 import { Choice, OrbitPlate, Sheet } from './ControlParts'
 import { ProjectMark, Spinner } from './ui'
-import {
-  TrustManager,
-  PhoneTrust,
-  canManage,
-  deviceLabel,
-  type TrustRule,
-  type TrustChange,
-} from './ControlTrust'
+import { TrustManager, PhoneTrust, canManage, type TrustRule, type TrustChange } from './ControlTrust'
+import { useBatchPick } from './BatchPick'
 import './ControlHub.css'
 import { usePreviousTurn, type Recent } from './recentTurns'
 import { Preview, usePreview } from './HubPreview'
@@ -1034,7 +1028,13 @@ export function ControlHub(props: Props) {
         />
       )}
       {batch && data && local && (
-        <BatchGrant gate={gate} data={data} projects={byId} close={() => setup(false)} />
+        <BatchGrant
+          gate={gate}
+          data={data}
+          projects={byId}
+          label={homeProjectLabels(board)}
+          close={() => setup(false)}
+        />
       )}
       {target && !review && (
         <Sheet
@@ -1247,45 +1247,50 @@ function BatchGrant({
   gate,
   data,
   projects,
+  label,
   close,
 }: {
   gate: Gate
   data: Hub
   projects: Map<string, Project>
+  label: (id: string, name: string) => string
   close: () => void
 }) {
-  const [device, pick] = useState('')
-  const [scope, include] = useState<string[]>([])
+  const selection = useBatchPick(data, projects, label, gate.fresh)
+  const { device, scope } = selection
   const [days, duration] = useState(30)
   const [rights, grant] = useState<Right[]>([])
-  const [review, verify] = useState<Batch>()
-  const checked = useRef(0)
-  const available = data.projects
-    .filter((m) => m.mode === 'available' && projects.has(m.project))
-    .map((m) => m.project)
-  const peer = data.devices.find((d) => d.id === device)
+  const [review, verify] = useState<{ request: Batch; proof: string; epoch: number; expired?: boolean }>()
   const allowed =
-    gate.fresh &&
-    !!peer &&
-    !!data.setup &&
+    selection.valid &&
     rights.includes('execute') &&
-    scope.length > 0 &&
-    scope.length <= data.free &&
-    scope.every((id) => available.includes(id)) &&
-    (!review || (review.ticket === data.setup && checked.current === gate.epoch))
-  const all = scope.length === Math.min(data.free, available.length)
+    (!review ||
+      (!review.expired &&
+        review.proof === selection.proof &&
+        review.request.ticket === data.setup &&
+        review.epoch === gate.epoch &&
+        review.request.device === device &&
+        review.request.projects.length === scope.length &&
+        review.request.projects.every((id, i) => id === scope[i])))
+  useLayoutEffect(() => {
+    if (review && !review.expired && !allowed) verify({ ...review, expired: true })
+  }, [review, allowed])
   const submit = async () => {
-    if (!allowed || gate.busy) return
+    if (!allowed || gate.busy || !gate.current()) return
     if (!review) {
       gate.clear()
-      checked.current = gate.epoch
-      verify({ ticket: data.setup, projects: scope, device, days, rights, confirm: true })
+      verify({
+        proof: selection.proof,
+        epoch: gate.epoch,
+        request: { ticket: data.setup, projects: scope, device, days, rights, confirm: true },
+      })
       return
     }
-    if (await gate.submit(review)) close()
+    if (await gate.submit(review.request)) close()
   }
   return (
     <Sheet
+      key={review ? 'review' : 'pick'}
       title={review ? '核对项目信任' : '批量信任项目'}
       icon={ShieldCheck}
       busy={gate.busy}
@@ -1321,7 +1326,7 @@ function BatchGrant({
               <div className="ct-between">
                 <b className="ct-line">
                   <Smartphone size={17} />
-                  {peer && deviceLabel(data, peer.id)}
+                  {selection.name}
                 </b>
                 <b>
                   {days} 天 · {scope.length} 个项目
@@ -1336,14 +1341,7 @@ function BatchGrant({
                 ))}
               </div>
             </div>
-            <div className="hb-scope">
-              {scope.map((id) => (
-                <div className="ct-route" key={id}>
-                  <ProjectMark project={projects.get(id)!} />
-                  <strong>{projects.get(id)?.name}</strong>
-                </div>
-              ))}
-            </div>
+            {selection.summary}
             <p>
               这台手机可选择上述项目的桌面任务，也可在 Windows 锁屏时接管。每次最多 8
               小时。不会自动打开任务或批准请求。
@@ -1354,54 +1352,13 @@ function BatchGrant({
             </div>
           </>
         )
+      ) : !gate.fresh ? (
+        <p className="ct-note" role="status">
+          正在重新核对项目和已批准的设备。
+        </p>
       ) : (
         <>
-          {!data.devices.length ? (
-            <p className="ct-alert">请先在「手机访问」批准设备。</p>
-          ) : (
-            <Choice title="选择已批准的手机" label="选择已批准的手机" selected={device} select={pick}>
-              <option value="">请选择设备</option>
-              {data.devices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {deviceLabel(data, d.id)}
-                </option>
-              ))}
-            </Choice>
-          )}
-          <div className="ct-between">
-            <b>项目范围 · 已选 {scope.length}</b>
-            <button
-              className="text-link"
-              disabled={!available.length || !data.free}
-              onClick={() => include(all ? [] : available.slice(0, data.free))}
-            >
-              {all
-                ? '取消全选'
-                : available.length > data.free
-                  ? '选择前 ' + data.free + ' 项'
-                  : '全选可用项目'}
-            </button>
-          </div>
-          {!available.length || !data.free ? (
-            <p className="ct-note">暂无可添加项目，请检查已有信任和剩余名额。</p>
-          ) : (
-            <div className="hb-scope">
-              {available.map((id) => (
-                <label key={id} className="ct-check">
-                  <input
-                    type="checkbox"
-                    checked={scope.includes(id)}
-                    disabled={!scope.includes(id) && scope.length >= data.free}
-                    onChange={(e) =>
-                      include(e.target.checked ? [...scope, id] : scope.filter((v) => v !== id))
-                    }
-                  />
-                  <ProjectMark project={projects.get(id)!} />
-                  {projects.get(id)?.name}
-                </label>
-              ))}
-            </div>
-          )}
+          {selection.fields}
           <div className="ct-between">
             <b>手机权限</b>
             <span className="ct-muted">所有选中项目采用相同权限</span>
@@ -1437,9 +1394,7 @@ function BatchGrant({
               ))}
             </div>
           </div>
-          <p className="ct-note">
-            仅添加未信任的项目，已有授权保持不变。包含手机选任务和锁屏接管。自动接管需在各项目单独开启。
-          </p>
+          <p className="ct-note">保留已有授权。手机可选任务并在锁屏时接管。自动接管需逐项目开启。</p>
         </>
       )}
     </Sheet>

@@ -381,21 +381,25 @@ await fixture(async ({ pc, phone, call }) => {
   await pick(mobile, b).click()
   await mobile.locator('.sp-disabled').waitFor()
   assert.equal(await trigger(mobile).count(), 0)
-  // A stale deployment must not silently substitute the normal album.
-  Object.assign(changed, info)
-  await mobile.route(/\/assets\/pairPage-[^/]+\.js$/, (r) => r.abort(), { times: 1 })
-  await mobile.reload()
-  await enter(mobile, true)
-  await pick(mobile, a).click()
-  await pick(mobile, b).click()
+  // Use a clean module cache. Some engines can request a failed preload
+  // again for import(), so the renderer must stay unavailable throughout.
+  await mobile.close()
+  const stale = await phone()
+  await init(stale, true)
+  let misses = 0
+  await stale.route(/\/assets\/pairPage-[^/]+\.js$/, (r) => {
+    misses++
+    return r.fulfill({ status: 404, contentType: 'text/plain', body: 'Missing renderer' })
+  })
   const count = png.length
-  await trigger(mobile).click()
-  await generate(mobile).click()
-  await dialog(mobile).getByRole('alert').waitFor()
-  assert.equal(await file(mobile).count(), 0)
+  await trigger(stale).click()
+  await generate(stale).click()
+  await dialog(stale).getByRole('alert').waitFor()
+  assert.ok(misses > 0)
+  assert.equal(await file(stale).count(), 0)
   assert.equal(png.length, count)
-  await close(mobile)
-  assert(await button(mobile, '开始对比').isEnabled())
+  await close(stale)
+  assert(await button(stale, '开始对比').isEnabled())
   assert.deepEqual(downloads, ['Orbit-compare.html', 'Orbit-compare.html'])
   assert.deepEqual(writes, [])
   console.log(

@@ -126,7 +126,7 @@ await fixture(async ({ pc, phone, call }) => {
     suspended,
     denyPreview = false,
     fault = false
-  const setup = async (page) => {
+  const setup = async (page, hold = true) => {
     await page.addInitScript(() => {
       window.albumURLs = new Set()
       const request = window.fetch.bind(window)
@@ -175,6 +175,7 @@ await fixture(async ({ pc, phone, call }) => {
         writes.push(r.request().url())
       return r.fallback()
     })
+    if (!hold) return
     // Hold the split bundle until the gallery controls have been laid out.
     const gate = Promise.withResolvers()
     await page.route(
@@ -557,21 +558,30 @@ await fixture(async ({ pc, phone, call }) => {
     await p.waitForTimeout(300)
     assert.equal(await trigger(p).count(), 0)
   }
-  // A network interruption or an upgrade can make the old split bundle unavailable.
-  Object.assign(access, info)
-  await p.setViewportSize({ width: 320, height: 740 })
-  await p.route(/\/assets\/AlbumExport-[^/]+\.js$/, (r) => r.abort(), { times: 1 })
-  await p.reload()
-  await openGallery(p, true)
-  await button(p, '图册未加载').click()
-  await button(p, '返回画廊').click()
-  await button(p, '版本演进').click()
-  await p.locator('.archive-card').first().waitFor({ state: 'detached' })
-  await button(p, '网格').click()
-  await p.locator('.archive-card').first().waitFor()
-  await p.reload()
-  await openGallery(p, true)
-  await trigger(p).waitFor()
+  // Check a missing bundle in a fresh context. Fail all module attempts,
+  // including preload retries, then restore it for the recovery reload.
+  await p.close()
+  const missing = await phone()
+  await setup(missing, false)
+  await missing.setViewportSize({ width: 320, height: 740 })
+  const bundle = /\/assets\/AlbumExport-[^/]+\.js$/
+  let misses = 0
+  await missing.route(bundle, (r) => {
+    misses++
+    return r.fulfill({ status: 404, contentType: 'text/plain', body: 'Missing album' })
+  })
+  await openGallery(missing, true)
+  await button(missing, '图册未加载').click()
+  assert.ok(misses > 0)
+  await button(missing, '返回画廊').click()
+  await button(missing, '版本演进').click()
+  await missing.locator('.archive-card').first().waitFor({ state: 'detached' })
+  await button(missing, '网格').click()
+  await missing.locator('.archive-card').first().waitFor()
+  await missing.unroute(bundle)
+  await missing.reload()
+  await openGallery(missing, true)
+  await trigger(missing).waitFor()
   assert.deepEqual(writes, [])
   assert(
     await pc.evaluate(() =>

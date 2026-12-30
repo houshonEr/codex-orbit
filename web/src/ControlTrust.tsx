@@ -21,6 +21,7 @@ import { type Right, desktopRights } from './controlState'
 import { type Project, fullDate, date, when } from './model'
 import { ProjectMark } from './ui'
 import { Choice, OrbitPlate, Sheet } from './ControlParts'
+import { phoneTrustRows, PhoneTrustList } from './PhoneTrust'
 import './ControlTrust.css'
 
 type RemoveRight = Exclude<Right, 'execute'>
@@ -120,13 +121,17 @@ export function canManage(data: Hub, request: TrustChange) {
 }
 
 export function PhoneTrust({ data, projects }: { data: Hub; projects: ProjectIndex }) {
-  const [open, show] = useState(false)
-  const now = current(data)
-  const rules = data.projects
-    .filter((m) => (m.trustedUntil ?? 0) > now && projects.has(m.project))
-    .sort((a, b) => a.trustedUntil! - b.trustedUntil!)
+  if (!data.serverTime || data.local) return null
+  const rules = phoneTrustRows(data, projects)
   if (!rules.length) return null
-  const soon = rules.filter((m) => due(m.trustedUntil!, now))
+  // A changed scope closes the read-only sheet. Ordinary polls (including
+  // ticket rotation and task progress) preserve the search and scroll.
+  return <TrustSummary key={JSON.stringify(rules)} rules={rules} now={data.serverTime} />
+}
+
+function TrustSummary({ rules, now }: { rules: ReturnType<typeof phoneTrustRows>; now: number }) {
+  const [open, show] = useState(false)
+  const soon = rules.filter((m) => due(m.until, now))
   const first = soon[0]
   return (
     <>
@@ -143,7 +148,7 @@ export function PhoneTrust({ data, projects }: { data: Hub; projects: ProjectInd
         </div>
         {first && (
           <p>
-            「{projects.get(first.project)?.name}」{left(first.trustedUntil!, now)}
+            「<bdi>{first.name}</bdi>」{left(first.until, now)}
             ，请在电脑「全项目任务台」中管理信任。
           </p>
         )}
@@ -160,25 +165,9 @@ export function PhoneTrust({ data, projects }: { data: Hub; projects: ProjectInd
             </button>
           }
         >
-          {rules.map((m) => (
-            <section key={m.project} className="ct-panel tm-read">
-              <div className="ct-between">
-                <b className="ct-route">
-                  <ProjectMark project={projects.get(m.project)!} />
-                  {projects.get(m.project)?.name}
-                </b>
-                <span className="tm-when" data-soon={due(m.trustedUntil!, now)}>
-                  {left(m.trustedUntil!, now)}
-                </span>
-              </div>
-              <p>信任至 {fullDate(m.trustedUntil!)}</p>
-              <span className="ct-note">{rightsLabel(m.trustedRights ?? [])}</span>
-            </section>
-          ))}
-          <p className="ct-note">
-            这里只显示长期信任。本次接管有单独的截止时间。请在电脑打开「远程控制 → 全项目任务台 →
-            管理信任」调整。
-          </p>
+          <PhoneTrustList
+            rules={rules.map((r) => ({ ...r, soon: due(r.until, now), remaining: left(r.until, now) }))}
+          />
         </Sheet>
       )}
     </>
