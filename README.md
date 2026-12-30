@@ -2,26 +2,27 @@
 
 **在手机上给电脑的 Codex 发任务，核对审批，逐轮查看改动和成果图。** 星轨运行在你的 Windows 电脑上。可以从原对话接着做，也可以选一张历史快照，圈出希望修改的地方，再交给 Codex。
 
-**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v4.2.0/Codex-Orbit-4.2.0-windows-x64.zip)**　·　[第一次使用](docs/guide.md#下载与启动)　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
+**[下载 Windows x64 完整版](https://github.com/houshonEr/codex-orbit/releases/download/v4.3.0/Codex-Orbit-4.3.0-windows-x64.zip)**　·　[第一次使用](docs/guide.md#下载与启动)　·　[图文教程](docs/guide.md)　·　[所有版本](https://github.com/houshonEr/codex-orbit/releases)　·　[数据与权限](docs/privacy.md)
 
 **首次使用**　在存有任务的 Windows 电脑上完整解压，双击 `Orbit.exe`，按[账号关联步骤](docs/guide.md#关联自己的账号)登录。星轨读取这台电脑上的记录。手机用浏览器打开[电脑提供的地址](docs/guide.md#手机访问)，由电脑批准后访问。
 
-![从总览直达两个项目的待办和队列](docs/routewide760.webp)
+![把两版成果带到离线环境对比](docs/paircut780.webp)
 
 *截图使用示例账号与模拟任务。星轨是独立开发的本地项目看板，与 OpenAI 无隶属关系。*
 
-## v4.2.0 · 从总览直达两个项目的待办和队列
+## v4.3.0 · 把两版成果带到离线环境对比
 
-手机接管项目 B，同时保留项目 A 的临时控制时，可以在 **任务总览** 直接选择想看的项目。
+在 **成果画廊 → 自由对比** 选两张归档成果，点「离线对比」。核对图片后下载一个 HTML 文件，断网也能切换两版、查看分界或打印。
 
-| 选择项目 | 核对待办 | 查看排队顺序 |
+| 手机上选择两张图 | 核对图片和标注 | 离线查看 |
 | --- | --- | --- |
-| ![总览按项目选择](docs/routephone760.webp) | ![查看本项目待办](docs/routeinbox760.webp) | ![核对临时项目的队列](docs/routework760.webp) |
+| ![下载入口](docs/comparephone790.webp) | ![确认画面与标注](docs/comparenight790.webp) | ![手机上的分界对比](docs/pairnight780.webp) |
 
-- [点带箭头的数字](docs/guide.md#从总览打开项目待办和队列)，打开对应项目的「审批与待办」或临时项目的「执行与队列」。打开列表不会发送指令，也不会处理审批。
-- 想换到另一轮任务，点[全项目任务台](docs/guide.md#全项目任务台)。切换之前可以[速览任务](docs/guide.md#任务速览)，再[核对权限和期限](docs/guide.md#核对本次可用权限)。原项目可以[保留临时控制](docs/guide.md#保留临时控制)。
+- 两张 PNG 合计最多 24 MiB，默认只标 A/B 与尺寸。文件里保留完整画面，分享前请检查图中的个人信息。
+- 想在星轨中继续跟进，可以[保存对比组合](docs/guide.md#保存对比组合)。需要带走更多成果，可以[制作图册](docs/guide.md#从成果画廊制作图册)。
+- 在手机上接管任务，打开[全项目任务台](docs/guide.md#全项目任务台)。可以[保留临时控制](docs/guide.md#保留临时控制)，在已信任的项目之间切换。
 
-[从总览打开项目待办和队列图文教程](docs/guide.md#从总览打开项目待办和队列) · [手机信任](docs/guide.md#手机信任) · [设备和权限](docs/privacy.md#桌面接管的范围) · [本版更新](docs/changes-4.2.0.md)
+[把两张成果保存成离线对比图文教程](docs/guide.md#把两张成果保存成离线对比) · [手机信任](docs/guide.md#手机信任) · [设备和权限](docs/privacy.md#桌面接管的范围) · [本版更新](docs/changes-4.3.0.md)
 
 ### 选择合适的控制方式
 
@@ -51,7 +52,7 @@
 
 **请只授权可信设备。** 手机原有的查看权限不会自动升级。控制授权覆盖这个项目中由星轨发起的电脑和手机任务，也适用于主动打开的共享终端。需要改代码时才选择「允许写入项目」。沙箱内允许的操作可能直接执行，审批不会逐条出现。本机插件、钩子和 MCP 也可能生效。其他独立客户端的任务请在原端或已配对的官方手机应用处理。
 
-[远程控制图文教程](docs/guide.md#远程控制) · [权限及数据范围](docs/privacy.md) · [完整更新说明](docs/changes-4.2.0.md)
+[远程控制图文教程](docs/guide.md#远程控制) · [权限及数据范围](docs/privacy.md) · [完整更新说明](docs/changes-4.3.0.md)
 
 ## 从进展到验收
 
@@ -80,7 +81,7 @@
 
 换电脑时，先在新机关联同一账号和工作区，再选择「合并恢复」。预检会列出每类记录的新增数量，已有项目资料保留本机版本。私有 ZIP 未加密，请妥善保管。原始 Codex 记录、登录、手机授权和监控目录需在新机另行准备。
 
-[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-4.2.0.md)
+[安装与升级](docs/guide.md#退出与升级) · [备份和恢复步骤](docs/guide.md#备份与迁移) · [本版变化](docs/changes-4.3.0.md)
 
 ## 单独提问，只发送文字
 
@@ -147,11 +148,11 @@
 
 | 下载 | 适用情况 |
 | --- | --- |
-| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v4.2.0/Codex-Orbit-4.2.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
-| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v4.2.0/Codex-Orbit-4.2.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
-| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v4.2.0/Codex-Orbit-4.2.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
+| **[完整版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v4.3.0/Codex-Orbit-4.3.0-windows-x64.zip)** | 首次使用推荐。含 [OpenAI Codex App Server 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)，无需另装 CLI 即可发起登录。请保留 `runtime` 文件夹。 |
+| [轻量版 · Windows x64](https://github.com/houshonEr/codex-orbit/releases/download/v4.3.0/Codex-Orbit-4.3.0-windows-x64-lite.zip) | 已有兼容的桌面版或原生命令行工具，希望使用本机 Codex 组件。 |
+| [源码包](https://github.com/houshonEr/codex-orbit/releases/download/v4.3.0/Codex-Orbit-4.3.0-source.zip) | 用于开发和自行构建，见[开发说明](docs/development.md)。GitHub 的 Code → Download ZIP 也是源码。 |
 
-两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v4.2.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
+两个 Windows 包都附带可离线阅读的 `图文教程.html` 和 `使用说明.txt`。可用 [SHA256SUMS.txt](https://github.com/houshonEr/codex-orbit/releases/download/v4.3.0/SHA256SUMS.txt) 核对文件。安装助手为可选项。程序未签名，请从项目发布页下载并核对校验值。
 
 ## 在手机上接着看
 
@@ -179,6 +180,6 @@
 | 手机能看却不能发任务 | 确认使用外出地址，在电脑「远程控制」核对设备、项目、执行权限和有效期。重启后重新开启临时权限。 |
 | 手机打不开 | 请使用电脑生成的手机地址。手机里的 `127.0.0.1` 指向手机自己。检查电脑休眠和两端网络。 |
 
-[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-4.2.0.md)
+[更多排查步骤](docs/guide.md#常见问题)　·　[隐私与退出](docs/privacy.md)　·　[开发和验证](docs/development.md)　·　[本版更新](docs/changes-4.3.0.md)
 
 在 [Issues](https://github.com/houshonEr/codex-orbit/issues) 反馈时请只附版本号、现象和脱敏后的复现步骤。请勿公开真实任务、账号、设备地址、二维码、登录链接或配置文件。

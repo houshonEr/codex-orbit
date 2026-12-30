@@ -4,11 +4,18 @@ import { useFeed } from './feed'
 import { Close, Modal, Spinner } from './ui'
 import { fullDate, type ArchiveItem } from './model'
 
-type Props = { photo: ArchiveItem; source: string; title: string; close: () => void; denied: () => void }
+type Props = {
+  photo: ArchiveItem
+  source: string
+  title: string
+  close: () => void
+  denied: () => void
+  pair?: boolean
+}
 
 // Only request the ordinary preview selected by the user. It can be smaller
 // than the PNG, especially on a phone in data-saving mode.
-export function AlbumPreview({ photo, source, title, close, denied }: Props) {
+export function AlbumPreview({ photo, source, title, close, denied, pair }: Props) {
   const { view, imageUrl } = useFeed()
   const path = imageUrl(photo.id, 'large')
   const [url, display] = useState('')
@@ -89,7 +96,10 @@ export function AlbumPreview({ photo, source, title, close, denied }: Props) {
         <div className="ae-preview-meta">
           <b>{title}</b>
           <span>{fullDate(photo.snapshot.captured)}</span>
-          <span>{large ? '可滚动查看细节，' : '当前显示预览图，'}图册使用归档原图。</span>
+          <span>
+            {large ? '可滚动查看细节，' : '当前显示预览图，'}
+            {pair ? '离线对比' : '图册'}使用归档原图。
+          </span>
         </div>
         <footer>
           <button
@@ -102,7 +112,7 @@ export function AlbumPreview({ photo, source, title, close, denied }: Props) {
             {large ? '适应窗口' : '放大预览'}
           </button>
           <button className="primary" onClick={close}>
-            返回排序
+            {pair ? '返回核对' : '返回排序'}
           </button>
         </footer>
       </section>

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { BookMarked, BookmarkPlus, Check, ChevronRight, CircleAlert, ImageOff, Trash2 } from 'lucide-react'
 import { Picture, shortDate, version } from './ArchiveViews'
 import { useFeed } from './feed'
@@ -64,10 +64,11 @@ type Props = {
   tasks: Map<string, Task>
   projects: Map<string, string>
   pair?: ArchiveItem[]
+  children?: ReactNode
   restore: (images: ArchiveItem[]) => void
 }
 const unavailable = '浏览器存储不可用，请检查网站数据权限。'
-export function SavedPairs({ scope, photos, tasks, projects, pair, restore }: Props) {
+export function SavedPairs({ scope, photos, tasks, projects, pair, restore, children }: Props) {
   const { view, imageUrl } = useFeed()
   const [rows, setRows] = useState(() => read(scope))
   const [open, show] = useState(false)
@@ -118,9 +119,10 @@ export function SavedPairs({ scope, photos, tasks, projects, pair, restore }: Pr
   }, [scope, selected?.[0], selected?.[1]])
   if (!scope || !rows)
     return pair ? (
-      <span className="sp-disabled">
-        {scope ? unavailable : '当前仅可临时对比，无法核实账号或归档范围。'}
-      </span>
+      <div className="sp-bar sp-disabled">
+        <span>{scope ? unavailable : '当前仅可临时对比，无法核实账号或归档范围。'}</span>
+        {children}
+      </div>
     ) : null
   if (!pair && !rows.length) return null
   const current = rows
@@ -337,6 +339,7 @@ export function SavedPairs({ scope, photos, tasks, projects, pair, restore }: Pr
             {same ? <Check size={15} /> : <BookmarkPlus size={15} />}
             {same ? '已保存' : existing ? '更新顺序' : busy && !open ? '核对中…' : '保存对比'}
           </button>
+          {children}
           {!open && issue}
         </div>
       ) : (

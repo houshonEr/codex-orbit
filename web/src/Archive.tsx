@@ -51,16 +51,22 @@ import { Close, Empty, Modal, ProjectLabel, SaveButton } from './ui'
 import './archive.css'
 import './AlbumExport.css'
 
-function AlbumUnavailable() {
+function AlbumUnavailable({ pair }: { pair?: ArchiveItem[] }) {
   const [open, show] = useState(false)
+  const name = pair ? '离线对比' : '图册'
   return (
     <>
-      <button className="ae-open" type="button" aria-haspopup="dialog" onClick={() => show(true)}>
+      <button
+        className={pair ? 'pe-open' : 'ae-open'}
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => show(true)}
+      >
         <CircleAlert size={16} />
-        图册未加载
+        {name}未加载
       </button>
       {open && (
-        <Modal className="popup" label="暂时无法制作图册" close={() => show(false)}>
+        <Modal className="popup" label={'暂时无法制作' + name} close={() => show(false)}>
           <div className="popup-body">
             <p>请检查网络连接，保存页面中的未提交内容后刷新网页。已有快照仍可在画廊中查看。</p>
             <button className="secondary" onClick={() => show(false)}>
@@ -428,7 +434,13 @@ export function Archive({ board, access, actions, now, local, settings, initial,
         setChoices(items)
         compare(items)
       }}
-    />
+    >
+      {scope && pair?.length === 2 && pair.every((p) => p.role === 'result') && (
+        <Suspense fallback={null}>
+          <AlbumExport key={pair.map(stamp).join(':')} board={board} pair={pair} />
+        </Suspense>
+      )}
+    </SavedPairs>
   )
   const closeSheet = () => {
     if (history.state?.orbitArchiveSheet) history.back()

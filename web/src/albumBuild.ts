@@ -232,6 +232,7 @@ export async function buildAlbum(
   labels: boolean,
   signal: AbortSignal,
   progress: (done: number) => void,
+  render: typeof albumFile = albumFile,
 ): Promise<Blob> {
   try {
     if (signal.aborted) throw new AlbumError(stopped)
@@ -267,7 +268,7 @@ export async function buildAlbum(
       if (signal.aborted) throw new AlbumError(stopped)
       if (initial !== JSON.stringify(selection(images, board, view))) throw new AlbumError(changed)
     }
-    return albumFile(pages, labels)
+    return render(pages, labels)
   } catch (error) {
     if (signal.aborted) throw new AlbumError(stopped)
     if (error instanceof AlbumError) throw error

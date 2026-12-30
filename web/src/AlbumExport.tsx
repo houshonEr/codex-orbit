@@ -15,6 +15,7 @@ import {
   Maximize2,
   Search,
   ShieldAlert,
+  SplitSquareHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
@@ -35,11 +36,19 @@ const foreground = () =>
 
 // Archive supplies the verified account/device boundary as this component's key.
 // Listing, review and generation share one eligibility check. No local cache.
-export default function AlbumExport({ board, project }: { board: Board; project: string }) {
+type Options = { board: Board; project?: string; pair?: ArchiveItem[] }
+export default function AlbumExport({ board, project = '', pair }: Options) {
   const { view } = useFeed()
   const [open, show] = useState(false)
   const [online, connected] = useState(foreground)
-  const photos = useMemo(() => (online ? albumItems(board, view) : []), [board, view, online])
+  const eligible = useMemo(() => (online ? albumItems(board, view) : []), [board, view, online])
+  const photos = useMemo(() => {
+    if (!pair) return eligible
+    // Keep the exact tray order. Never substitute the latest version.
+    return pair.length === 2 && pair[0].id !== pair[1].id && pair.every((p) => eligible.includes(p))
+      ? pair
+      : []
+  }, [eligible, pair])
   const entries = useMemo(() => {
     if (!open || !photos.length) return []
     const tasks = new Map(board.tasks.map((t) => [t.id, t]))
@@ -91,28 +100,34 @@ export default function AlbumExport({ board, project }: { board: Board; project:
     <>
       <button
         type="button"
-        className="ae-open"
+        className={pair ? 'pe-open' : 'ae-open'}
         aria-haspopup="dialog"
         onClick={() => {
           if (foreground()) show(true)
         }}
       >
-        <BookImage size={16} />
-        制作图册
+        {pair ? <Download size={15} /> : <BookImage size={16} />}
+        {pair ? '离线对比' : '制作图册'}
       </button>
-      {open && <Editor entries={entries} board={board} initial={project} close={() => show(false)} />}
+      {open && (
+        <Editor entries={entries} board={board} pair={!!pair} initial={project} close={() => show(false)} />
+      )}
     </>
   )
 }
-type EditorProps = { entries: Entry[]; board: Board; initial: string; close: () => void }
+type EditorProps = { entries: Entry[]; board: Board; initial: string; pair: boolean; close: () => void }
 type Operation = { controller: AbortController; href?: string }
 type Filter = { query: string; project: string; page: number }
-function Editor({ entries, board, initial, close }: EditorProps) {
+function Editor({ entries, board, initial, pair, close }: EditorProps) {
   const { view, url } = useFeed()
+  const name = pair ? '离线对比' : '制作图册'
+  const artifact = pair ? '离线对比' : '图册'
+  const fileName = pair ? 'Orbit-compare.html' : 'Orbit-album.html'
+  const Icon = pair ? SplitSquareHorizontal : BookImage
   const [route] = useState(() => location.hash)
   const departed = route !== location.hash
-  const [step, go] = useState<Step>('pick')
-  const [order, choose] = useState<string[]>([])
+  const [step, go] = useState<Step>(pair ? 'review' : 'pick')
+  const [order, choose] = useState<string[]>(() => (pair ? entries.map((e) => e.key) : []))
   const [labels, label] = useState(false)
   const [filter, change] = useState<Filter>(() => ({
     query: '',
@@ -120,7 +135,7 @@ function Editor({ entries, board, initial, close }: EditorProps) {
     page: 0,
   }))
   const [error, report] = useState('')
-  const [unavailable, block] = useState(false)
+  const [unavailable, block] = useState<'changed' | 'denied'>()
   const [count, progress] = useState(0)
   const [download, setFile] = useState<{ href: string; bytes: number }>()
   const operation = useRef<Operation | null>(null)
@@ -145,11 +160,11 @@ function Editor({ entries, board, initial, close }: EditorProps) {
     label(false)
     setFile(undefined)
     change({ query: '', project: '', page: 0 })
-    block(true)
+    block(invalid ? 'changed' : 'denied')
   }
   useLayoutEffect(() => {
     // Abort before the page can enter the back/forward cache, even if rendering
-    // is suspended. The parent also drops the in-memory selection on return.
+    // is suspended. The parent drops the export dialog, not the gallery tray.
     const hidden = () => {
       if (document.hidden) stop()
     }
@@ -174,6 +189,7 @@ function Editor({ entries, board, initial, close }: EditorProps) {
   }, [departed])
   useLayoutEffect(() => {
     if (!invalid) return
+    if (pair) return denied()
     stop()
     choose([])
     label(false)
@@ -212,6 +228,10 @@ function Editor({ entries, board, initial, close }: EditorProps) {
     report('')
     go('build')
     try {
+      const render = pair ? (await import('./pairPage')).pairFile : undefined
+      if (operation.current !== op || !foreground()) return
+      if (route !== location.hash) return exit()
+      if (pair && !render) throw Error()
       const file = await buildAlbum(
         rows.map((r) => r.photo),
         board,
@@ -222,6 +242,7 @@ function Editor({ entries, board, initial, close }: EditorProps) {
         (done) => {
           if (operation.current === op && foreground()) progress(done)
         },
+        render,
       )
       if (operation.current !== op || controller.signal.aborted || !foreground()) return
       if (route !== location.hash) return exit()
@@ -232,30 +253,34 @@ function Editor({ entries, board, initial, close }: EditorProps) {
       if (operation.current !== op) return
       if (isAlbumChanged(e)) return denied()
       stop()
-      report(
+      const message =
         e instanceof Error && /^[\u4e00-\u9fff]/u.test(e.message)
           ? e.message
-          : '暂时无法生成，请核对图片和连接后再试。',
-      )
+          : '暂时无法生成，请核对图片和连接后再试。'
+      report(pair && message.includes('24 MiB') ? '两张原图合计超过 24 MiB，请返回选图更换快照。' : message)
       go('review')
     }
   }
   if (invalid || departed) return null
   if (unavailable)
     return (
-      <Modal label="制作图册" className="ae-editor ae-denied" close={exit}>
+      <Modal label={name} className="ae-editor ae-denied" close={exit}>
         <section>
           <header>
             <i>
               <ShieldAlert size={20} />
             </i>
             <h2 tabIndex={-1} ref={heading}>
-              请重新核对访问权限
+              {unavailable === 'changed' ? '请重新核对 A / B' : '请重新核对访问权限'}
             </h2>
-            <Close label="关闭图册" action={exit} />
+            <Close label={'关闭' + artifact} action={exit} />
           </header>
           <p role="alert" className="ae-error">
-            快照不可用或访问被拒绝。已清除本次选择和下载链接，请确认权限后重新选图。
+            {unavailable === 'changed'
+              ? '快照或关联任务已变化。已清除本次导出和下载链接，请返回画廊重新核对。'
+              : '快照不可用或访问被拒绝。已清除本次' +
+                (pair ? '导出' : '选择') +
+                '和下载链接，请确认权限后重新选图。'}
           </p>
           <footer>
             <button className="secondary" onClick={exit}>
@@ -266,19 +291,23 @@ function Editor({ entries, board, initial, close }: EditorProps) {
       </Modal>
     )
   return (
-    <Modal label="制作图册" className={'ae-editor ae-' + step} close={exit}>
+    <Modal label={name} className={'ae-editor ae-' + step + (pair ? ' pe-editor' : '')} close={exit}>
       <section>
         <header>
           <i>
-            <BookImage size={21} />
+            <Icon size={21} />
           </i>
           <div>
-            <small>离线图册 · HTML</small>
+            <small>{pair ? '离线对比' : '离线图册'} · HTML</small>
             <h2 ref={heading} tabIndex={-1}>
-              {titles[step]}
+              {pair && step === 'review'
+                ? '核对对比图 A / B'
+                : pair && step === 'ready'
+                  ? '对比页已就绪'
+                  : titles[step]}
             </h2>
           </div>
-          <Close action={exit} label="关闭图册" />
+          <Close action={exit} label={'关闭' + artifact} />
         </header>
         {error && (
           <p className="ae-error" role="alert">
@@ -311,21 +340,26 @@ function Editor({ entries, board, initial, close }: EditorProps) {
           </>
         ) : step === 'review' ? (
           <>
-            <Review
-              denied={denied}
-              rows={rows}
-              labels={labels}
-              label={label}
-              update={(next) => {
-                report('')
-                choose(next)
-                if (!next.length) go('pick')
-              }}
-            />
+            {pair ? (
+              <PairReview rows={rows} denied={denied} labels={labels} label={label} />
+            ) : (
+              <Review
+                denied={denied}
+                rows={rows}
+                labels={labels}
+                label={label}
+                update={(next) => {
+                  report('')
+                  choose(next)
+                  if (!next.length) go('pick')
+                }}
+              />
+            )}
             <footer>
               <button
                 className="secondary"
                 onClick={() => {
+                  if (pair) return exit()
                   report('')
                   go('pick')
                 }}
@@ -334,19 +368,19 @@ function Editor({ entries, board, initial, close }: EditorProps) {
                 返回选图
               </button>
               <button className="primary ae-build-btn" onClick={generate} disabled={!rows.length}>
-                <BookImage size={16} />
-                生成图册
+                <Icon size={16} />
+                {pair ? '生成离线对比' : '生成图册'}
               </button>
             </footer>
           </>
         ) : step === 'build' ? (
           <div className="ae-result">
-            <BookImage size={30} />
+            <Icon size={30} />
             <strong role="status">
               已核对 {count} / {order.length} 张
             </strong>
-            <progress aria-label="图册生成进度" max={order.length} value={count} />
-            <p>请保持此页在前台。切到后台会取消生成并清除选择。</p>
+            <progress aria-label={artifact + '生成进度'} max={order.length} value={count} />
+            <p>请保持此页在前台。切到后台会取消生成{pair ? '' : '并清除选择'}。</p>
             <button className="secondary" onClick={edit}>
               取消生成
             </button>
@@ -356,21 +390,21 @@ function Editor({ entries, board, initial, close }: EditorProps) {
             <>
               <div className="ae-result">
                 <CircleCheck size={36} />
-                <strong role="status">Orbit-album.html</strong>
+                <strong role="status">{fileName}</strong>
                 <span>
                   {rows.length} 张 · {(download.bytes / 1024 / 1024).toFixed(2)} MiB ·{' '}
-                  {labels ? '含版号与轮次' : '仅序号与尺寸'}
+                  {labels ? '含版号与轮次' : pair ? '仅 A/B 与尺寸' : '仅序号与尺寸'}
                 </span>
                 <p>下载后用浏览器打开，无需连接电脑。文件可被复制，撤销访问权限也无法收回已下载的副本。</p>
                 <p>关闭窗口或切到后台，当前下载链接将失效。</p>
               </div>
               <footer>
                 <button className="secondary" onClick={edit}>
-                  调整图册
+                  {pair ? '返回核对' : '调整图册'}
                 </button>
                 <a
                   className="primary ae-download"
-                  download="Orbit-album.html"
+                  download={fileName}
                   href={download.href}
                   onClick={(e) => {
                     if (
@@ -384,7 +418,7 @@ function Editor({ entries, board, initial, close }: EditorProps) {
                   }}
                 >
                   <Download size={16} />
-                  下载图册
+                  {pair ? '下载 HTML' : '下载图册'}
                 </a>
               </footer>
             </>
@@ -411,6 +445,79 @@ function Thumbnail({ entry }: { entry: Entry }) {
   )
 }
 const position = (entry: Entry) => 'V' + entry.photo.snapshot.version + ' · 第 ' + entry.task.number + ' 轮'
+function PairReview({
+  rows,
+  labels,
+  label,
+  denied,
+}: {
+  rows: Entry[]
+  labels: boolean
+  label: (value: boolean) => void
+  denied: () => void
+}) {
+  const [preview, inspect] = useState<number>()
+  const [a, b] = rows.map((row) => row.photo.snapshot)
+  const split = a.width * b.height === a.height * b.width
+  const target = preview !== undefined && rows[preview]
+  return (
+    <>
+      <div className="pe-pair">
+        {rows.map((row, i) => {
+          const { width, height } = row.photo.snapshot
+          const side = i ? 'B' : 'A'
+          return (
+            <button
+              key={row.key}
+              className="ae-tile"
+              aria-label={'放大核对 ' + side + ' 图'}
+              aria-haspopup="dialog"
+              onClick={() => inspect(i)}
+            >
+              <span className="ae-photo">
+                <Thumbnail entry={row} />
+                <i>{side}</i>
+                <Maximize2 size={14} />
+              </span>
+              <span className="ae-copy">
+                <small>{position(row)}</small>
+                <b title={row.photo.name}>{row.photo.name}</b>
+                <span>
+                  {width} × {height}
+                </span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="ae-order">
+        <b>{split ? '并排、单图与分界对比' : '比例不同，可并排或单独查看'}</b>
+        <span>PNG 合计 ≤ {maximum} MiB</span>
+      </div>
+      <div className="ae-privacy">
+        <ShieldAlert size={18} />
+        <div>
+          <b>请点图核对可见的个人信息</b>
+          <p>文件嵌入两张归档原图，默认只标 A/B 和尺寸。不会附上项目名、文件名或任务文字。</p>
+          <label>
+            <input type="checkbox" checked={labels} onChange={(e) => label(e.target.checked)} />
+            附上数字版号与轮次
+          </label>
+        </div>
+      </div>
+      {target && (
+        <AlbumPreview
+          pair
+          photo={target.photo}
+          source={(preview ? 'B' : 'A') + ' · ' + target.project + ' · ' + position(target)}
+          title={target.task.title}
+          denied={denied}
+          close={() => inspect(undefined)}
+        />
+      )}
+    </>
+  )
+}
 function Picker({
   entries,
   order,

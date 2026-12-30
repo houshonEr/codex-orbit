@@ -339,6 +339,14 @@ Windows 升级助手接受拖入单个原 `Orbit.exe`，仅预选目录。安装
 
 `HomeControls` 按项目生成只读导航参数，`ControlHub` 消费后重新核对目标，沿用 `InboxList` 和 `HubWork` 的查看范围。新入口不会发起恢复、切换或审批操作。`tests/home_routes.mjs` 覆盖同名项目、过期、撤销、后台、网络变化和重挂载，`tests/home_controls.mjs` 继续验证总览与过期行为。
 
+### 从自由对比生成离线文件
+
+`AlbumExport` 只接收当前可见且不同的两张归档成果，保留 A/B 顺序，复用图册的校验和撤销流程。`tests/pair_export.mjs` 检查下载内容、更换图片和账号、失效快照、拒绝访问、前后台切换及原有对比组合。
+
+### 离线对比的布局与打印
+
+`pairPage.ts` 接收经图册流程校验的两张 PNG，核对尺寸和大小后各嵌入一次。单选按钮配合 CSS 切换显示方式，宽高比相同才启用分界。`tests/pair_page.mjs` 在禁用脚本和断网时检查图像字节、各档分界、键盘与触控、窄屏、深色及打印布局。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。
