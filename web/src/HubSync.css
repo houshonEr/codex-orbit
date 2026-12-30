@@ -1,0 +1,24 @@
+.hy-sync svg {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+.hy-sync:not([data-sync='ready']) {
+  color: var(--teal);
+  font-weight: 550;
+}
+.hy-sync:is([data-sync='offline'], [data-sync='slow'], [data-sync='expired']) {
+  color: var(--ct-signal);
+}
+.hy-sync small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.qs-switch .hy-sync:has(small) {
+  padding: 14px 16px;
+  background: var(--ct-wash);
+  border: 1px solid var(--ct-copper);
+  border-radius: 12px;
+}

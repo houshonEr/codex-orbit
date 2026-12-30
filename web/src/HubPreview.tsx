@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,43 +10,68 @@ import {
   Eye,
   FileDiff,
   Image,
+  ListChecks,
   MessagesSquare,
 } from 'lucide-react'
-import { date, when, roles, type ArchiveState, type Task } from './model'
+import { date, when, roles, type Board, type Photo, type Task } from './model'
 import { Cover, ProjectMark } from './ui'
-import type { Row } from './ControlHub'
+import type { HubGate, Row } from './ControlHub'
+import { previousVersion, CompareLink, PreviewCompare } from './PreviewCompare'
+import { PreviewProgress } from './PreviewProgress'
 import { Sheet } from './ControlParts'
 import './HubPreview.css'
 
 // Freeze only order and identity, never titles, pictures or action tickets. Polling
 // may reorder tasks while a user reads a card. Don't jump to a different turn.
-const keyOf = (r: Row) => JSON.stringify([r.project.id, r.task.id, r.task.number])
+const keyOf = ({ project, task, turn, member, source }: Row) =>
+  JSON.stringify([
+    project.id,
+    task.id,
+    task.thread,
+    task.number,
+    task.started,
+    turn.state,
+    member.mode,
+    member.until,
+    member.rights,
+    member.trustedUntil,
+    member.trustedRights,
+    source,
+  ])
 type Deck = { keys: string[]; key: string; epoch: number }
-export function usePreview(identify = keyOf) {
+export function usePreview() {
   const [deck, set] = useState<Deck>()
   return {
-    identify,
     deck,
     close: () => set(undefined),
     select: (key: string) => set((d) => d && { ...d, key }),
     show: (rows: Row[], target: Row) =>
-      set({ keys: rows.map(identify), key: identify(target), epoch: target.epoch }),
+      set({ keys: rows.map(keyOf), key: keyOf(target), epoch: target.epoch }),
   }
 }
 
-function Picture({ task, archive }: { task: Task; archive?: ArchiveState }) {
-  const [id, pick] = useState('')
+function pictures(task: Task, archive: Board['archive']) {
   const snapshots = (archive?.items ?? [])
     .filter(
       (p) =>
         p.task === task.id && p.project === task.project && p.role !== 'input' && p.id !== task.cover?.id,
     )
     .sort((a, b) => b.snapshot.captured - a.snapshot.captured)
-  const images = task.cover ? [task.cover, ...snapshots] : snapshots
-  const index = Math.max(
-    0,
-    images.findIndex((p) => p.id === id),
-  )
+  return task.cover ? [task.cover, ...snapshots] : snapshots
+}
+function Picture({
+  task,
+  images,
+  index,
+  pick,
+  children,
+}: {
+  task: Task
+  images: Photo[]
+  index: number
+  pick: (id: string) => void
+  children: ReactNode
+}) {
   const photo = images[index]
   return (
     <div className="pv-pictures">
@@ -82,11 +107,12 @@ function Picture({ task, archive }: { task: Task; archive?: ArchiveState }) {
           </button>
         </div>
       )}
+      {children}
     </div>
   )
 }
 
-function Page({ row, archive }: { row: Row; archive?: ArchiveState }) {
+function Page({ row, children, progress }: { row: Row; children: ReactNode; progress: () => void }) {
   const { task, project, turn } = row
   const brief = task.brief
   const lead = task.step || brief?.focus || task.summary
@@ -106,7 +132,7 @@ function Page({ row, archive }: { row: Row; archive?: ArchiveState }) {
         <span className="pv-round">第 {task.number} 轮</span>
       </div>
       <div className="pv-topic">
-        <Picture task={task} archive={archive} />
+        {children}
         <div>
           <span className="pv-phase" data-wait={turn.approval || turn.state === 'interrupted'}>
             {turn.approval ? '待审批' : turn.state === 'interrupted' ? '已中断' : '进行中'}
@@ -135,6 +161,11 @@ function Page({ row, archive }: { row: Row; archive?: ArchiveState }) {
         )}
         <p>{lead || '等待同步本轮进展。'}</p>
         {extra && <p className="pv-extra">{extra}</p>}
+        <button className="pv-progress-link" onClick={progress}>
+          <ListChecks size={16} />
+          查看计划与改动
+          <ChevronRight size={16} />
+        </button>
       </section>
       <div className="pv-stats">
         <span>
@@ -161,22 +192,36 @@ function Page({ row, archive }: { row: Row; archive?: ArchiveState }) {
 
 export function Preview({
   preview,
-  archive,
+  board,
   rows,
-  epoch,
+  gate,
   valid,
+  list,
   local,
   locate,
 }: {
-  archive?: ArchiveState
+  board: Board
   preview: ReturnType<typeof usePreview>
+  list?: boolean
   rows: Row[]
-  epoch: number
+  gate: Pick<HubGate, 'epoch' | 'sampled' | 'current' | 'data'>
   valid: boolean
   local: boolean
   locate?: (row: Row) => void
 }) {
-  const { deck, select, close, identify } = preview
+  const { deck, close } = preview
+  const { epoch, data, sampled } = gate
+  const [id, pick] = useState('')
+  const [comparison, compare] = useState('')
+  const [missing, warn] = useState(false)
+  const [review, inspect] = useState(false)
+  const scroll = useRef<{ top: number; trigger: string } | undefined>(undefined)
+  const back = useRef<HTMLDivElement>(null)
+  function select(key: string) {
+    pick('')
+    warn(false)
+    preview.select(key)
+  }
   const live = new Map(
     rows
       .filter(
@@ -184,21 +229,54 @@ export function Preview({
           r.task.state === r.turn.state &&
           (local || ['trusted', 'temporary', 'active'].includes(r.member.mode)),
       )
-      .map((r) => [identify(r), r]),
+      .map((r) => [keyOf(r), r]),
   )
   const active = deck && valid && deck.epoch === epoch
   const row = active ? live.get(deck.key) : undefined
   const visible = active ? deck.keys.filter((k) => live.has(k)) : []
-  const index = row ? visible.indexOf(identify(row)) : -1
+  const index = row ? visible.indexOf(keyOf(row)) : -1
   // A missing record is terminal for this view, even if a later refresh
   // restores the same task after a change in scope.
   const [expired, expire] = useState(false)
   useEffect(() => {
     if (!row) expire(true)
-  }, [row])
+    if (local || !row || !data?.serverTime) return
+    const wait = sampled + row.member.until - data.serverTime - performance.now()
+    if (wait > 30000) return
+    const timer = window.setTimeout(() => expire(true), Math.max(0, Math.ceil(wait)))
+    return () => window.clearTimeout(timer)
+  }, [row, local, sampled, data?.serverTime])
   const ready = row && !expired && index >= 0
+  const images = ready ? pictures(row.task, board.archive) : []
+  const imageIndex = Math.max(
+    0,
+    images.findIndex((p) => p.id === id),
+  )
+  const pair = ready ? previousVersion(board, row.task, images[imageIndex]) : undefined
+  const comparing = !!comparison && comparison === pair?.key
+  const checking = ready && review
+  const nested = comparing || checking
+  function remember(trigger: string) {
+    scroll.current = { top: back.current?.closest('.popup-body')?.scrollTop ?? 0, trigger }
+    pick(images[imageIndex]?.id ?? '')
+  }
+  function leave(failed = false) {
+    inspect(false)
+    compare('')
+    warn(failed)
+  }
+  useLayoutEffect(() => {
+    if (comparison && !comparing) leave(true)
+    if (!comparison && !review && scroll.current && back.current) {
+      const body = back.current.closest('.popup-body')
+      if (body) body.scrollTop = scroll.current.top
+      const trigger = body?.querySelector<HTMLButtonElement>(scroll.current.trigger)
+      scroll.current = undefined
+      trigger?.focus({ preventScroll: true })
+    }
+  }, [comparison, comparing, review])
   useEffect(() => {
-    if (!ready) return
+    if (!ready || nested) return
     const move = (e: KeyboardEvent) => {
       if (
         e.altKey ||
@@ -216,16 +294,21 @@ export function Preview({
     }
     window.addEventListener('keydown', move)
     return () => window.removeEventListener('keydown', move)
-  }, [ready, index, visible, select])
+  }, [ready, nested, index, visible, select])
   return (
     <Sheet
-      title="任务速览"
-      icon={BookOpen}
+      title={checking ? '本轮计划与改动' : comparing ? '成果图对照' : '任务速览'}
+      icon={checking ? ListChecks : BookOpen}
       wide
       busy={false}
-      close={close}
+      close={nested ? () => leave() : close}
       footer={
-        ready ? (
+        nested ? (
+          <button className="secondary" onClick={() => leave()}>
+            <ArrowLeft size={16} />
+            返回速览
+          </button>
+        ) : ready ? (
           <div className="pv-nav">
             <button
               className="secondary"
@@ -247,7 +330,7 @@ export function Preview({
               <ArrowRight size={17} />
             </button>
             <button className="secondary pv-find" onClick={() => (locate ? locate(row) : close())}>
-              {locate ? '定位卡片' : '返回列表'}
+              {locate ? (list ? '定位当前行' : '定位卡片') : '返回列表'}
             </button>
           </div>
         ) : (
@@ -257,10 +340,49 @@ export function Preview({
         )
       }
     >
-      {ready ? (
+      {checking ? (
+        <PreviewProgress key={keyOf(row)} row={row} current={gate.current} unavailable={() => expire(true)} />
+      ) : comparing && pair ? (
+        <PreviewCompare key={pair.key} pair={pair} unavailable={() => leave(true)} />
+      ) : ready ? (
         <>
-          <Page archive={archive} key={keyOf(row)} row={row} />
-          <div className="pv-hint">
+          <Page
+            key={keyOf(row)}
+            row={row}
+            progress={() => {
+              if (!gate.current()) return
+              remember('.pv-progress-link')
+              inspect(true)
+            }}
+          >
+            <Picture
+              task={row.task}
+              images={images}
+              index={imageIndex}
+              pick={(next) => {
+                pick(next)
+                warn(false)
+              }}
+            >
+              {pair && (
+                <CompareLink
+                  pair={pair}
+                  open={() => {
+                    if (!gate.current()) return
+                    remember('.pv-compare-link')
+                    compare(pair.key)
+                    warn(false)
+                  }}
+                />
+              )}
+              {missing && (
+                <p className="pv-no-pair" role="status">
+                  原快照已变化或无法读取，已退出对照。
+                </p>
+              )}
+            </Picture>
+          </Page>
+          <div ref={back} className="pv-hint">
             <Eye size={15} />
             {locate ? '只读浏览 · 仅限打开时筛选的任务' : '只读速览 · 返回列表后再选择要接管的任务'}
           </div>

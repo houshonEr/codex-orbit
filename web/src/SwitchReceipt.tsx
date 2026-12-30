@@ -7,6 +7,7 @@ import './SwitchReceipt.css'
 // Only the offer captured before submission can identify this selection.
 // Polling may already have issued a new ticket and ref for the same task.
 function inspect(gate: HubGate, row: Row, hub: Hub, latest?: Task) {
+  if (gate.phase === 'expired') return { state: 'unverified' } as const
   if (!gate.fresh || !gate.current()) return { state: gate.offline ? 'offline' : 'reading' } as const
   const { task, project, turn, member: original } = row
   const member = hub.projects.find((m) => m.project === project.id)

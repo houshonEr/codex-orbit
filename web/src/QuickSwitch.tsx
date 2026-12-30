@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { hubRows, Switch, useHub, type Row } from './ControlHub'
+import { HubSync } from './HubSync'
 import { Preview, usePreview } from './HubPreview'
 import { switchReason } from './Readiness'
 import { temporaryMember } from './TemporaryControl'
@@ -18,7 +19,7 @@ import type { Board, Task } from './model'
 import { Changes, FinishedCard, finishedTurn } from './Away'
 import type { Status } from './controlState'
 import { Sheet } from './ControlParts'
-import { ProjectMark, Spinner } from './ui'
+import { ProjectMark } from './ui'
 import { recentIndex, type Recent } from './recentTurns'
 import './QuickSwitch.css'
 
@@ -35,23 +36,6 @@ const caption = ({ project, task }: Row) => project.name + ' · 第 ' + task.num
 const filters = { all: '全部', running: '进行中', interrupted: '已中断' }
 const limit = 16
 
-// Only the same turn under the same grants may stay open. Progress and
-// pictures remain live; neither short-lived switch tickets nor content are saved.
-const previewKey = ({ project, task, member, turn, source }: Row) =>
-  JSON.stringify([
-    project.id,
-    task.id,
-    task.thread,
-    task.number,
-    turn.state,
-    member.mode,
-    member.until,
-    member.rights,
-    member.trustedUntil,
-    member.trustedRights,
-    source,
-  ])
-
 export function QuickSwitch(props: Props) {
   const { recent, board, close } = props
   const gate = useHub({ ...props, local: false })
@@ -61,12 +45,15 @@ export function QuickSwitch(props: Props) {
   const [state, filter] = useState<keyof typeof filters>('all')
   const [size, more] = useState(limit)
   const [clearing, ask] = useState<Recent['keys']>()
+  useEffect(() => {
+    if (!fresh) ask(undefined)
+  }, [fresh])
   const [cleared, notify] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const [last, remember] = useState('')
   const [expanded, toggle] = useState(false)
   const [blockedLimit, expand] = useState(limit)
-  const preview = usePreview(previewKey)
+  const preview = usePreview()
   const list = useRef<HTMLDivElement>(null)
   const scroll = useRef<number>(undefined)
   useLayoutEffect(() => {
@@ -78,16 +65,7 @@ export function QuickSwitch(props: Props) {
       ?.focus({ preventScroll: true })
     scroll.current = undefined
   }, [preview.deck])
-  // Bound the last few seconds between hub reads by the computer's clock.
-  const [cutoff, expire] = useState(0)
-  const now = Math.max(cutoff, data?.serverTime ?? 0)
-  useEffect(() => {
-    if (!fresh || !data?.serverTime) return
-    const next = Math.min(...data.projects.map((m) => m.until).filter((t) => t > now))
-    if (next - now > 30000) return
-    const timer = window.setTimeout(() => expire(next), next - now)
-    return () => window.clearTimeout(timer)
-  }, [data, fresh, now])
+  const now = data?.serverTime ?? 0
   const projects = new Map(board.projects.map((p) => [p.id, p]))
   const tasks = new Map(board.tasks.map((t) => [t.id, t]))
   const all = data
@@ -156,10 +134,10 @@ export function QuickSwitch(props: Props) {
     return (
       <Preview
         preview={preview}
-        archive={board.archive}
+        board={board}
         local={false}
         rows={visible}
-        epoch={gate.epoch}
+        gate={gate}
         valid={
           fresh &&
           !busy &&
@@ -231,7 +209,7 @@ export function QuickSwitch(props: Props) {
       icon={ArrowRightLeft}
       close={close}
       busy={busy}
-      error={error}
+      error={gate.offline ? undefined : error}
       wide
       footer={
         <>
@@ -257,17 +235,17 @@ export function QuickSwitch(props: Props) {
             </div>
           </div>
         )}
+        <HubSync phase={gate.phase} fresh={fresh}>
+          速览只看进展。选择任务并确认后才会切换。
+        </HubSync>
         {!fresh ? (
           gate.offline ? (
             <p role="status" className="ct-note">
               重新连线后才能选择其他任务。
             </p>
-          ) : (
-            <Spinner label="正在核对可接管的任务" />
-          )
+          ) : null
         ) : (
           <>
-            <p className="ct-note">速览只看进展。选择任务并确认后才会切换。</p>
             <div className="qs-tools">
               <label className="qs-search">
                 <Search size={16} />

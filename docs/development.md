@@ -179,6 +179,22 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 `Readiness` 为列表及明细共用同一组项目和判断条件，`ReadinessMatrix` 只负责分组、筛选和定位。手机按可选任务和当次授权判断，电脑对待查项目单独标注。`tests/readiness_matrix.mjs` 覆盖项目计数、筛选、切换明细、授权变化、断线和无写入。
 
+### 速览对照上一版
+
+`previousVersion` 用项目和系列匹配成果快照，验证当前快照与归档一致，选取更早的最高版本号。`PreviewCompare` 固定两张图和轮次的身份，按加载状态显示，避免读取失败时错用旧图。`tests/preview_compare.mjs` 覆盖同名图、轮次替换、横屏、键盘、触摸、撤权与图片缺失。
+
+### 紧凑任务列表
+
+`HubList` 和原卡片共用任务数据、操作资格、速览与确认流程，无需复制整套任务节点。列表支持同列键盘定位和三种排序。`tests/hub_list.mjs` 检查多项目筛选、按键、权限变化、存储不可用和窄屏布局。
+
+### 回到任务台重新核对
+
+`HubSync` 与 `useHub` 结合读取起点、电脑时间和单调时钟核对截止时间。可见性变化和网络恢复只中断过时的任务台读取。`tests/hub_reconnect.mjs` 覆盖老响应晚到、传输期间到期、页面恢复、回执和无重复提交。
+
+### 速览计划和改动
+
+`PreviewProgress` 按需加载原任务详情，对照项目、任务、会话、轮次、状态和数据版本。过时请求不能覆盖当前视图。`tests/preview_progress.mjs` 包含无版本字段的详情、乱序回复、筛选、旧轮次撤下和滚动恢复。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

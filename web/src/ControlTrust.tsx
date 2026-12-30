@@ -44,7 +44,14 @@ export type TrustChange = {
   remove: RemoveRight[]
   confirm: true
 }
-type Review = { request: TrustChange; before: TrustRule[]; device: string; names: string[]; estimate: number }
+type Review = {
+  epoch: number
+  request: TrustChange
+  before: TrustRule[]
+  device: string
+  names: string[]
+  estimate: number
+}
 type ProjectIndex = Map<string, Project>
 const day = 86400000
 const actions = { renew: '续期', restrict: '收窄权限', revoke: '撤销' }
@@ -321,6 +328,7 @@ export function TrustManager({
   const valid = fresh && !busy && !changed && canManage(data, next)
   const validReview =
     review &&
+    review.epoch === gate.epoch &&
     valid &&
     canManage(data, review.request) &&
     review.device === deviceLabel(data, review.request.device) &&
@@ -344,6 +352,7 @@ export function TrustManager({
     lost(false)
     complete(undefined)
     verify({
+      epoch: gate.epoch,
       request: next,
       before: scope,
       names: scope.map(name),

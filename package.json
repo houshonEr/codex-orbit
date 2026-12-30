@@ -1,6 +1,6 @@
 {
   "name": "codex-orbit",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "private": true,
   "type": "module",
   "prettier": {
@@ -13,7 +13,7 @@
     "dev": "vite web --config web/vite.config.ts",
     "test:ui": "node tests/browser.mjs && node tests/linked_browser.mjs && node tests/mission.mjs && node tests/archive_browser.mjs && node tests/projects.mjs && node tests/recap.mjs && node tests/assistant.mjs && node tests/relay.mjs && node tests/maintenance.mjs && node tests/home110.mjs && node tests/desk110.mjs && node tests/gallery110.mjs && node tests/collab110.mjs && npm run test:control",
     "test:control": "node tests/control_ui.mjs && node tests/command_links.mjs && node tests/live_ui.mjs && npm run test:desktop",
-    "test:desktop": "node tests/desktop_ui.mjs && node tests/quick_switch.mjs && node tests/hub_start.mjs && node tests/alongside.mjs && node tests/switch_receipt.mjs && node tests/control_guide.mjs && node tests/task_takeover.mjs && node tests/inbox_next.mjs && node tests/readiness_matrix.mjs",
+    "test:desktop": "node tests/desktop_ui.mjs && node tests/quick_switch.mjs && node tests/hub_start.mjs && node tests/alongside.mjs && node tests/switch_receipt.mjs && node tests/control_guide.mjs && node tests/task_takeover.mjs && node tests/inbox_next.mjs && node tests/readiness_matrix.mjs && node tests/preview_compare.mjs && node tests/hub_list.mjs && node tests/hub_reconnect.mjs && node tests/preview_progress.mjs",
     "test:live": "node tests/live_ui.mjs",
     "test:home110": "node tests/home110.mjs",
     "test:desk110": "node tests/desk110.mjs",
