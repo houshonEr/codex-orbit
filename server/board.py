@@ -28,6 +28,81 @@ class Delta:
     zipped: bytes = field(repr=False)
 
 
+def _smaller(delta: dict, fallback: Snapshot | Delta) -> Delta | None:
+    """Pay the decoding cost only if both representations beat the alternative."""
+    data = encode_json(delta)
+    if len(data) >= len(fallback.encoded) * 0.9:
+        return None
+    compressed = gzip.compress(data, compresslevel=4)
+    if len(compressed) >= len(fallback.zipped) * 0.9:
+        return None
+    return Delta(delta["base"], data, compressed)
+
+
+def _pieces(before: list, after: list) -> list | None:
+    """Copy runs of unchanged positions, never values absent from the current view."""
+    if not isinstance(before, list) or not isinstance(after, list):
+        return None
+    positions = {}
+    for index, item in enumerate(before):
+        token = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(token, str) or not token or token in positions:
+            return None
+        positions[token] = index
+    seen = set()
+    pieces = []
+    for item in after:
+        token = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(token, str) or not token or token in seen:
+            return None
+        seen.add(token)
+        index = positions.get(token)
+        if index is None or before[index] != item:
+            pieces.append(item)
+        elif pieces and isinstance(pieces[-1], list) and pieces[-1][0] + pieces[-1][1] == index:
+            pieces[-1][1] += 1
+        else:
+            pieces.append([index, 1])
+    return pieces
+
+
+def _catalogue(manifest: dict) -> list | None:
+    """Only use an account projection with complete, task-scoped archive rows."""
+    archive = manifest.get("archive")
+    if (
+        not isinstance(manifest.get("view"), str)
+        or not manifest["view"]
+        or manifest.get("profileWarning")
+        or not isinstance(archive, dict)
+        or archive.get("warning")
+        or not isinstance(archive.get("items"), list)
+        or not all(isinstance(archive.get(k), bool) for k in ("enabled", "review"))
+        or not all(type(archive.get(k)) is int and archive[k] >= 0 for k in ("files", "bytes"))
+    ):
+        return None
+    visible = {t["id"]: t.get("project") for t in manifest["tasks"]}
+    for row in archive["items"]:
+        if not isinstance(row, dict):
+            return None
+        meta = row.get("snapshot")
+        if (
+            not isinstance(row.get("task"), str)
+            or not isinstance(row.get("project"), str)
+            or not row.get("project")
+            or visible.get(row["task"]) != row["project"]
+            or not isinstance(row.get("name"), str)
+            or row.get("role") not in ("result", "review", "input")
+            or type(row.get("time")) is not int
+            or not isinstance(meta, dict)
+            or not all(isinstance(meta.get(k), str) and meta[k] for k in ("series", "digest", "origin"))
+            or not all(
+                type(meta.get(k)) is int and meta[k] > 0 for k in ("width", "height", "version", "captured")
+            )
+        ):
+            return None
+    return archive["items"]
+
+
 @dataclass
 class Snapshot:
     manifest: dict
@@ -42,6 +117,7 @@ class Snapshot:
     zipped: bytes = field(init=False, repr=False)
     etag: str = field(init=False)
     patch: Delta | None = field(default=None, init=False, repr=False)
+    archive_patch: Delta | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self):
         self.encoded = encode_json(self.manifest)
@@ -50,6 +126,7 @@ class Snapshot:
 
     def compare_to(self, previous: Snapshot | None):
         """Only diff two completed, already authorized views. Keep no old card data."""
+        self.patch = self.archive_patch = None
         if (
             not previous
             or self is previous
@@ -60,34 +137,35 @@ class Snapshot:
             or len(self.encoded) < 1024
         ):
             return
-        before = previous.manifest["tasks"]
         after = self.manifest["tasks"]
-        positions = {item["id"]: i for i, item in enumerate(before)}
-        if len(positions) != len(before):
+        pieces = _pieces(previous.manifest["tasks"], after)
+        if pieces is None:
             return
-        # Consecutive unchanged rows become one [start, count] slice. New or
-        # changed rows are sent in full. This also handles arbitrary reorderings.
-        pieces: list = []
-        for item in after:
-            index = positions.get(item["id"])
-            if index is None or before[index] != item:
-                pieces.append(item)
-            elif pieces and isinstance(pieces[-1], list) and pieces[-1][0] + pieces[-1][1] == index:
-                pieces[-1][1] += 1
-            else:
-                pieces.append([index, 1])
         fields = {k: v for k, v in self.manifest.items() if k != "tasks"}
         delta = {"base": previous.etag, "size": len(after), "fields": fields, "pieces": pieces}
         # Progress on an unrelated task need not retransmit the entire photo catalogue.
         if "archive" in fields and fields["archive"] == previous.manifest.get("archive"):
             del fields["archive"]
             delta["keepArchive"] = True
-        data = encode_json(delta)
-        if len(data) >= len(self.encoded) * 0.9:
+        self.patch = _smaller(delta, self)
+        # A changed catalogue may dominate the response so much that the old
+        # delta is not worthwhile. Compare against what old clients really get.
+        if "archive" not in fields:
             return
-        compressed = gzip.compress(data, compresslevel=4)
-        if len(compressed) < len(self.zipped) * 0.9:
-            self.patch = Delta(previous.etag, data, compressed)
+        old = _catalogue(previous.manifest)
+        new = _catalogue(self.manifest)
+        if not old or not new:
+            return
+        parts = _pieces(old, new)
+        if not parts or not any(isinstance(p, list) for p in parts):
+            return
+        archive = fields.pop("archive")
+        delta["archiveDelta"] = {
+            "fields": {k: v for k, v in archive.items() if k != "items"},
+            "size": len(new),
+            "pieces": parts,
+        }
+        self.archive_patch = _smaller(delta, self.patch or self)
 
     def search(self, query: str):
         parts = query.casefold().split()

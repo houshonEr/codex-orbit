@@ -1,0 +1,120 @@
+.aa-wrap,
+.aa-toggle,
+.aa-mark {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.aa-wrap {
+  min-width: 0;
+  flex-wrap: wrap;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.aa-toggle,
+.aa-mark {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--teal);
+  background: var(--arc-panel);
+  font-size: 13px;
+  font-weight: 550;
+}
+.aa-toggle b {
+  color: var(--muted);
+  background: var(--surface);
+  border-radius: 6px;
+  font: 600 12px/20px var(--mono);
+  padding: 0 6px;
+  min-width: 22px;
+}
+.aa-wrap[data-fresh='true'] .aa-toggle b {
+  color: var(--card);
+  background: var(--teal);
+}
+.aa-wrap[data-fresh='true'] .aa-toggle,
+.aa-toggle:hover,
+.aa-mark:hover {
+  border-color: color-mix(in srgb, var(--teal) 46%, var(--line));
+  background: var(--soft-green);
+}
+.aa-wrap[data-active='false'] {
+  margin-block: -6px;
+}
+.aa-wrap[data-active='true'] {
+  flex-basis: 100%;
+  padding: 10px 13px;
+  gap: 5px 12px;
+  background: linear-gradient(102deg, var(--soft-green), var(--card));
+  border: 1px solid color-mix(in srgb, var(--teal) 22%, var(--line));
+  border-radius: 12px;
+  margin: 2px 0 5px;
+}
+.aa-wrap[data-active='true'] .aa-toggle {
+  background: var(--card);
+}
+.aa-wrap p {
+  margin: 0;
+}
+.aa-wrap strong {
+  color: var(--forest);
+}
+.aa-wrap small {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--muted);
+}
+.aa-mark {
+  margin-left: auto;
+  border-color: transparent;
+  background: transparent;
+}
+.aa-toggle:focus-visible,
+.aa-mark:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+@media (max-width: 650px) {
+  .aa-wrap[data-active='true'] {
+    padding: 9px 11px;
+    gap: 5px;
+  }
+  .aa-wrap p {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .aa-mark,
+  .aa-toggle {
+    padding: 6px 8px;
+    min-height: 40px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .aa-wrap[data-active='false'] {
+    margin: 0 3px 0 0;
+  }
+}
+@media (max-width: 355px) {
+  .aa-mark {
+    padding-inline: 3px;
+  }
+}
+.aa-new {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  border-radius: 4px;
+  background: var(--teal);
+  color: var(--card);
+  padding: 2px 4px;
+  font-size: 10px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .archive-caption:has(.aa-wrap[data-active='false']) .aa-caption {
+    display: none;
+  }
+}

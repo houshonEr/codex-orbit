@@ -1,5 +1,5 @@
 import { ImageCommand } from './CommandLinks'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Bookmark,
@@ -21,6 +21,7 @@ import {
 import { useFeed } from './feed'
 import Gallery from './Gallery'
 import { SavedPairs, pairScope, stamp } from './SavedPairs'
+import { ArrivalSwitch, newMatches, useArrivals } from './ArchiveArrivals'
 import { ReviewButton, useReviews } from './Collab'
 import {
   ArchiveTools,
@@ -96,6 +97,7 @@ type Preview = { ids: string[]; start: number; peer?: number; run?: boolean; man
 const origin = { auto: '自动归档', manual: '手动归档', baseline: '初始快照', watch: '目录监控' }
 const periods = { all: '全部时间', today: '今天', week: '近 7 天', month: '近 30 天', custom: '自选日期' }
 const defaults = { keyword: '', project: '', role: '', period: 'all', from: '', to: '', saved: false }
+type Browsing = { filter: typeof defaults; picked: string; limit: number; base: string }
 const mobileQuery = matchMedia('(max-width: 940px)')
 const series = (p: ArchiveItem) => p.project + '/' + (p.snapshot.series || p.id)
 const eventTime = (p: ArchiveItem) => p.time || p.snapshot.captured
@@ -129,12 +131,25 @@ function Choice({
   )
 }
 
+// Prefer a visibly different capture, but keep the whole version chain.
+function suggestedPeer(versions: ArchiveItem[], current: ArchiveItem) {
+  const different = (p: ArchiveItem) => p.snapshot.digest !== current.snapshot.digest
+  return (
+    versions.slice(versions.indexOf(current) + 1).find(different) ??
+    versions.find(different) ??
+    versions.find((p) => p.id !== current.id)
+  )
+}
+
 function Inspector({
   versions,
   current,
+  fresh,
   task,
   actions,
   choose,
+  base,
+  setBase,
   preview,
   inPair,
   togglePair,
@@ -142,26 +157,23 @@ function Inspector({
 }: {
   versions: ArchiveItem[]
   current: ArchiveItem
+  fresh: Set<string>
   task: Task
   actions: TaskActions
   choose: (id: string) => void
+  base: string
+  setBase: (id: string) => void
   preview: (selection: Preview) => void
   inPair: boolean
   togglePair: () => void
   close?: () => void
 }) {
   const { url } = useFeed()
-  const [base, setBase] = useState('')
   const strip = useRef<HTMLDivElement>(null)
   const index = versions.indexOf(current)
   const shot = current.snapshot
-  // Keep repeated captures visible for their task history. Prefer a visibly different comparison.
   const rest = versions.filter((p) => p.id !== current.id)
-  const other =
-    rest.find((p) => p.id === base) ??
-    versions.slice(index + 1).find((p) => p.snapshot.digest !== shot.digest) ??
-    rest.find((p) => p.snapshot.digest !== shot.digest) ??
-    rest[0]
+  const other = rest.find((p) => p.id === base) ?? suggestedPeer(versions, current)
   const same = other && other.snapshot.digest === shot.digest
   const open = (peer?: ArchiveItem) => {
     const ids = versions.map((p) => p.id).reverse()
@@ -241,15 +253,15 @@ function Inspector({
               className="archive-version"
               aria-pressed={p.id === current.id}
               title={'任务图片 ' + fullDate(eventTime(p)) + ' · 归档于 ' + fullDate(p.snapshot.captured)}
-              aria-label={version(p) + ' · ' + fullDate(eventTime(p))}
-              onClick={() => {
-                setBase('')
-                choose(p.id)
-              }}
+              aria-label={
+                version(p) + ' · ' + fullDate(eventTime(p)) + (fresh.has(p.id) ? ' · 本次新增' : '')
+              }
+              onClick={() => choose(p.id)}
             >
               <span>
                 <Picture photo={p} small />
                 <b>{version(p)}</b>
+                {fresh.has(p.id) && <small className="aa-new">新增</small>}
                 <ReviewMark image={p} />
               </span>
               <time>
@@ -300,9 +312,13 @@ export function Archive({ board, access, actions, now, local, settings, initial,
   const [layout, setLayout] = useState<ArchiveLayout>(() => (initial ? 'grid' : archiveLayout()))
   const [choices, setChoices] = useState<ArchiveItem[]>()
   const collecting = choices !== undefined
-  const [filter, setFilter] = useState(() => ({ ...defaults, project: initial ? '' : initialProject || '' }))
-  const [picked, pick] = useState(initial || '')
-  const [limit, setLimit] = useState(24)
+  const [normal, browse] = useState<Browsing>(() => ({
+    filter: { ...defaults, project: initial ? '' : initialProject || '' },
+    picked: initial || '',
+    limit: 24,
+    base: '',
+  }))
+  const [review, inspect] = useState<Browsing & { scope: string }>()
   const [sheet, setSheet] = useState(false)
   const [compact, setCompact] = useState(mobileQuery.matches)
   const [viewer, setViewer] = useState<Preview>()
@@ -316,7 +332,13 @@ export function Archive({ board, access, actions, now, local, settings, initial,
     const groups = new Map<string, ArchiveItem[]>()
     for (const p of archive?.items || []) {
       // The currently visible board is also the authority when a live refresh removes a task.
-      if (tasks.get(p.task)?.project !== p.project || photos.has(p.id)) continue
+      if (
+        !p?.snapshot ||
+        !projects.has(p.project) ||
+        tasks.get(p.task)?.project !== p.project ||
+        photos.has(p.id)
+      )
+        continue
       photos.set(p.id, p)
       folders.add(p.project)
       const key = series(p)
@@ -324,9 +346,42 @@ export function Archive({ board, access, actions, now, local, settings, initial,
       groups.get(key)!.push(p)
     }
     return { photos, folders, groups }
-  }, [archive?.items, tasks])
+  }, [archive?.items, tasks, projects])
+  // A paired LAN reader has no persistent pair storage but can count its own
+  // live manifest just like a verified desktop or mobile session.
+  const arrivalScope =
+    scope ||
+    (!feed.computer &&
+    access?.role === 'mobile' &&
+    access.transport === 'lan' &&
+    access.view === feed.view &&
+    board.view === feed.view &&
+    /^[0-9a-f]{24}$/.test(feed.view)
+      ? 'lan.' + feed.view
+      : '')
+  const arrivals = useArrivals(arrivalScope, board, library.photos)
+  const active = arrivals.ready && library.photos.size && review?.scope === arrivalScope ? review : undefined
+  // Never switch the photo underneath an open sheet if a warning ends this visit.
+  const reading = active || (sheet && review)
+  const { filter, picked, limit, base } = reading || normal
+  const update = (patch: Partial<Browsing>) => {
+    if (reading) inspect((view) => view && { ...view, ...patch })
+    else browse((view) => ({ ...view, ...patch }))
+  }
+  // Hold the pair the reader saw when they chose a version. An untouched
+  // inspector may still follow the newest cover as usual.
+  const pick = (id: string) => {
+    const photo = library.photos.get(id)
+    const chain = photo && library.groups.get(series(photo))
+    update({ picked: id, base: photo && chain ? suggestedPeer(chain, photo)?.id || '' : '' })
+  }
+  useLayoutEffect(() => {
+    if (!review || active) return
+    if (!sheet) inspect(undefined)
+    else if (review.scope) inspect({ ...review, scope: '' })
+  }, [review, active, sheet])
   const today = new Date(now).setHours(0, 0, 0, 0)
-  const groups = useMemo(() => {
+  const matching = useMemo(() => {
     const { period, project, saved, role, keyword } = filter
     const first = new Date(today)
     first.setDate(first.getDate() - (period === 'week' ? 6 : period === 'month' ? 29 : 0))
@@ -352,13 +407,18 @@ export function Archive({ board, access, actions, now, local, settings, initial,
       })
       if (matches.length) found.push({ key, versions, matches, cover: matches[0] })
     }
-    return found.sort((a, b) => {
+    return found
+  }, [filter, library, tasks, projects, today, actions.saved, reviews])
+  const recent = useMemo(() => newMatches(matching, arrivals.fresh), [matching, arrivals.fresh])
+  const source = active ? recent.items : matching
+  const groups = useMemo(() => {
+    return [...source].sort((a, b) => {
       if (layout === 'story' && a.matches.length > 1 !== b.matches.length > 1)
         return a.matches.length > 1 ? -1 : 1
       if (layout === 'turn') return tasks.get(b.cover.task)!.started - tasks.get(a.cover.task)!.started
       return b.cover.snapshot.captured - a.cover.snapshot.captured
     })
-  }, [filter, library, tasks, projects, today, actions.saved, reviews, layout])
+  }, [source, tasks, layout])
   const selected = library.photos.get(picked)
   const pickedGroup = selected && groups.find((g) => g.key === series(selected))
   const group = pickedGroup || groups[0]
@@ -388,9 +448,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
     (images?.length !== viewer.ids.length ||
       viewer.manual?.some((key, i) => !images?.[i] || stamp(images[i]) !== key))
   const change = (patch: Partial<typeof defaults>) => {
-    setFilter((f) => ({ ...f, ...patch }))
-    setLimit(24)
-    pick('')
+    update({ filter: { ...filter, ...patch }, limit: 24, picked: '', base: '' })
   }
   // Reload and Forward can land on a marker whose dialog no longer exists.
   // A new archive layer needs the actual visible parent below it. History
@@ -452,7 +510,8 @@ export function Archive({ board, access, actions, now, local, settings, initial,
     // The task dialog can still own the current history entry while its back gesture settles.
     const locate = () => {
       requested.current = initial
-      setFilter(defaults)
+      inspect(undefined)
+      browse({ filter: defaults, limit: 24, picked: initial, base: '' })
       setChoices(undefined)
       setLayout('grid')
       // The project comparison was unmounted by navigation. Reuse its entry on mobile.
@@ -497,14 +556,17 @@ export function Archive({ board, access, actions, now, local, settings, initial,
     filter.period !== 'all' ||
     filter.saved
   )
-  const inspector = current && (
+  const inspector = current && (!sheet || picked === current.id) && (
     <Inspector
       key={group.key}
       versions={group.versions}
       current={current}
+      fresh={arrivals.fresh}
       task={tasks.get(current.task)!}
       actions={actions}
       choose={pick}
+      base={base}
+      setBase={(id) => update({ picked: current.id, base: id })}
       preview={preview}
       inPair={!!pair?.includes(current)}
       togglePair={() => {
@@ -592,7 +654,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
             switchLayout={(next) => {
               setLayout(next)
               pref('archiveLayout', next)
-              setLimit(24)
+              update({ limit: 24 })
             }}
             collecting={collecting}
             toggle={() => setChoices(collecting ? undefined : [])}
@@ -622,7 +684,12 @@ export function Archive({ board, access, actions, now, local, settings, initial,
               change={(project) => change({ project })}
               options={[
                 ['', '全部项目'],
-                ...[...projects].filter(([id]) => library.folders.has(id) || id === initialProject),
+                ...[...projects].filter(
+                  ([id]) => library.folders.has(id) || id === initialProject || id === filter.project,
+                ),
+                ...(filter.project && !projects.has(filter.project)
+                  ? [[filter.project, '原项目不可用'] as [string, string]]
+                  : []),
               ]}
             />
             <Choice
@@ -675,14 +742,26 @@ export function Archive({ board, access, actions, now, local, settings, initial,
             </div>
           )}
           <div className="archive-caption">
+            {arrivals.ready && (
+              <ArrivalSwitch
+                active={!!active}
+                count={recent.count}
+                total={arrivals.fresh.size}
+                enter={() => inspect({ scope: arrivalScope, filter, limit: 24, picked: '', base: '' })}
+                leave={(mark) => {
+                  if (mark) arrivals.mark(recent.items)
+                  inspect(undefined)
+                }}
+              />
+            )}
             <span aria-live="polite">
-              {filtered
+              {filtered || active
                 ? '找到 ' + rows + (layout === 'turn' ? ' 轮任务' : ' 组图片')
                 : archive?.enabled
                   ? '自动归档已开启'
                   : '自动归档已关闭'}
             </span>
-            <span>
+            <span className={!pair && filtered ? 'aa-caption' : undefined}>
               {pair
                 ? pair.length === 2
                   ? '再点一张可替换 B 图'
@@ -691,7 +770,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
                   ? '按任务开始时间排列'
                   : layout === 'story'
                     ? '从初版到最新，优先显示多版本'
-                    : filtered
+                    : filtered || active
                       ? '显示每组最新匹配项'
                       : '按归档时间排列'}
             </span>
@@ -741,7 +820,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
                   openSequence={(items) => preview({ ids: items.map((p) => p.id), start: 0, run: true })}
                 />
                 {rows > limit && (
-                  <button className="secondary archive-more" onClick={() => setLimit(limit + 24)}>
+                  <button className="secondary archive-more" onClick={() => update({ limit: limit + 24 })}>
                     加载更多图片
                   </button>
                 )}
@@ -754,6 +833,16 @@ export function Archive({ board, access, actions, now, local, settings, initial,
                 !compact && inspector
               )}
             </div>
+          ) : active ? (
+            <Empty
+              title="当前筛选暂无新增版本"
+              text={
+                arrivals.fresh.size
+                  ? '试试清除筛选，或返回原筛选查看全部匹配图片。'
+                  : '收到新快照后会显示在这里。'
+              }
+              icon={Images}
+            />
           ) : (
             <Empty title="没有匹配的归档图片" text="试试其他日期、项目或关键词。" icon={Images} />
           )}

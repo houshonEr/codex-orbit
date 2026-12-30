@@ -767,7 +767,10 @@ class Handler(BaseHTTPRequestHandler):
                 headers={"Content-Disposition": f'attachment; filename="Orbit-{download[1]}.png"'},
             )
         if path == "/api/board":
-            headers = {"ETag": snapshot.etag, "Vary": "Accept-Encoding, X-Orbit-View, X-Orbit-Delta"}
+            headers = {
+                "ETag": snapshot.etag,
+                "Vary": "Accept-Encoding, X-Orbit-View, X-Orbit-Delta, X-Orbit-Archive-Delta",
+            }
             if app.relay and scope and (local or grant) and not snapshot.manifest.get("warning"):
                 pulse = app.relay.pulse(scope, grant, snapshot)
                 if pulse:
@@ -776,14 +779,22 @@ class Handler(BaseHTTPRequestHandler):
             if previous == snapshot.etag:
                 return self.reply(304, headers=headers)
             payload = snapshot
-            if (
-                snapshot.patch
-                and previous == snapshot.patch.base
-                and self.headers.get("X-Orbit-Delta") == "1"
-                and (not scope or self.headers.get("X-Orbit-View") == scope.stamp)
+            if self.headers.get("X-Orbit-Delta") == "1" and (
+                not scope or self.headers.get("X-Orbit-View") == scope.stamp
             ):
-                payload = snapshot.patch
-                headers["X-Orbit-Delta"] = "1"
+                if (
+                    scope
+                    and scope.principal
+                    and snapshot.archive_patch
+                    and previous == snapshot.archive_patch.base
+                    and self.headers.get_all("X-Orbit-Archive-Delta") == ["1"]
+                ):
+                    payload = snapshot.archive_patch
+                    headers["X-Orbit-Archive-Delta"] = "1"
+                elif snapshot.patch and previous == snapshot.patch.base:
+                    payload = snapshot.patch
+                if payload is not snapshot:
+                    headers["X-Orbit-Delta"] = "1"
             if accepts_gzip(self.headers.get("Accept-Encoding", "")):
                 return self.reply(200, payload.zipped, headers={**headers, "Content-Encoding": "gzip"})
             return self.reply(200, payload.encoded, headers=headers)
