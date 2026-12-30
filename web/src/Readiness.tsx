@@ -77,6 +77,12 @@ const reasons: Record<string, string> = {
   '正在核对上一次操作。': '正在核对上一次操作，请稍后再检查。不要重复提交。',
   '无法核验项目目录。': '请在电脑检查项目目录与当前 Codex 工作区是否一致。',
 }
+export function switchReason(reason: string) {
+  if (reason === '电脑未安装桌面接管组件。') return reason
+  return Object.hasOwn(reasons, reason)
+    ? reasons[reason]
+    : '此轮暂不可选。请在全项目任务台打开「接管检查」，核对项目和最新轮次。'
+}
 const grantSteps =
   '请在电脑打开「全项目任务台」，选择「批量信任项目」并勾选目标项目，或在项目控制页开启临时控制。'
 function advice(

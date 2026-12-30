@@ -156,7 +156,8 @@ await fixture(async ({ pc, phone, call }) => {
   await button(mobile, '确认恢复').click()
   await button(mobile, '拒绝').click()
   await button(mobile, '确认拒绝').click()
-  await mobile.locator('.ct-result').nth(1).waitFor()
+  // The cancelled entry is already in the list. Wait for the second completed result.
+  await mobile.locator('.ct-result[data-state="done"]').nth(1).waitFor()
   const status = await read()
   assert.equal(status.jobs[0].text, '已跳过本次检查。')
   assert.match(status.jobs.find((j) => j.mode === 'resume').text, /竖版海报/)

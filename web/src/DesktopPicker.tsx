@@ -20,7 +20,7 @@ import { Sheet } from './ControlParts'
 import { LiveRoute } from './LiveTools'
 import './DesktopPicker.css'
 
-type Props = { gate: Gate; project: Project; board: Board }
+type Props = { globalSwitch?: boolean; gate: Gate; project: Project; board: Board }
 
 const phases: Record<Exclude<TaskPick['phase'], ''>, [string, string, number]> = {
   checking: ['正在核对原轮次', '检查电脑上的原任务和 Codex 窗口。', 1],
@@ -109,7 +109,7 @@ function Progress({ pick, target }: { pick: TaskPick; target?: Task }) {
     </div>
   )
 }
-export function DesktopPicker({ gate, project, board }: Props) {
+export function DesktopPicker({ gate, project, board, globalSwitch }: Props) {
   const { status, busy, clear, act, desktop } = gate
   const pick = status.pick
   const [expanded, expand] = useState<boolean>()
@@ -220,7 +220,7 @@ export function DesktopPicker({ gate, project, board }: Props) {
                 onClick={() => expand(!open)}
               >
                 <ArrowRightLeft size={15} />
-                {open ? '收起列表' : '切换任务'}
+                {open ? '收起列表' : globalSwitch ? '切换本项目任务' : '切换任务'}
               </button>
             )}
           </div>

@@ -76,6 +76,9 @@ import { AutoProgress, DesktopTrust, trustedPhone } from './DesktopTrust'
 import { DesktopPicker, canPick } from './DesktopPicker'
 import { ControlHub, type HubFilter } from './ControlHub'
 import { emptyPins } from './HubPins'
+import { useRecent, type Recent } from './recentTurns'
+import { QuickSwitch } from './QuickSwitch'
+import { ArrowRightLeft } from 'lucide-react'
 import { TemporaryBanner } from './TemporaryControl'
 import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
@@ -110,6 +113,8 @@ export default function Control(props: Props) {
       ),
   )
   const [received, receive] = useState<Status>()
+  const recent = useRecent()
+  const [revision, revise] = useState(0)
   const [pins, setPins] = useState(emptyPins)
   const [manual, setManual] = useState(false)
   const [inbox, changeInbox] = useState<InboxFilter>()
@@ -152,6 +157,7 @@ export default function Control(props: Props) {
   if (inbox || (hub && route?.hub))
     return (
       <ControlHub
+        recent={recent}
         pins={pins}
         setPins={setPins}
         inbox={inbox}
@@ -208,7 +214,16 @@ export default function Control(props: Props) {
   return (
     <div className="content subpage ct-page">
       <ControlProject
-        key={project.id}
+        key={project.id + '-' + revision}
+        recent={recent}
+        switchTo={(id, result) => {
+          if (!result) return
+          setManual(false)
+          open({ project: id })
+          receive(result)
+          revise((n) => n + 1)
+          window.scrollTo(0, 0)
+        }}
         {...props}
         manual={manual}
         project={project}
@@ -514,6 +529,8 @@ function InboxAction({
 }
 
 type Current = Props & {
+  recent: Recent
+  switchTo: (id: string, result?: Status) => void
   manual: boolean
   project: Project
   choose: (id: string, compose?: boolean, manual?: boolean) => void
@@ -583,12 +600,23 @@ function Console({
   local,
   choose,
   dashboard,
+  recent,
+  switchTo,
+  onChange,
   showInbox,
 }: Current & { gate: Gate }) {
   const { enabled, status, busy, notice, error, clear, can, time, desktop } = gate
+  const [switching, quick] = useState(false)
   const limited = !local && status.resumed
   const trusted = trustedPhone(gate)
-  const picker = !status.parked && <DesktopPicker gate={gate} project={project} board={board} />
+  const picker = !status.parked && (
+    <DesktopPicker
+      gate={gate}
+      project={project}
+      board={board}
+      globalSwitch={!!dashboard && !local && enabled}
+    />
+  )
   const routing = picking(status.pick)
   const [form, compose] = useState<ControlSeed | undefined>(() =>
     !limited && seed.compose && !desktop && can('execute') && !notice && !error ? seed : undefined,
@@ -705,6 +733,16 @@ function Console({
         </div>
         <OrbitPlate />
         <div className="ct-line">
+          {!local && dashboard && enabled && (
+            <button
+              className="primary qs-open"
+              disabled={busy || !!gate.delivery}
+              onClick={() => quick(true)}
+            >
+              <ArrowRightLeft size={16} />
+              跨项目切换
+            </button>
+          )}
           {local && (enabled || !trusted) && (
             <button className="secondary ct-setup" onClick={manage} disabled={busy}>
               <ShieldCheck size={16} />
@@ -719,6 +757,15 @@ function Console({
           )}
         </div>
       </header>
+      {switching && !local && (
+        <QuickSwitch
+          board={board}
+          recent={recent}
+          onChange={onChange}
+          open={switchTo}
+          close={() => quick(false)}
+        />
+      )}
       <div className="ct-toolbar">
         {route?.inbox !== undefined && <InboxEntry count={route.inbox} show={showInbox} busy={busy} />}
         <ReceiptEntry gate={gate} />

@@ -137,6 +137,10 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 运行 `python -m unittest tests.test_work_hub tests.test_preserved_http` 检查隔离、次序、授权到期和跨项目切换。浏览器测试使用 `npm run test:desktop`。
 
+### 项目内的跨项目切换
+
+`QuickSwitch` 和全项目任务台复用 `useHub`、`hubRows` 和 `Switch`，请求仍通过 `control/trust/switch`。只有收到有效回执后，`recentTurns.ts` 才会记录刚离开的轮次。当前会话只存四组项目、任务、轮次标识。可见性变化、离线、轮次变化和权限变化使旧确认失效。测试见 `tests/quick_switch.mjs`，随 `npm run test:desktop` 运行。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

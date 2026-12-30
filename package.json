@@ -1,6 +1,6 @@
 {
   "name": "codex-orbit",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "private": true,
   "type": "module",
   "prettier": {
@@ -13,7 +13,7 @@
     "dev": "vite web --config web/vite.config.ts",
     "test:ui": "node tests/browser.mjs && node tests/linked_browser.mjs && node tests/mission.mjs && node tests/archive_browser.mjs && node tests/projects.mjs && node tests/recap.mjs && node tests/assistant.mjs && node tests/relay.mjs && node tests/maintenance.mjs && node tests/home110.mjs && node tests/desk110.mjs && node tests/gallery110.mjs && node tests/collab110.mjs && npm run test:control",
     "test:control": "node tests/control_ui.mjs && node tests/command_links.mjs && node tests/live_ui.mjs && npm run test:desktop",
-    "test:desktop": "node tests/desktop_ui.mjs",
+    "test:desktop": "node tests/desktop_ui.mjs && node tests/quick_switch.mjs",
     "test:live": "node tests/live_ui.mjs",
     "test:home110": "node tests/home110.mjs",
     "test:desk110": "node tests/desk110.mjs",

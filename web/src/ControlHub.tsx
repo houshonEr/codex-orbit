@@ -33,6 +33,7 @@ import {
   type TrustChange,
 } from './ControlTrust'
 import './ControlHub.css'
+import { usePreviousTurn, type Recent } from './recentTurns'
 import { Preview, usePreview } from './HubPreview'
 import { Readiness, type ReadinessReport } from './Readiness'
 import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubPins'
@@ -105,6 +106,7 @@ const modes = {
 }
 export type HubFilter = { project: string; query: string; state: keyof typeof tabs }
 type Props = PinProps & {
+  recent: Recent
   inbox?: InboxFilter
   showInbox: (filter?: InboxFilter) => void
   board: Board
@@ -115,7 +117,13 @@ type Props = PinProps & {
   onChange: () => void
 }
 
-function useHub({ local, open, onChange }: Props) {
+export function useHub({
+  local,
+  open,
+  onChange,
+  recent,
+  board,
+}: Pick<Props, 'local' | 'open' | 'onChange' | 'recent' | 'board'>) {
   const { api } = useFeed()
   const [data, set] = useState<Hub>()
   const [busy, lock] = useState(false)
@@ -123,6 +131,7 @@ function useHub({ local, open, onChange }: Props) {
   const [offline, unavailable] = useState(false)
   const [notice, tell] = useState('')
   const [fresh, mark] = useState(false)
+  const remember = usePreviousTurn(recent, data, board, fresh)
   const serial = useRef(0)
   const epoch = useRef(0)
   const reading = useRef(false)
@@ -264,6 +273,7 @@ function useHub({ local, open, onChange }: Props) {
           (result.pick?.target || result.desktop?.task) !== action.task.id
         )
           throw new Error()
+        remember(live, action)
         open(action.project.id, result)
       }
       onChange()
@@ -305,6 +315,20 @@ export type HubGate = Gate
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 function matches(turn: Turn, state: HubFilter['state']) {
   return state === 'all' || (state === 'approval' ? turn.approval : turn.state === state)
+}
+export function hubRows(data: Hub, projects: Map<string, Project>, tasks: Map<string, Task>, epoch: number) {
+  const all: Row[] = []
+  const source = sourceOf(data)
+  for (const member of data.projects) {
+    const project = projects.get(member.project)
+    if (!project || project.id === 'unassigned') continue
+    for (const turn of member.tasks) {
+      const task = tasks.get(turn.task)
+      if (task && task.project === project.id && !task.archived)
+        all.push({ project, member, task, turn, source, epoch })
+    }
+  }
+  return all
 }
 export function ControlHub(props: Props) {
   const { board, local, filter, change, open } = props
@@ -406,15 +430,7 @@ export function ControlHub(props: Props) {
         }}
       />
     )
-  const all: Row[] = []
-  for (const member of members) {
-    const project = byId.get(member.project)!
-    for (const turn of member.tasks) {
-      const task = tasks.get(turn.task)
-      if (data && task && task.project === project.id && !task.archived)
-        all.push({ project, member, task, turn, source: sourceOf(data), epoch: gate.epoch })
-    }
-  }
+  const all = data ? hubRows(data, byId, tasks, gate.epoch) : []
   const words = normalize(filter.query)
   const pinned = saved.rows(all)
   const found = (saved.only ? pinned : all).filter(
@@ -813,7 +829,7 @@ export function ControlHub(props: Props) {
   )
 }
 
-function Switch({
+export function Switch({
   latestTask,
   temporaryProject,
   sourceProject,
