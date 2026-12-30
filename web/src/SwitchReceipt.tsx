@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { CircleCheck, CircleHelp, Monitor, ScanLine, WifiOff } from 'lucide-react'
 import type { Hub, HubGate, Row } from './ControlHub'
 import { fullDate, type Task } from './model'
@@ -102,6 +102,13 @@ export function useSwitchReceipt(gate: HubGate, row: Row, hub: Hub, latest?: Tas
   const [checking, recheck] = useState(false)
   const [, refresh] = useState(0)
   const result = gate.missing === row ? inspect(gate, row, hub, latest) : undefined
+  // A disconnected phone may still verify the same receipt later. Once a
+  // conflicting record or changed scope is observed, never resurrect history.
+  const status = result?.state
+  const forget = gate.forgetDeparture
+  useLayoutEffect(() => {
+    if (status === 'unverified' || status === 'scope' || status === 'legacy') forget()
+  }, [status, forget])
   const deadline = result?.deadline
   useEffect(() => {
     if (!deadline) return
@@ -176,7 +183,7 @@ export function useSwitchReceipt(gate: HubGate, row: Row, hub: Hub, latest?: Tas
             className="primary sr-view"
             disabled={checking}
             onClick={() => {
-              if (inspect(gate, row, hub, latest).state === 'received') gate.viewOnly(row.project.id)
+              if (inspect(gate, row, hub, latest).state === 'received') gate.viewOnly(row)
               else refresh((n) => n + 1)
             }}
           >

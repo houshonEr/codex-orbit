@@ -14,6 +14,7 @@ type Draft = {
   turn: string
   scope: string
   trusted: boolean
+  temporary: string
   until: number
   saved: number
   clock: number
@@ -50,6 +51,28 @@ function current(board: Board, task?: Task) {
 function remaining(d: Draft) {
   const elapsed = Date.now() - d.saved
   return elapsed < 0 ? 0 : d.ttl - Math.max(elapsed, performance.now() - d.clock)
+}
+
+// Only a temporary lease keeps the same channel when another project takes
+// the desktop. This comparison stays in memory and never authorizes retrieval.
+function temporaryKey(s: Status) {
+  if (s.resumed || !s.channel || s.temporaryProject !== s.project || s.temporaryUntil !== s.until) return ''
+  return JSON.stringify([
+    s.channel,
+    s.until,
+    [...s.rights].sort(),
+    s.desktop?.selectable,
+    s.desktop?.lockAccess,
+  ])
+}
+
+function retain(d: Draft, s: Status) {
+  if (!s.enabled || s.local || d.trusted !== s.resumed || !s.rights.includes('execute')) return false
+  if (!d.trusted && (!d.temporary || d.temporary !== temporaryKey(s))) return false
+  if (!s.parked) return s.draftScope === d.scope
+  // A read-only visit to the parked project intentionally has no draftScope.
+  // Keep it hidden until the active desktop supplies the original scope again.
+  return !d.trusted && s.draftScope === undefined && s.desktop?.state === 'off' && s.desktop.task === ''
 }
 
 const Book = createContext<{
@@ -116,12 +139,8 @@ export function SteerDrafts({ children }: { children: ReactNode }) {
       (d) =>
         remaining(d) > 0 &&
         d.until > now &&
-        (d.project !== status.project ||
-          (status.enabled &&
-            !status.parked &&
-            status.draftScope === d.scope &&
-            d.trusted === status.resumed &&
-            status.rights.includes('execute'))),
+        (d.trusted || (status.temporaryProject === d.project && status.temporaryUntil === d.until)) &&
+        (d.project !== status.project || retain(d, status)),
     )
     if (kept.length !== items.length) set(kept)
   }
@@ -186,8 +205,7 @@ export function useSteerDraft(gate: Gate, task?: Task) {
   ])
   if (!valid || !task || !scope) return { binding }
   const saved = book.items.find(
-    (d) =>
-      d.turn === target && d.scope === scope && d.trusted === s.resumed && d.until > time && remaining(d) > 0,
+    (d) => d.turn === target && d.scope === scope && retain(d, s) && d.until > time && remaining(d) > 0,
   )
   const drop = () => {
     if (saved) book.remove(saved)
@@ -213,6 +231,7 @@ export function useSteerDraft(gate: Gate, task?: Task) {
           turn: target,
           scope,
           trusted: s.resumed,
+          temporary: temporaryKey(s),
           until: s.until,
           ttl: Math.min(lifetime, s.until - time),
           saved: Date.now(),

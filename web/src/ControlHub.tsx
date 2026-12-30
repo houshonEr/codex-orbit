@@ -150,7 +150,7 @@ export function useHub({
   const [missing, missed] = useState<Row>()
   const sampled = useRef(0)
   const [fresh, mark] = useState(false)
-  const remember = usePreviousTurn(recent, data, board, fresh)
+  const previous = usePreviousTurn(recent, data, board, fresh, missing)
   const serial = useRef(0)
   const epoch = useRef(0)
   const reading = useRef<AbortController | undefined>(undefined)
@@ -245,6 +245,7 @@ export function useHub({
     return read()
   }, [cancelRead, read])
   const clear = () => {
+    previous.forget()
     missed(undefined)
     fail('')
     tell('')
@@ -319,6 +320,7 @@ export function useHub({
         }
         tell('已为 ' + action.projects.length + ' 个项目设置手机信任。')
       } else {
+        previous.capture(live, action)
         const result = await api<Status>(
           'control/trust/switch',
           { project: action.project.id, task: action.task.id, ticket: action.member.ticket, confirm: true },
@@ -332,7 +334,7 @@ export function useHub({
           (result.pick?.target || result.desktop?.task) !== action.task.id
         )
           throw new Error()
-        remember(live, action)
+        previous.remember(action)
         open(action.project.id, result)
       }
       onChange()
@@ -340,6 +342,7 @@ export function useHub({
     } catch (e) {
       if (id === serial.current) {
         if (!batch && !(e instanceof HttpError && e.status < 500)) missed(action)
+        else previous.forget()
         fail(
           e instanceof HttpError && e.status < 500 ? e.message : '未收到回执，请核对最新状态。不会自动重发。',
         )
@@ -360,7 +363,12 @@ export function useHub({
     missing,
     sampled: sampled.current,
     visibleProject: (id: string) => board.projects.find((p) => p.id === id && id !== 'unassigned'),
-    viewOnly: (id: string) => open(id, undefined, true),
+    forgetDeparture: previous.forget,
+    viewOnly: (row: Row) => {
+      if (row !== missing) return
+      previous.remember(row, true)
+      open(row.project.id, undefined, true)
+    },
     epoch: epoch.current,
     current: () =>
       !!data &&

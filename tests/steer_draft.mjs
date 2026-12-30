@@ -37,6 +37,7 @@ await fixture(async ({ phone, pc, call }) => {
     paused = false,
     changed = false,
     revoked = false,
+    parkedChange,
     fail = false
   const sent = [],
     exposed = []
@@ -81,7 +82,9 @@ await fixture(async ({ phone, pc, call }) => {
             condition: 'locked',
             capabilities: paused ? ['recover'] : ['steer', 'suspend'],
           }
-        : null,
+        : project === t
+          ? { state: 'off', task: '', selectable: true, lockAccess: true, capabilities: [] }
+          : null,
     }
   }
   function hub() {
@@ -161,7 +164,11 @@ await fixture(async ({ phone, pc, call }) => {
             })),
         })
       if (op === 'hub') return send(hub())
-      if (op === 'status') return send(status(fields.project, local))
+      if (op === 'status') {
+        const reply = status(fields.project, local)
+        if (reply.parked) parkedChange?.(reply)
+        return send(reply)
+      }
       sent.push({ op, fields })
       if (op === 'trust/switch') {
         current = turns.find((x) => x.id === fields.task)
@@ -238,6 +245,20 @@ await fixture(async ({ phone, pc, call }) => {
         .webp({ quality: 93 })
         .toFile(process.env.ORBIT_440_SHOTS + '/draft' + label + '440.webp')
   }
+  async function shot800(label) {
+    if (!process.env.ORBIT_800_SHOTS) return
+    await inspect(page)
+    await sharp(await page.screenshot({ animations: 'disabled' }))
+      .webp({ quality: 93 })
+      .toFile(process.env.ORBIT_800_SHOTS + '/' + label + '800.webp')
+  }
+  async function inspectTemporary() {
+    await button(page, '查看临时控制').click()
+    await page.locator('.kp-banner[data-state=parked]').waitFor()
+    assert.equal(await page.locator('.sd-bar,.sd-saved').count(), 0)
+    assert.equal(await page.getByText(localOnly, { exact: false }).count(), 0)
+    assert.deepEqual(sent, [])
+  }
   const read = (url = 'control/status') =>
     page.waitForResponse((r) => new URL(r.url()).pathname === '/api/' + url)
   await setup(page, false)
@@ -307,6 +328,47 @@ await fixture(async ({ phone, pc, call }) => {
   await open()
   assert.equal(await take.count(), 0)
   await close()
+
+  // Checking the retained project's queue is not a desktop switch. The draft stays
+  // private until a fresh selection of the exact same turn and an explicit retrieval.
+  await visit(temp)
+  await keep(localOnly)
+  await visit(first)
+  await inspectTemporary()
+  await shot800('held')
+  await visit(temp)
+  await open()
+  assert.equal(await take.count(), 1, 'a read-only visit must not erase the retained draft')
+  await shot800('retrieve')
+  await take.click()
+  assert.equal(await input.inputValue(), localOnly)
+  assert.equal(await confirm.count(), 0)
+  assert.deepEqual(sent, [])
+  await close()
+
+  // Even if the original status later reappears, a change observed on the read-only
+  // page must have discarded the draft. A new active scope cannot unlock it either.
+  for (const change of [
+    (s) => (s.channel = 'replacement'),
+    (s) => (s.temporaryUntil = s.until = until + 1000),
+    (s) => (s.rights = ['execute']),
+    (s) => (s.desktop.lockAccess = false),
+    (s) => (s.desktop = null),
+    (s) => (s.draftScope = 'unexpected'),
+    null,
+  ]) {
+    await keep(localOnly)
+    await visit(first)
+    parkedChange = change
+    await inspectTemporary()
+    parkedChange = undefined
+    if (!change) scope++
+    await visit(temp)
+    await open()
+    assert.equal(await take.count(), 0)
+    await close()
+  }
+  await visit(first)
 
   // Four rounds, including the original temporary lease, coexist. A fifth cannot evict another.
   for (const task of [first, temp, third, second]) {
@@ -440,6 +502,6 @@ await fixture(async ({ phone, pc, call }) => {
   assert.equal(await pc.locator('.sd-bar,.sd-saved').count(), 0)
   assert.deepEqual(sent, [])
   console.log(
-    '✓ explicit mobile draft save / retrieve / discard, cross-project and temporary access, confirmation, expiration, privacy, legacy and PC',
+    '✓ mobile draft save / retrieve / discard, parked project review, grant changes, confirmation, expiration, privacy, legacy and PC',
   )
 }, 'control')

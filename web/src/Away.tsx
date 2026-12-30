@@ -75,6 +75,7 @@ export function finishedTurn(
     task.project !== project.id ||
     key.project !== project.id ||
     task.number !== key.number ||
+    task.started !== key.started ||
     task.thread !== key.thread ||
     task.archived ||
     data.activeTask === key.task ||
