@@ -1,4 +1,5 @@
 import { projectTitle } from './ProjectTitle'
+import { inboxTurn, turnStamp } from './InboxTurn'
 import { useEffect, useId, useState } from 'react'
 import { ArrowRight, CircleAlert, MessageCircleQuestion, ShieldCheck } from 'lucide-react'
 import { inboxRows, inboxSources, type InboxFilter } from './ControlInbox'
@@ -70,9 +71,7 @@ function identity({ item, task, project, title }: Candidate) {
     item.source === 'dialogue' && item.until,
     project.name,
     projectTitle(project),
-    task?.thread,
-    task?.number,
-    task?.started,
+    task && turnStamp(task),
     title,
   ])
 }
@@ -91,7 +90,7 @@ export function InboxNext({ filter, local, board, change }: Props) {
   const live = !!data && fresh && !offline && gate.current()
   const rows = live ? available(data, filter, board, dialogue, sampled) : []
   const head = rows[0]
-  const key = head ? identity(head) : ''
+  const key = head && inboxTurn(board, head.item) === head.task ? identity(head) : ''
   const earliest = rows.reduce((min, r) => Math.min(min, r.expires), Infinity)
   useEffect(() => {
     if (!Number.isFinite(earliest)) return

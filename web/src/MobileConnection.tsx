@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { Fingerprint, ShieldCheck, ShieldQuestion, Wifi } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { ChevronUp, Clock3, Fingerprint, Hourglass, ShieldCheck, ShieldQuestion, Wifi } from 'lucide-react'
 import type { Info } from './model'
 import { pageVersion } from './VersionNotice'
 import './MobileConnection.css'
@@ -45,8 +45,48 @@ function describe(info: Info) {
   }
 }
 
+// Only the latest verified foreground info sample describes this session.
+// Never estimate an expiry from the phone clock or request a renewal.
+function remaining(info: Info) {
+  const n = info.sessionMinutes
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 480) return
+  if (
+    info.transport !== 'tailnet' ||
+    describe(info) === unknown ||
+    document.hidden ||
+    navigator.onLine === false
+  )
+    return
+  const h = Math.floor(n / 60)
+  const m = n % 60
+  const duration = [h && h + ' 小时', m && m + ' 分钟'].filter(Boolean).join(' ')
+  return { text: n === 1 ? '还剩不到 1 分钟' : '还剩约 ' + duration, level: n === 1 ? 2 : n <= 10 ? 1 : 0 }
+}
+
+export function SessionNotice({ info }: { info: Info }) {
+  // App is keyed by account scope, transport and verification. Dismissals
+  // survive navigation and polling on this page only.
+  const [dismissed, dismiss] = useState(0)
+  const time = remaining(info)
+  if (!time || time.level <= dismissed) return null
+  const last = time.level === 2
+  return (
+    <section className="mc-notice" aria-label="外出访问到期提醒" data-last={last}>
+      <Hourglass size={18} aria-hidden />
+      <div>
+        <strong>本次外出访问{time.text}</strong>
+        <p role="status">{last ? '会话即将结束，请先保存未发送的内容。' : '请检查并保存未发送的内容。'}</p>
+      </div>
+      <button aria-label="收起外出访问提醒" onClick={() => dismiss(time.level)}>
+        收起 <ChevronUp size={15} aria-hidden />
+      </button>
+    </section>
+  )
+}
+
 export function MobileConnection({ info, children }: { info: Info; children: ReactNode }) {
   const data = describe(info)
+  const time = remaining(info)
   const Icon = data.icon
   const version = pageVersion(info)
   return (
@@ -62,6 +102,14 @@ export function MobileConnection({ info, children }: { info: Info; children: Rea
           {data.badge && <span>{data.badge}</span>}
         </div>
       </div>
+      {time && (
+        <div className="mc-time" data-soon={time.level > 0}>
+          <strong>
+            <Clock3 size={15} aria-hidden /> 本次外出访问{time.text}
+          </strong>
+          <p>设备验证、项目信任与本次接管时限需单独核对。</p>
+        </div>
+      )}
       <dl>
         <dt>查看</dt>
         <dd>{data.read}</dd>

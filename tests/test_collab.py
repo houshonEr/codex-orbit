@@ -64,6 +64,22 @@ class CollabTests(unittest.TestCase):
     def pick(self, image, kind="chosen", value=True, **options):
         return self.request("mark", image=image, kind=kind, value=value, **options)
 
+    def test_local_close_checks_current_collaboration(self):
+        self.enable()
+        old = self.request()
+        check = dict(expectedDevice=old["device"], expectedUntil=old["until"])
+        for wrong in [dict(expectedDevice=old["device"]), check | dict(expectedDevice="other")]:
+            with self.assertRaises(ValueError):
+                self.request("disable", **wrong)
+        self.assertTrue(self.request()["enabled"])
+        with self.assertRaises(RemoteDenied):
+            self.request("disable", grant=self.phone, **check)
+        self.assertFalse(self.request("disable", **check)["enabled"])
+        new = self.request("enable", device=self.phone.device, minutes=120, confirm=True)
+        with self.assertRaises(ValueError):
+            self.request("disable", **check)
+        self.assertEqual(self.request()["until"], new["until"])
+
     def test_scoped_permissions_and_disconnection(self):
         self.assertEqual(len(self.request()["devices"]), 1)
         self.assertFalse(self.board.profiles.path.exists())

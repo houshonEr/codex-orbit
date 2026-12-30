@@ -1,10 +1,13 @@
 import { projectTitle } from './ProjectTitle'
+import { deviceTitle } from './DeviceIdentity'
+import { usePeerReview } from './usePeerReview'
 import { useImageCommand } from './CommandLinks'
 import { useState, useEffect, useRef, useCallback, type PointerEvent } from 'react'
 import {
   BadgeCheck,
   ArrowUpRight,
   Check,
+  ChevronDown,
   Clock3,
   Copy,
   Flag,
@@ -569,18 +572,10 @@ function Access({
   actions: TaskActions
 }) {
   const { state, run, busy, active } = ctrl
-  const [device, pick] = useState('')
   const [minutes, period] = useState(30)
-  const [armed, arm] = useState(false)
-  const peer =
-    state?.devices.find((d) => d.id === (active ? state.device : device)) ??
-    (!active && !device ? state?.devices[0] : undefined)
-  useEffect(() => {
-    if (!peer || active || state?.other) {
-      arm(false)
-      pick('')
-    }
-  }, [peer, active, state?.other])
+  const { peer, expired, confirm, pick, begin, cancel, reset } = usePeerReview(project, state, true)
+  const armed = confirm === 'enable'
+  const title = peer ? deviceTitle(peer) + ' · ' + peer.os : ''
   if (!state) return null
   return (
     <div className="co-access">
@@ -590,16 +585,31 @@ function Access({
         </b>
         <strong>{active ? '已授权' : '未开启'}</strong>
       </div>
+      {state.local && expired && (
+        <p role="status" className="co-error">
+          设备、项目或授权已变化，请重新选择并核对。
+        </p>
+      )}
       {active ? (
         <>
+          {state.local && <strong>{title || '当前设备暂不可用'}</strong>}
           <p>
-            {state.local && peer ? peer.name + ' · ' : ''}剩余 {state.remaining} 次 · {when(state.until)} 到期
+            剩余 {state.remaining} 次 · {when(state.until)} 到期
           </p>
           {state.local && (
             <button
               className="secondary"
               disabled={busy}
-              onClick={() => run('disable', {}, '已撤销协作，保留原查看权限')}
+              onClick={async () => {
+                if (
+                  await run(
+                    'disable',
+                    { expectedDevice: state.device, expectedUntil: state.until },
+                    '已撤销协作，保留原查看权限',
+                  )
+                )
+                  reset()
+              }}
             >
               关闭手机协作
             </button>
@@ -615,31 +625,38 @@ function Access({
             前往已授权项目
           </button>
         </>
-      ) : !peer ? (
+      ) : state.enabled ? (
+        <p>协作已到期，正在重新核对设备。</p>
+      ) : !state.devices.length ? (
         <p>请先在电脑「手机访问」中批准自己的外出设备。</p>
       ) : (
         <>
           <p>限定当前项目与一台外出设备。支持图片选版、标注、提交需求、记录里程碑和管理问题。</p>
           <label>
             授权设备
-            <select
-              aria-label="协作设备"
-              disabled={armed}
-              value={peer.id}
-              onChange={(e) => pick(e.target.value)}
-            >
-              {state.devices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} · {d.os}
-                </option>
-              ))}
-            </select>
+            <span className="co-peer">
+              <span aria-hidden>{title || '请选择协作设备'}</span>
+              <ChevronDown size={15} aria-hidden />
+              <select
+                aria-label="协作设备"
+                disabled={armed || busy}
+                value={peer?.id || ''}
+                onChange={(e) => pick(e.target.value)}
+              >
+                <option value="">请选择协作设备</option>
+                {state.devices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {deviceTitle(d)} · {d.os}
+                  </option>
+                ))}
+              </select>
+            </span>
           </label>
           <label>
             有效期
             <select
               aria-label="协作时长"
-              disabled={armed}
+              disabled={armed || busy}
               value={minutes}
               onChange={(e) => period(Number(e.target.value))}
             >
@@ -648,14 +665,14 @@ function Access({
               <option value={480}>8 小时</option>
             </select>
           </label>
-          {armed ? (
+          {armed && peer ? (
             <div className="co-verify">
-              <b>确认授权 {peer.name}</b>
+              <b>确认授权 {title}</b>
               <p>
                 {projectTitle(project)} · {minutes} 分钟内最多 30 次。可读取本项目待办，不授予执行或对话权限。
               </p>
               <div className="co-line">
-                <button className="text-link" onClick={() => arm(false)}>
+                <button className="text-link" disabled={busy} onClick={cancel}>
                   取消
                 </button>
                 <button
@@ -663,7 +680,7 @@ function Access({
                   className="primary"
                   onClick={async () => {
                     if (await run('enable', { device: peer.id, minutes, confirm: true }, '手机协作已开启'))
-                      arm(false)
+                      reset()
                   }}
                 >
                   确认授权协作
@@ -671,14 +688,7 @@ function Access({
               </div>
             </div>
           ) : (
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => {
-                pick(peer.id)
-                arm(true)
-              }}
-            >
+            <button className="secondary" disabled={busy || !peer} onClick={begin}>
               <Smartphone size={16} />
               开启手机协作
             </button>

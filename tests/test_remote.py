@@ -5,12 +5,13 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 from server.codex import CodexError, Login
 from server.proof import DeviceProof
-from server.remote import Remote, RemoteDenied, remote_token
+from server.remote import Remote, RemoteDenied, approved_devices, label_devices, remote_token
 from server.settings import Settings
 from server.tailnet import Network, Tailnet, parse_status, tail_address, verified_identity
 from tests.accounts_fixture import ALICE, BOB, MockAccount
@@ -121,6 +122,34 @@ class RemoteTests(unittest.TestCase):
     def allow(self, peer, mode="device"):
         self.remote.approve(peer.id, mode, self.stamp)
         return self.remote.identify(peer.ip, 32801, self.net.network.ip, fresh=True)
+
+    def test_local_device_labels_cover_pending_peers_before_filtering(self):
+        self.allow(self.phone)
+        phone = replace(self.phone, name="星图  A")
+        tablet = replace(self.tablet, name="星图 Ａ")
+        for peers in [(phone, tablet), (tablet, replace(phone, online=False))]:
+            self.net.network = replace(self.net.network, peers=peers)
+            info = self.remote.info()
+            local = approved_devices(info)
+            self.assertEqual([d["id"] for d in local], [phone.id])
+            self.assertEqual(local[0]["name"], phone.name)
+            self.assertEqual(len(set(d["label"] for d in info["devices"])), 2)
+            self.assertEqual(
+                local[0]["label"], phone.name + (" · 同名 1" if phone.id < tablet.id else " · 同名 2")
+            )
+            self.assertEqual(set(local[0]), {"id", "name", "os", "label"})
+        self.net.network = replace(self.net.network, peers=(phone,))
+        self.assertNotIn("label", approved_devices(self.remote.info())[0])
+
+    def test_reserved_names_and_unavailable_devices(self):
+        rows = [
+            dict(id="b", name="Scout", os="Demo", approved=True),
+            dict(id="a", name="SCOUT", os="Demo", approved=True, unavailable=True),
+            dict(id="c", name="scout · 同名 1", os="Demo", approved=False),
+        ]
+        label_devices(rows)
+        self.assertEqual([x.get("label") for x in rows], ["Scout · 同名 3", "SCOUT · 同名 2", None])
+        self.assertEqual([x["id"] for x in approved_devices({"devices": rows})], ["b"])
 
     def test_cannot_use_raw_address_or_forwarded_address(self):
         self.assertIsNone(self.remote.target())

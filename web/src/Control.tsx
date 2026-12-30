@@ -82,7 +82,8 @@ import { ControlHub, type HubFilter } from './ControlHub'
 import { ControlGuide } from './ControlGuide'
 import { emptyPins, type PinProps } from './HubPins'
 import { useRecent, type Recent } from './recentTurns'
-import { Alongside, useAccessContext } from './Alongside'
+import { Alongside, useAccessContext, useDeviceStampReview } from './Alongside'
+import { deviceStamp, deviceTitle } from './DeviceIdentity'
 import { currentOffer } from './controlState'
 import { QuickSwitch } from './QuickSwitch'
 import { ArrowRightLeft } from 'lucide-react'
@@ -92,6 +93,7 @@ import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 import { DialogueReply } from './DialogueReply'
 import { InboxNext } from './InboxNext'
+import { InboxTurnChanged, useInboxTurn } from './InboxTurn'
 import { projectTitle, useOpenedProject } from './ProjectTitle'
 
 export type { ControlSeed } from './controlState'
@@ -340,7 +342,7 @@ function InboxDetail({
   const [result, receipt] = useState('')
   const [expired, expire] = useState(false)
   const project = board.projects.find((p) => p.id === item.project)
-  const task = board.tasks.find((t) => t.id === item.task && t.project === item.project)
+  const { task, stale } = useInboxTurn(board, item)
   const valid = useOpenedProject(project) && project && status && matchesInbox(item, status)
   useEffect(() => {
     if (status && !valid) expire(true)
@@ -349,6 +351,7 @@ function InboxDetail({
     ...control,
     status,
     act: async (op, fields, hint) => {
+      if (stale) return false
       const ok = await control.act(op, fields, hint)
       if (ok) {
         receipt(
@@ -412,6 +415,12 @@ function InboxDetail({
               <CircleCheck size={17} />
               {result}
             </p>
+          ) : stale ? (
+            busy ? (
+              <Spinner label="正在等待电脑回执" />
+            ) : (
+              <InboxTurnChanged />
+            )
           ) : offline ? (
             <p role="alert" className="ct-alert">
               {offline} 将重新核对原请求。
@@ -425,7 +434,15 @@ function InboxDetail({
           )}
         </section>
       )}
-      {project && result && control.reviewed && !control.delivery && !busy && !error && !offline && next}
+      {project &&
+        result &&
+        !stale &&
+        control.reviewed &&
+        !control.delivery &&
+        !busy &&
+        !error &&
+        !offline &&
+        next}
     </div>
   )
 }
@@ -1322,7 +1339,7 @@ function AccessCard({
         <>
           <div className="ct-line">
             <Smartphone size={16} />
-            <b>{device?.name || (status.local ? '已授权设备' : '本设备')}</b>
+            <b>{status.local ? deviceTitle(device) || '已授权设备' : '本设备'}</b>
             <span className="ct-muted">
               {when(status.until)} 到期 · 剩余 {Math.ceil((status.until - time) / 60000)} 分钟
             </span>
@@ -1410,18 +1427,24 @@ function AccessSheet({
   const { busy, status, enabled, act } = gate
   const { offer, stale } = useAccessContext(gate, focus)
   const [deadline, freeze] = useState(0)
-  const [id, pick] = useState(
-    () => offer?.device ?? (status.devices.length === 1 ? status.devices[0].id : ''),
+  const [peer, pick] = useState(() =>
+    offer
+      ? status.devices.find((d) => d.id === offer.device)
+      : !enabled && status.devices.length === 1
+        ? status.devices[0]
+        : undefined,
   )
+  const id = peer?.id ?? ''
   const [minutes, setDuration] = useState('30')
   const [selected, setRights] = useState<Right[]>(offer ? [] : ['execute'])
   const [verify, review] = useState(false)
   const available = status.devices.find((d) => d.id === id)
+  const samePeer = useDeviceStampReview(peer && deviceStamp(peer), available)
   const activeDevice = status.devices.find((d) => d.id === status.device)
   const other = !offer && status.other
   const allowed = !!available && selected.length > 0 && !busy && (!offer || !verify || deadline > gate.time)
   const sameProject = useOpenedProject(project)
-  if (stale || !sameProject)
+  if (stale || !sameProject || !samePeer)
     return (
       <Sheet
         icon={ShieldCheck}
@@ -1524,7 +1547,7 @@ function AccessSheet({
         <>
           <h3>
             <Smartphone size={16} />
-            {activeDevice?.name || '已授权设备'} · {when(status.until)} 到期
+            {deviceTitle(activeDevice) || '已授权设备'} · {when(status.until)} 到期
           </h3>
           <div className="ct-pills">
             {status.rights.map((r) => (
@@ -1558,7 +1581,7 @@ function AccessSheet({
               {available ? (
                 <h3>
                   <Smartphone size={16} />
-                  {available.name} · {available.os} · {minutes} 分钟
+                  {deviceTitle(available)} · {available.os} · {minutes} 分钟
                 </h3>
               ) : (
                 <p role="alert">选定设备已不可用，请返回重新选择。</p>
@@ -1578,14 +1601,14 @@ function AccessSheet({
                   label="控制设备"
                   selected={available ? id : ''}
                   locked={!!offer}
-                  select={pick}
+                  select={(value) => pick(status.devices.find((d) => d.id === value))}
                 >
                   <option value="">选择外出设备</option>
                   {status.devices
                     .filter((d) => !offer || d.id === offer.device)
                     .map((d) => (
                       <option value={d.id} key={d.id}>
-                        {d.name} · {d.os}
+                        {deviceTitle(d)} · {d.os}
                       </option>
                     ))}
                 </Choice>

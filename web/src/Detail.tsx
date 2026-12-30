@@ -52,6 +52,7 @@ import TaskLink from './TaskLink'
 import Gallery, { ImageStrip } from './Gallery'
 import { TaskArchive, type ArchiveControl } from './Storage'
 import Trace, { ActivityOverview } from './Trace'
+import { ReplyReader } from './ReplyReader'
 import './brief.css'
 
 export function Rich({ text }: { text: string }) {
@@ -454,12 +455,14 @@ function Deliverables({ items, local }: { items: Detail['artifacts']; local: boo
 
 function Result({
   detail: d,
+  revision,
   archive,
   openImage,
   tab,
   local,
 }: {
   detail: Detail
+  revision?: string
   archive?: ArchiveControl
   openImage: (index: number, compare?: boolean) => void
   tab: (tab: Tab) => void
@@ -521,6 +524,9 @@ function Result({
               <MessageSquareText size={16} />
               最终回复
             </h3>
+            <ReplyReader detail={d} revision={revision}>
+              <Rich text={d.result} />
+            </ReplyReader>
             <button className="text-link" onClick={copy}>
               {copied ? <Check size={14} /> : <Copy size={14} />}
               {copied || '复制回复'}
@@ -573,7 +579,8 @@ export default function DetailPanel({
   canLink,
 }: Props) {
   const { api } = useFeed()
-  const [detail, setDetail] = useState<Detail>()
+  const [loaded, setLoaded] = useState<{ detail: Detail; revision: string }>()
+  const detail = loaded?.detail
   const [failed, setFailed] = useState(false)
   const [nonce, again] = useState(0)
   const [link, setLink] = useState(false)
@@ -585,7 +592,7 @@ export default function DetailPanel({
     api<Detail>('task/' + task.id, undefined, controller.signal)
       .then((d) => {
         if (controller.signal.aborted) return
-        setDetail(d)
+        setLoaded({ detail: d, revision: task.rev })
         setFailed(false)
         if (initial.current && d.images.length) {
           show({ images: d.images, start: 0, paired: false })
@@ -721,6 +728,7 @@ export default function DetailPanel({
           ) : tab === 'result' ? (
             <Result
               detail={d}
+              revision={task.id === d.id ? loaded?.revision : undefined}
               archive={archive}
               local={local}
               openImage={(start, paired = false) => show({ start, paired, images: d.images })}

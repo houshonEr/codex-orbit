@@ -153,6 +153,7 @@ export interface Account {
 }
 export interface AccessDevice {
   id: string
+  label?: string
   name: string
   os: string
   phone: boolean
@@ -186,6 +187,7 @@ export interface Info {
   remoteEnabled?: boolean
   verification?: Verification
   resumeVerification?: boolean
+  sessionMinutes?: number
   view?: string
   role: 'local' | 'mobile' | 'guest'
   version: string

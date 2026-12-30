@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from copy import copy
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -142,6 +143,47 @@ class RelayHTTPTests(unittest.TestCase):
         self.call("enable", project=self.other["project"], denied=True, **invalid)
         self.preview(mobile=True, project=self.other["project"], denied=True)
         self.call("disable", mobile=True, denied=True)
+
+    def test_same_device_title_across_local_picker_lists_only(self):
+        network = self.env.net.network
+        self.assertGreaterEqual(len(network.peers), 2)
+        self.env.net.network = replace(
+            network, peers=tuple(replace(p, name="观测平板") for p in network.peers)
+        )
+        inventory = self.app.remote.info()["devices"]
+        expected = next(row["label"] for row in inventory if row["id"] == self.peer.id)
+        for feature in ("control", "collab", "relay"):
+            url = "/api/" + feature + "/status"
+            for mobile in (False, True):
+                code, data, _ = self.request(
+                    url, data={"project": self.project}, headers=self.view, **(self.phone if mobile else {})
+                )
+                self.assertEqual(code, 200, (feature, mobile))
+                if mobile:
+                    self.assertFalse(data["devices"])
+                    self.assertNotIn("观测平板", str(data))
+                    self.assertNotIn(self.peer.id, str(data))
+                else:
+                    self.assertEqual(
+                        [(d["id"], d["label"]) for d in data["devices"]], [(self.peer.id, expected)]
+                    )
+
+    def test_close_requires_the_reviewed_conversation_if_supplied(self):
+        old = self.enable()
+        check = dict(expectedDevice=old["device"], expectedUntil=old["until"])
+        for bad in [
+            dict(expectedDevice=old["device"]),
+            dict(expectedUntil=old["until"]),
+            check | dict(expectedDevice="different"),
+            check | dict(expectedUntil=True),
+        ]:
+            self.call("disable", denied=True, **bad)
+        self.call("disable", mobile=True, denied=True, **check)
+        self.assertTrue(self.call("status")["enabled"])
+        self.call("disable", **check)
+        new = self.call("enable", device=self.peer.id, minutes=120, confirm=True)
+        self.call("disable", denied=True, **check)
+        self.assertEqual(self.call("status")["until"], new["until"])
 
     def test_explicit_local_reissue_caps_never_expand_access(self):
         fields = dict(device=self.peer.id, minutes=30, confirm=True)

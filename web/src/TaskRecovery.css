@@ -1,0 +1,80 @@
+.task-recovery.popup {
+  --gap: clamp(17px, 5vw, 27px);
+  overflow: auto;
+  background: linear-gradient(135deg, var(--soft-green), var(--card) 52%);
+}
+.task-recovery::backdrop {
+  background: #1526217a;
+  backdrop-filter: blur(9px);
+}
+.task-recovery header,
+.task-recovery .eyebrow,
+.task-recovery footer,
+.tr-sync {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.task-recovery header {
+  justify-content: space-between;
+  padding: 12px calc(var(--gap) - 7px) 0 var(--gap);
+}
+.task-recovery section {
+  padding: 6px var(--gap) 20px;
+}
+.tr-symbol {
+  display: grid;
+  place-items: center;
+  color: var(--teal);
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: 0 0 0 5px var(--wash);
+}
+.task-recovery h2 {
+  font-size: 21px;
+  margin: 18px 0 8px;
+  color: var(--forest);
+}
+.task-recovery p {
+  font-size: 14px;
+  line-height: 1.8;
+  margin: 0;
+  text-wrap: pretty;
+}
+.tr-sync {
+  flex-wrap: wrap;
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 10px;
+  padding: 11px 12px;
+  margin-inline: var(--gap);
+  gap: 5px 7px;
+  font-size: 12px;
+}
+.tr-sync span + span {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.task-recovery footer {
+  padding: 20px var(--gap) var(--gap);
+}
+.task-recovery footer button {
+  flex: 1;
+  min-height: 44px;
+  padding-inline: 6px;
+}
+@media (max-height: 460px) {
+  .task-recovery .tr-symbol {
+    display: none;
+  }
+  .task-recovery h2 {
+    margin-top: 0;
+  }
+  .task-recovery section,
+  .task-recovery footer {
+    padding-block: 8px 14px;
+  }
+}

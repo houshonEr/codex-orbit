@@ -47,6 +47,7 @@ import { Home, Projects, Records } from './Board'
 import { Archive } from './Archive'
 import { StorageDialog } from './Storage'
 import { Phone, Preferences } from './Device'
+import { SessionNotice } from './MobileConnection'
 import { AccountDialog } from './Account'
 import { useFeed } from './feed'
 import { readBoard, type BoardVersion } from './boardSync'
@@ -58,6 +59,7 @@ import { CollaborationProvider } from './Collab'
 import { CommandContext, useCommandSummary } from './CommandLinks'
 import { projectTitle, withProjectTitles } from './ProjectTitle'
 import { Deadline } from './DialogueDeadline'
+import { TaskRecovery } from './TaskRecovery'
 import { useVersionNotice } from './VersionNotice'
 import type { ControlSeed } from './Control'
 const Control = lazy(() =>
@@ -119,7 +121,14 @@ const navigation: [View, string, string, LucideIcon][] = [
   ['saved', '我的收藏', '收藏', Bookmark],
   ['archive', '成果画廊', '画廊', Images],
 ]
-const taskInHash = () => location.hash.match(/^#task=([0-9a-f]{24})$/)?.[1] || ''
+const invalidTask = Symbol('invalid task link')
+function taskInHash(): string | typeof invalidTask {
+  if (!location.hash.startsWith('#task=')) return ''
+  return location.hash.match(/^#task=([0-9a-f]{24})$/)?.[1] ?? invalidTask
+}
+function clearTaskLink() {
+  if (location.hash.startsWith('#task=')) history.replaceState(null, '', location.pathname + location.search)
+}
 const days = '日一二三四五六'
 
 interface Props {
@@ -198,6 +207,27 @@ export default function App({
     return location.hash === '#phone' ? 'phone' : location.hash === '#settings' ? 'settings' : ''
   })
   const [selected, select] = useState(taskInHash)
+  const current = useMemo(() => {
+    if (!selected || selected === invalidTask) return
+    const matches = board.tasks.filter((t) => t.id === selected)
+    if (matches.length === 1) return matches[0]
+  }, [selected, board.tasks])
+  const unresolved = !!selected && !current
+  const waiting = useRef(false)
+  const [checking, setChecking] = useState(false)
+  useLayoutEffect(() => {
+    waiting.current = unresolved
+    if (unresolved) setChecking(!!working.current)
+  }, [unresolved])
+  useLayoutEffect(() => {
+    if (selected !== invalidTask) return
+    // Never keep a malformed fragment in the address bar or the current
+    // history entry. Back may now reach the same URL without a hashchange.
+    clearTaskLink()
+    const leave = () => select(taskInHash())
+    window.addEventListener('popstate', leave)
+    return () => window.removeEventListener('popstate', leave)
+  }, [selected])
   const [tab, setTab] = useState<Tab>('result')
   const [showImage, setShowImage] = useState(false)
   const [toast, showToast] = useState('')
@@ -210,15 +240,16 @@ export default function App({
     toastTimer.current = setTimeout(() => showToast(''), 2250)
   }
   const sync = useCallback(
-    async (manual = false) => {
+    async (origin?: 'manual' | 'task') => {
       if (!mounted.current || working.current) return
-      if (manual) setBusy(true)
+      if (waiting.current) setChecking(true)
+      if (origin) setBusy(true)
       const controller = new AbortController()
       working.current = controller
       const timeout = setTimeout(() => controller.abort(), 20000)
       try {
         const next = await readBoard(
-          feed.url('board') + (manual ? '?refresh=1' : ''),
+          feed.url('board') + (origin ? '?refresh=1' : ''),
           feed.view,
           previous.current,
           controller.signal,
@@ -232,7 +263,7 @@ export default function App({
           const { data } = next
           previous.current = next
           setBoard(data)
-          if (manual)
+          if (origin === 'manual')
             notify(
               data.warning
                 ? '暂时读取失败，正在重试'
@@ -240,7 +271,7 @@ export default function App({
                   ? '未找到本地 Codex 数据'
                   : '已同步 ' + data.tasks.length + ' 轮任务',
             )
-        } else if (manual) notify('已是最新记录')
+        } else if (origin === 'manual') notify('已是最新记录')
         setLast(Date.now())
         setOffline(false)
         setNow(Date.now())
@@ -252,7 +283,12 @@ export default function App({
           setBoard(empty)
           seedControl((s) => (s.hubOnly ? { hubOnly: true } : {}))
           previous.current = null
-          select('')
+          // A failed board read may retry an unresolved link. Never restore
+          // a previously open phone detail or carry a link across accounts.
+          if (unauthorized || !waiting.current) {
+            clearTaskLink()
+            select('')
+          }
           setModal('')
           setReport(undefined)
         }
@@ -263,12 +299,13 @@ export default function App({
           return
         }
         setOffline(true)
-        if (manual) notify('无法连接电脑上的星轨服务')
+        if (origin === 'manual') notify('无法连接电脑上的星轨服务')
       } finally {
         clearTimeout(timeout)
         if (working.current === controller) {
           working.current = undefined
-          if (manual) setTimeout(() => setBusy(false), 380)
+          if (waiting.current) setChecking(false)
+          if (origin) setTimeout(() => setBusy(false), 380)
         }
       }
     },
@@ -307,7 +344,9 @@ export default function App({
         if (!document.querySelector('dialog[open]')) setModal('maintenance')
         return
       }
-      select(taskInHash())
+      const next = taskInHash()
+      if (next === invalidTask) clearTaskLink()
+      select(next)
       setTab('result')
       setShowImage(false)
     }
@@ -349,13 +388,13 @@ export default function App({
     }
     document.title =
       (selected
-        ? board.tasks.find((t) => t.id === selected)?.title
+        ? current?.title || '任务链接'
         : query
           ? '搜索结果'
           : project
             ? projectTitle(projectFor(board.projects, project))
             : navigation.find((it) => it[0] === view)?.[1]) + ' · 星轨 Codex'
-  }, [selected, board, view, project, query, isMobile])
+  }, [selected, current, board, view, project, query, isMobile])
   const setLayout = (m: Layout) => {
     setLayoutState(m)
     pref('layout', m)
@@ -399,7 +438,8 @@ export default function App({
     setShowImage(image)
   }
   const closeDetail = () => {
-    if (history.state?.orbit) history.back()
+    if (!current) clearTaskLink()
+    else if (history.state?.orbit) history.back()
     else history.replaceState(null, '', location.pathname)
     select('')
     setShowImage(false)
@@ -486,10 +526,18 @@ export default function App({
     .filter((p) => !p.profile?.archived)
     .sort((a, b) => Number(!!b.profile?.pinned) - Number(!!a.profile?.pinned))
   const err = offline || board.warning || board.mode === 'missing'
-  const current = board.tasks.find((t) => t.id === selected)
+  const connection =
+    last &&
+    !offline &&
+    !board.warning &&
+    !feed.computer &&
+    board.view === feed.view &&
+    info.view === feed.view
+      ? info
+      : { ...info, sessionMinutes: undefined }
   const keyword = query.trim()
   const retry = () => {
-    void sync(true)
+    void sync('manual')
   }
   const clearQuery = () => {
     setQuery('')
@@ -720,6 +768,7 @@ export default function App({
           )}
         </header>
         <main ref={content}>
+          {isMobile && <SessionNotice info={connection} />}
           {versionNotice.message}
           {(offline || board.warning || !auto) && (
             <div className="warn">
@@ -929,7 +978,7 @@ export default function App({
           maintenance={editArchive && board.archive ? () => setModal('maintenance') : undefined}
           storage={editArchive && board.archive ? () => setModal('storage') : undefined}
           last={last}
-          info={info}
+          info={connection}
           board={board}
           auto={auto}
           setAuto={setAuto}
@@ -978,16 +1027,19 @@ export default function App({
           />
         </Suspense>
       )}
-      {selected && !current && last > 0 && (
-        <Modal label="找不到任务" className="popup" close={closeDetail}>
-          <div className="popup-inside">
-            <Empty title="这条任务已不在本机记录中">
-              <button className="primary" onClick={closeDetail}>
-                返回看板
-              </button>
-            </Empty>
-          </div>
-        </Modal>
+      {unresolved && (selected === invalidTask || offline || last > 0) && (
+        <TaskRecovery
+          invalid={selected === invalidTask}
+          offline={offline}
+          warning={!!board.warning}
+          missing={board.mode === 'missing'}
+          auto={auto}
+          last={last}
+          checking={checking}
+          busy={busy}
+          retry={() => void sync('task')}
+          close={closeDetail}
+        />
       )}
       <Signals
         board={board}

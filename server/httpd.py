@@ -999,7 +999,12 @@ class Handler(BaseHTTPRequestHandler):
                         info["remoteEnabled"] = bool(app.outside)
                 elif grant:
                     info["verification"] = grant.mode
-                    if not paired and app.remote.has_pending(grant, raw):
+                    if paired:
+                        minutes = app.remote.session_minutes(grant, raw)
+                        if minutes is None:
+                            return self.error("请重新验证设备。", 401)
+                        info["sessionMinutes"] = minutes
+                    elif app.remote.has_pending(grant, raw):
                         info["resumeVerification"] = True
                 if not local and paired and app.accounts:
                     scope = app.accounts.current()

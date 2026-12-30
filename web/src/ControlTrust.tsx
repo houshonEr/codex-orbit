@@ -1,4 +1,6 @@
 import { projectTitle, projectStamp, useProjectReview } from './ProjectTitle'
+import { deviceStamp, deviceTitle } from './DeviceIdentity'
+import { useDeviceStampReview } from './Alongside'
 import { useState } from 'react'
 import {
   ArrowLeft,
@@ -51,6 +53,7 @@ type Review = {
   request: TrustChange
   before: TrustRule[]
   device: string
+  peer: string
   names: string[]
   selection: string
   estimate: number
@@ -76,16 +79,17 @@ export function deviceLabel(data: Hub, id: string) {
   const ids = Array.from(
     new Set([...(data.management?.rules.map((r) => r.device) ?? []), ...data.devices.map((d) => d.id)]),
   )
-  const no = ids.indexOf(id) + 1
+  const no = ids.sort().indexOf(id) + 1
   if (!d) return '待核实设备 ' + no
-  const label = [d.name, d.os].filter(Boolean).join(' · ')
+  const label = [deviceTitle(d), d.os].filter(Boolean).join(' · ')
+  const values = [d.name, label].join(' ')
   if (
     !label ||
-    ids.some((value) => label.toLowerCase().includes(value.toLowerCase())) ||
-    /[:@\\/]|\d{1,3}(?:\.\d{1,3}){3}|\.local\b|[a-f0-9]{16,}/i.test(label)
+    ids.some((value) => values.toLowerCase().includes(value.toLowerCase())) ||
+    /[:@\\/\p{Cf}\p{Cc}]|\d{1,3}(?:\.\d{1,3}){3}|\.local\b|[a-f0-9]{16,}/iu.test(values)
   )
     return '已批准设备 ' + no
-  return data.devices.filter((x) => x.name === d.name && x.os === d.os).length > 1
+  return data.devices.filter((x) => deviceTitle(x) === deviceTitle(d) && x.os === d.os).length > 1
     ? label + ' · ' + no
     : label
 }
@@ -309,6 +313,8 @@ export function TrustManager({
     .sort((a, b) => a.until - b.until)
   const shown = found.filter((r) => match(r, period))
   const owner = scope[0]?.device
+  const peer = data.devices.find((d) => d.id === owner)
+  const samePeer = useDeviceStampReview(review?.peer, peer)
   const active = scope.some((r) => r.active)
   const eligible = shown.filter((r) => !r.temporary && (!owner || r.device === owner))
   const oneDevice = new Set(eligible.map((r) => r.device)).size === 1
@@ -326,6 +332,7 @@ export function TrustManager({
   const validReview =
     review &&
     sameProjects &&
+    samePeer &&
     review.epoch === gate.epoch &&
     valid &&
     canManage(data, review.request) &&
@@ -356,6 +363,7 @@ export function TrustManager({
       names: scope.map(name),
       selection: identity(scope),
       device: deviceLabel(data, owner),
+      peer: deviceStamp(peer),
       estimate: now + days * day,
     })
   }

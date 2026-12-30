@@ -16,7 +16,7 @@ from .accounts import credential_revision
 from .codex import CodexError
 from .dispatch import ANSWER_TIMEOUT, Dispatch, Target
 from .media import key
-from .remote import Grant, RemoteDenied
+from .remote import Grant, RemoteDenied, approved_devices, check_lease, expected_lease
 from .settings import ID
 from .text import clean, shorten
 
@@ -364,11 +364,7 @@ class Relay:
                 self.tick()
 
     def _devices(self):
-        return [
-            {k: p[k] for k in ("id", "os", "name")}
-            for p in self.app.remote.info()["devices"]
-            if p["approved"] and not p.get("unavailable")
-        ]
+        return approved_devices(self.app.remote.info())
 
     def pulse(self, scope, grant, view):
         """No message contents. Reuse the board refresh, even on unchanged history."""
@@ -448,6 +444,7 @@ class Relay:
 
     def act(self, op, body, scope, view, grant, current):
         body = dict(body)
+        reviewed = expected_lease(body) if op == "disable" else None
         # A local administrator may reissue a shorter, lower-budget text grant
         # during an upgrade. A cap cannot substitute for approval or extend a lease.
         caps = None
@@ -514,6 +511,7 @@ class Relay:
                     until, remaining = caps["until"], caps["remaining"]
                 self.lease = Lease(target, project, start + (until - now) / 1000, until, remaining)
             elif op == "disable":
+                check_lease(reviewed, self.lease)
                 if self.lease and self.lease.project != project:
                     raise ValueError("请前往获授权项目关闭手机对话。")
                 self.lease = None

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { ReviewButton } from './Collab'
 import { Rich } from './Detail'
+import { ReplyReader } from './ReplyReader'
 import { useFeed } from './feed'
 import Gallery from './Gallery'
 import type { Issue } from './Issues'
@@ -55,13 +56,13 @@ interface Props {
 export function useTurn(task: Task) {
   const { api } = useFeed()
   const [attempt, retry] = useState(0)
-  const [result, setResult] = useState<{ id: string; detail?: Detail }>()
+  const [result, setResult] = useState<{ id: string; detail?: Detail; revision?: string }>()
   useEffect(() => {
     const controller = new AbortController()
     api<Detail>('task/' + task.id, undefined, controller.signal)
       .then((detail) => {
         if (detail.id !== task.id || detail.project !== task.project) throw new Error('任务已变更')
-        if (!controller.signal.aborted) setResult({ id: task.id, detail })
+        if (!controller.signal.aborted) setResult({ id: task.id, detail, revision: task.rev })
       })
       .catch(() => {
         if (!controller.signal.aborted) setResult({ id: task.id })
@@ -72,6 +73,7 @@ export function useTurn(task: Task) {
   return {
     task,
     detail: active?.detail,
+    detailRevision: active?.revision,
     pending: !active,
     retry: () => {
       setResult(undefined)
@@ -325,7 +327,15 @@ function TurnVisual({ detail, actions }: { detail: Detail; actions: TaskActions 
   )
 }
 
-function TurnContent({ detail, actions }: { detail: Detail; actions: TaskActions }) {
+function TurnContent({
+  detail,
+  actions,
+  revision,
+}: {
+  detail: Detail
+  actions: TaskActions
+  revision?: string
+}) {
   const latest = detail.notes.at(-1)
   const supplemental = detail.requests.at(-1)
   const waiting = detail.state === 'running' && latest && supplemental && latest.time < supplemental.time
@@ -359,6 +369,11 @@ function TurnContent({ detail, actions }: { detail: Detail; actions: TaskActions
           <MessageSquareText size={16} />
           {detail.result ? '最终回复' : detail.news.kind === 'question' ? '等待回复' : '最新进展'}
           <time>{when(detail.end || latest?.time || detail.updated)}</time>
+          {detail.result && long && (
+            <ReplyReader detail={detail} revision={revision}>
+              <Rich text={detail.result} />
+            </ReplyReader>
+          )}
         </h3>
         {reply ? (
           <>
@@ -530,7 +545,7 @@ export function TurnDesk({ items, tasks, actions, now, mark, compare }: Props) {
     items.findIndex((row) => row.id === selection.id),
   )
   const task = items[index]
-  const { detail, pending, retry } = useTurn(task)
+  const { detail, detailRevision, pending, retry } = useTurn(task)
   const revision = useMemo(() => tasks.map((row) => row.rev).join(','), [tasks])
   const issues = useIssues(project, revision)
   const pane = selection.pane
@@ -587,7 +602,7 @@ export function TurnDesk({ items, tasks, actions, now, mark, compare }: Props) {
             ) : null}
           </header>
           {detail ? (
-            <TurnContent key={task.id} detail={detail} actions={actions} />
+            <TurnContent key={task.id} detail={detail} revision={detailRevision} actions={actions} />
           ) : pending ? (
             <Spinner label="正在读取本轮" />
           ) : (

@@ -7,7 +7,7 @@
 .hb-hero:has(.ib-open) {
   flex-wrap: wrap;
 }
-.ib-item .ib-view,
+.ib-page .ib-item .ib-view,
 .ib-detail button.secondary,
 .ib-detail button.primary {
   min-height: 44px;
@@ -57,6 +57,45 @@
 .ib-item,
 .ib-aside {
   min-width: 0;
+}
+.ib-main .ib-tools {
+  grid-template-columns: minmax(0, 1fr) minmax(165px, 27%) minmax(154px, 22%);
+}
+.ib-tools .pk-search {
+  position: relative;
+}
+.ib-summary,
+.ib-context,
+.ib-context > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ib-summary {
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+}
+.ib-summary span {
+  overflow-wrap: anywhere;
+}
+.ib-summary button.text-link {
+  font-size: 13px;
+  flex: none;
+  min-height: 34px;
+}
+.ib-context {
+  flex-wrap: wrap;
+}
+.ib-context > span:first-child {
+  color: var(--teal);
+  font-weight: 550;
+}
+.ib-context > span + span {
+  border-left: 1px solid var(--line);
+  padding-left: 9px;
+  margin-left: 3px;
 }
 .ib-tabs button,
 .ib-tag {
@@ -160,6 +199,14 @@
   margin: 0;
   color: var(--ink);
 }
+@container command (max-width: 930px) {
+  .ib-main .ib-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ib-tools .pk-search {
+    grid-column: 1 / -1;
+  }
+}
 @container command (max-width:760px) {
   .ib-columns {
     grid-template-columns: minmax(0, 1fr);
@@ -193,6 +240,17 @@
   }
   .ib-item {
     padding: 15px;
+  }
+  .ib-summary {
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .ib-item .ib-context {
+    flex: 1 1 116px;
+    gap: 4px 6px;
+  }
+  .ib-item .ib-view {
+    padding-inline: 11px;
   }
   .ib-detail .ib-paper {
     gap: 13px;

@@ -67,6 +67,7 @@ class Alongside:
             focus.trust,
             device["name"],
             device["os"],
+            device.get("label", ""),
             (window.permission, window.task) if window else None,
         )
 

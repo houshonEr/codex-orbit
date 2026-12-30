@@ -65,6 +65,31 @@ class LinkedAccessTests(unittest.TestCase):
         self.assertEqual(data["state"], "ready")
         return headers["Set-Cookie"]
 
+    def test_external_access_minutes_belong_to_one_browser_only(self):
+        first = dict(phone=True, token=self.login_phone())
+        self.assertNotIn("sessionMinutes", self.ok("/api/info"))
+        self.assertNotIn("sessionMinutes", self.ok("/api/info", phone=True))
+        self.assertEqual(self.ok("/api/info", **first)["sessionMinutes"], 480)
+        # Move only the disposable fixture's deadline. Do not change the system clock.
+        sample = next(iter(self.app.remote._sessions.values()))
+        sample.deadline -= (480 - 8) * 60
+        before = sample.deadline
+        code, _, headers = self.request("/api/remote/connect", phone=True, data={"method": "device"})
+        self.assertEqual(code, 200)
+        second = dict(phone=True, token=headers["Set-Cookie"])
+        self.assertEqual(self.ok("/api/info", **second)["sessionMinutes"], 480)
+        self.assertEqual(self.ok("/api/info", **first)["sessionMinutes"], 8)
+        self.assertEqual(sample.deadline, before)
+        sample.deadline -= 7 * 60
+        self.assertEqual(self.ok("/api/info", **first)["sessionMinutes"], 1)
+        sample.deadline = 0
+        end = self.ok("/api/info", **first)
+        self.assertEqual(end["role"], "guest")
+        self.assertNotIn("sessionMinutes", end)
+        self.assertEqual(self.ok("/api/info", **second)["sessionMinutes"], 480)
+        self.ok("/api/logout", data={}, **second)
+        self.assertNotIn("sessionMinutes", self.ok("/api/info", **second))
+
     def test_power_controls(self):
         self.assertEqual(self.request("/api/awake", data={"hours": True})[0], 400)
         self.assertTrue(self.ok("/api/awake", data={"hours": 4})["until"])

@@ -1,4 +1,6 @@
 import { projectTitle } from './ProjectTitle'
+import { deviceTitle } from './DeviceIdentity'
+import { usePeerReview } from './usePeerReview'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -259,24 +261,31 @@ function Access({
   status,
   actions,
   control,
+  review,
 }: {
   project: Project
   status: Status
   actions: TaskActions
   control: Controls
+  review: ReturnType<typeof usePeerReview>
 }) {
-  const [device, pick] = useState('')
   const [minutes, choose] = useState(30)
-  const [confirm, setConfirm] = useState<'enable' | 'disable'>()
-  const selected = status.devices.find((x) => x.id === (status.enabled ? status.device : device))
+  const { peer: selected, confirm, expired, pick, begin, cancel, reset } = review
+  const title = selected ? deviceTitle(selected) + ' · ' + selected.os : ''
   const other = projectTitle(actions.projects.find((p) => p.id === status.other))
   const change = async () => {
-    if (!confirm) return
-    const ok = await control.act(confirm, confirm === 'enable' ? { device, minutes, confirm: true } : {})
-    if (ok) {
-      setConfirm(undefined)
-      pick('')
-    }
+    if (!confirm || (confirm === 'enable' && !selected)) return
+    const ok = await control.act(
+      confirm,
+      confirm === 'enable'
+        ? { device: selected?.id, minutes, confirm: true }
+        : { expectedDevice: status.device, expectedUntil: status.until },
+    )
+    if (ok) reset()
+  }
+  const start = () => {
+    control.clear()
+    begin()
   }
   const expiry =
     (date(status.until) === date(Date.now()) ? '' : date(status.until) + ' ') + when(status.until)
@@ -307,19 +316,17 @@ function Access({
           {status.enabled ? '已开启' : '未开启'}
         </span>
       </header>
+      {expired && (
+        <p className="relay-note" role="status">
+          设备、项目或授权已变化，请重新选择并核对。
+        </p>
+      )}
       {status.enabled ? (
         <>
-          <strong>{selected?.name || '已选设备'}</strong>
+          <strong>{title || '当前设备暂不可用'}</strong>
           {message}
           <p className="relay-note">授权仅限本项目。到期、重启星轨或撤销授权都会停止此手机正在进行的对话。</p>
-          <button
-            className="secondary relay-disable"
-            disabled={control.busy}
-            onClick={() => {
-              control.clear()
-              setConfirm('disable')
-            }}
-          >
+          <button className="secondary relay-disable" disabled={control.busy} onClick={start}>
             关闭手机对话
           </button>
         </>
@@ -336,13 +343,13 @@ function Access({
           <p className="relay-note">选一台已有查看权限的设备，临时允许它在本项目内发起文字对话。</p>
           <label className="relay-choice">
             <Smartphone size={15} />
-            <span>{selected?.name || '选择已授权设备'}</span>
+            <span>{title || '选择已授权设备'}</span>
             <ChevronDown size={15} />
             <select aria-label="对话设备" value={selected?.id || ''} onChange={(e) => pick(e.target.value)}>
               <option value="">选择已授权设备</option>
               {status.devices.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name} · {d.os}
+                  {deviceTitle(d)} · {d.os}
                 </option>
               ))}
             </select>
@@ -354,33 +361,27 @@ function Access({
               </button>
             ))}
           </div>
-          <button
-            className="secondary relay-enable"
-            disabled={!selected || control.busy}
-            onClick={() => {
-              control.clear()
-              setConfirm('enable')
-            }}
-          >
+          <button className="secondary relay-enable" disabled={!selected || control.busy} onClick={start}>
             <LockKeyhole size={15} /> 开启手机对话
           </button>
         </>
       )}
-      {confirm && status.enabled === (confirm === 'disable') && (
+      {confirm && (
         <ConfirmDialog
           title={confirm === 'enable' ? '开启手机对话' : '关闭手机对话'}
           label={confirm === 'enable' ? '确认开启' : '确认关闭'}
           control={control}
           disabled={confirm === 'enable' && !selected}
           action={change}
-          close={() => setConfirm(undefined)}
+          close={cancel}
           danger={confirm === 'disable'}
         >
           <div className="relay-review">
             <b>{projectTitle(project)}</b>
             <p>
-              {selected?.name || '已选设备'}
-              {confirm === 'enable' && ' · ' + durations.find(([n]) => n === minutes)?.[1]}
+              {title || '当前设备暂不可用'}
+              {' · ' +
+                (confirm === 'enable' ? durations.find(([n]) => n === minutes)?.[1] : expiry + ' 到期')}
             </p>
           </div>
           {confirm === 'enable' ? (
@@ -601,7 +602,8 @@ function Desk({
   initialTask,
   status,
   control,
-}: Props & { status: Status; control: Controls }) {
+  review,
+}: Props & { status: Status; control: Controls; review: ReturnType<typeof usePeerReview> }) {
   const notice = control.recovery
   const draft = notice?.draft?.kind === 'send' ? notice.draft : undefined
   const [prompt, write] = useState(draft?.text ?? '')
@@ -646,7 +648,7 @@ function Desk({
   return (
     <div className="relay-layout">
       <div ref={start} className="relay-main">
-        {!status.local && <Access {...{ project, status, control, actions }} />}
+        {!status.local && <Access {...{ project, status, control, actions, review }} />}
         {notice && (
           <div className="relay-receipt" data-warning={!!notice.warning} role="status">
             {notice.warning ? <CircleAlert size={16} /> : <CircleCheckBig size={16} />}
@@ -691,7 +693,7 @@ function Desk({
         )}
       </div>
       <aside className="relay-rail">
-        {status.local && <Access {...{ project, status, control, actions }} />}
+        {status.local && <Access {...{ project, status, control, actions, review }} />}
         <HistoryPanel
           key={status.page}
           page={status.page}
@@ -709,6 +711,7 @@ function Desk({
 
 export default function Relay(props: Props) {
   const { status, offline, refresh, ...control } = useRelay(props.project.id)
+  const review = usePeerReview(props.project, status)
   return (
     <section className="relay" aria-label="项目对话">
       {offline ? (
@@ -734,7 +737,7 @@ export default function Relay(props: Props) {
           </button>
         </section>
       ) : (
-        <Desk key={status.channel} {...props} status={status} control={control} />
+        <Desk key={status.channel} {...props} status={status} control={control} review={review} />
       )}
     </section>
   )

@@ -1,4 +1,6 @@
 import { projectTitle, useOpenedProject, projectStamp, useProjectReview } from './ProjectTitle'
+import { deviceStamp, deviceTitle } from './DeviceIdentity'
+import { useDeviceStampReview } from './Alongside'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import {
   Activity,
@@ -115,22 +117,25 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
   const { status, enabled, busy, clear, act } = gate
   const [intent, setIntent] = useState<{
     device: string
+    peer: string
     until: number
     allowed: boolean
     selection: string
   }>()
   const sameProject = useProjectReview(intent?.selection, project)
+  const peer = status.devices.find((d) => d.id === status.device)
+  const samePeer = useDeviceStampReview(intent?.peer, peer)
   if (!status.local || !status.desktop || !enabled) return null
   const { selectable, mobile, lockAccess } = status.desktop
   const allowed = lock ? lockAccess : selectable
   const { device, until } = status
-  const peer = status.devices.find((d) => d.id === device)
   const close = () => {
     clear()
     setIntent(undefined)
   }
   const valid =
     sameProject &&
+    samePeer &&
     intent &&
     peer &&
     intent.device === device &&
@@ -168,7 +173,13 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
           disabled={busy}
           onClick={() => {
             clear()
-            setIntent({ device, until, allowed: !allowed, selection: projectStamp(project) })
+            setIntent({
+              device,
+              peer: deviceStamp(peer),
+              until,
+              allowed: !allowed,
+              selection: projectStamp(project),
+            })
           }}
         >
           {title}
@@ -213,7 +224,7 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
             <>
               <h3>
                 <Smartphone size={16} />
-                {peer.name || peer.os} · {when(until)} 到期
+                {deviceTitle(peer) || peer.os} · {when(until)} 到期
               </h3>
               {lock && (
                 <div className="ct-pills">
@@ -363,8 +374,11 @@ export function DesktopConnect({ gate, project, candidates, close }: Setup & { c
   const [id, pick] = useState(() => (candidates.length === 1 ? candidates[0].id : ''))
   const task = candidates.find((t) => t.id === id)
   const device = status.devices.find((d) => d.id === grant.device)
+  const [peer] = useState(() => (status.local ? deviceStamp(device) : undefined))
+  const samePeer = useDeviceStampReview(peer, device)
   const valid =
     useOpenedProject(project) &&
+    samePeer &&
     enabled &&
     !status.parked &&
     status.desktop?.supported &&
@@ -423,7 +437,7 @@ export function DesktopConnect({ gate, project, candidates, close }: Setup & { c
             <div className="ct-between">
               <b className="ct-line">
                 <Smartphone size={16} />
-                {status.local ? device?.name || device?.os : '本设备'}
+                {status.local ? deviceTitle(device) || device?.os : '本设备'}
               </b>
               <span className="ct-muted">{when(grant.until)} 到期</span>
             </div>

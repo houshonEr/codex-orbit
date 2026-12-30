@@ -13,6 +13,8 @@ import {
 } from 'lucide-react'
 import { fullDate, type Project, type Task } from './model'
 import { projectStamp, useProjectReview } from './ProjectTitle'
+import { deviceStamp, deviceTitle } from './DeviceIdentity'
+import { useDeviceStampReview } from './Alongside'
 import { desktopRights, type Gate, type AutoAccess } from './controlState'
 import { Sheet } from './ControlParts'
 import { LiveRoute } from './LiveTools'
@@ -86,11 +88,17 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
   const { status, busy, enabled, clear, act, read, error, notice } = gate
   const { local, desktop } = status
   const [days, duration] = useState(30)
-  const [review, confirm] = useState<{ stamp: string; mode: keyof typeof choices; selection: string }>()
+  const [review, confirm] = useState<{
+    stamp: string
+    peer: string
+    mode: keyof typeof choices
+    selection: string
+  }>()
   const selection = projectStamp(project)
   const sameProject = useProjectReview(review?.selection, project)
   const trust = trustedPhone(gate)
   const peer = status.devices.find((d) => d.id === (trust?.device || status.device))
+  const samePeer = useDeviceStampReview(review?.peer, peer)
   const save =
     local &&
     !trust &&
@@ -101,7 +109,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
     desktop?.lockAccess &&
     desktop.selectable &&
     status.rights.includes('execute')
-  if (!trust && !save)
+  if (!trust && !save && !review)
     return local && enabled && status.rights.includes('execute') && desktop?.supported ? (
       <p className="ct-note">
         <ShieldCheck size={15} />
@@ -115,7 +123,10 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
   const automatic = status.auto?.enabled
   const change = mode === 'allow' || mode === 'deny'
   const blocked =
-    !sameProject || (waiting && !!(status.enabled || status.other || other || status.temporaryProject))
+    (!trust && !save) ||
+    !sameProject ||
+    !samePeer ||
+    (waiting && !!(status.enabled || status.other || other || status.temporaryProject))
   const [title, label, hint] = choices[mode]
   const access = trust?.rights ?? status.rights
   const stamp = JSON.stringify([
@@ -133,7 +144,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
     access,
     days,
   ])
-  const name = local ? peer?.name || peer?.os || '已授权手机' : '本设备'
+  const name = local ? deviceTitle(peer) || peer?.os || '已授权手机' : '本设备'
   const rights = (
     <div className="ct-pills">
       {access.map((r) => (
@@ -166,7 +177,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
       <div className="ct-between">
         <div className="ct-line">
           <ShieldCheck size={waiting ? 22 : 17} />
-          <b>{waiting ? '此手机已受信任' : save ? '信任时长' : '已信任 · ' + name}</b>
+          <b>{waiting ? '此手机已受信任' : !trust ? '信任时长' : '已信任 · ' + name}</b>
         </div>
         {waiting && (
           <button className="icon-btn" disabled={busy} onClick={read} aria-label="检查授权">
@@ -206,7 +217,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
           disabled={busy}
           onClick={() => {
             clear()
-            confirm({ stamp, selection, mode: automatic ? 'deny' : 'allow' })
+            confirm({ stamp, peer: deviceStamp(peer), selection, mode: automatic ? 'deny' : 'allow' })
           }}
         >
           <Radio size={16} />
@@ -249,7 +260,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
           disabled={busy}
           onClick={() => {
             clear()
-            confirm({ stamp, selection, mode: 'end' })
+            confirm({ stamp, peer: deviceStamp(peer), selection, mode: 'end' })
           }}
         >
           结束本次接管
@@ -269,7 +280,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
           disabled={busy}
           onClick={() => {
             clear()
-            confirm({ stamp, selection, mode: primary })
+            confirm({ stamp, peer: deviceStamp(peer), selection, mode: primary })
           }}
         >
           {waiting && <LockKeyhole size={16} />}

@@ -3,6 +3,7 @@ import { CheckCheck, Search, X } from 'lucide-react'
 import type { Hub } from './ControlHub'
 import { Choice } from './ControlParts'
 import { deviceLabel } from './ControlTrust'
+import { deviceStamp } from './DeviceIdentity'
 import { accessStamp } from './SwitchRights'
 import { ProjectMark } from './ui'
 import type { Project } from './model'
@@ -33,7 +34,7 @@ export function useBatchPick(
     if (!options.current.has(d.id)) options.current.set(d.id, String(options.current.size + 1))
     const value = options.current.get(d.id)!
     const caption = unsafe.test(display) ? '已批准设备 ' + value : display
-    return { id: d.id, value, caption, identity: JSON.stringify([d.id, d.name, d.os, caption]) }
+    return { id: d.id, value, caption, identity: JSON.stringify([deviceStamp(d), caption]) }
   })
   const phone = phones.find((d) => d.identity === device?.identity)
   const ids = [...projects.keys()].sort()

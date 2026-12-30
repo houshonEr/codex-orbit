@@ -9,8 +9,8 @@ type Action = 'edit' | 'revoke' | 'all'
 type Selection = { action: Action; id: string; stamp: string }
 const normalize = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')
 
-// Number namesakes across the entire list, before filtering. The network
-// returns online peers first; use device order by id for stable numbering.
+// Use the same labels as control, chat and collaboration. Older servers
+// omit labels, so retain local numbering for their full inventory.
 function identify(devices: AccessDevice[]) {
   const groups = new Map<string, string[]>()
   for (const d of devices) {
@@ -21,8 +21,8 @@ function identify(devices: AccessDevice[]) {
   for (const ids of groups.values()) ids.sort()
   return devices.map((d) => {
     const ids = groups.get(normalize(d.name))!
-    const duplicate = ids.length > 1
-    const label = duplicate ? d.name + ' · 同名 ' + (ids.indexOf(d.id) + 1) : d.name
+    const duplicate = !!d.label || ids.length > 1
+    const label = d.label || (duplicate ? d.name + ' · 同名 ' + (ids.indexOf(d.id) + 1) : d.name)
     return { ...d, label, duplicate }
   })
 }

@@ -1,19 +1,34 @@
 import { projectTitle } from './ProjectTitle'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useLayoutEffect } from 'react'
+import { deviceStamp } from './DeviceIdentity'
 import { ShieldCheck, ArrowRight, Clock3 } from 'lucide-react'
 import { fullDate, type Project } from './model'
 import { currentOffer, type Gate, type AlongsideOffer } from './controlState'
 import { ProjectMark } from './ui'
 import './Alongside.css'
 
+// Invalidate the open review even if a removed device reappears with
+// its original label. Reordering the list leaves the selected peer intact.
+export function useDeviceStampReview(expected: string | undefined, peer: Parameters<typeof deviceStamp>[0]) {
+  const [expired, expire] = useState(false)
+  const changed = expected !== undefined && expected !== deviceStamp(peer)
+  useLayoutEffect(() => {
+    if (expected === undefined) expire(false)
+    else if (changed) expire(true)
+  }, [expected, changed])
+  return !changed && !expired
+}
+
 // Freeze the grant context at dialog open. No new device, project, or
 // ordinary grant can be substituted when the status refreshes mid-review.
 export function useAccessContext(gate: Gate, focus?: Project) {
   const { status, time } = gate
   const current = currentOffer(status, time)
+  const active = deviceStamp(status.devices.find((d) => d.id === status.device))
   const [origin] = useState(() => ({
     other: status.other,
     device: status.device,
+    active,
     until: status.until,
     enabled: status.enabled,
     project: status.project,
@@ -46,11 +61,12 @@ export function useAccessContext(gate: Gate, focus?: Project) {
     focus?.id === offer.project &&
     focus.name === origin.focusName &&
     projectTitle(focus) === origin.focusTitle &&
-    status.devices.some((d) => d.id === peer.id && d.name === peer.name && d.os === peer.os)
+    deviceStamp(status.devices.find((d) => d.id === peer.id)) === deviceStamp(peer)
   const changed =
     origin.other !== status.other ||
     origin.enabled !== status.enabled ||
     origin.device !== status.device ||
+    origin.active !== active ||
     origin.until !== status.until ||
     origin.project !== status.project ||
     (!!offer && (!valid || !!gate.offline))

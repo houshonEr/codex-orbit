@@ -27,7 +27,7 @@ from .policy import Policy, check_manage
 from .receipts import WINDOW, Deliveries, reference
 from .relay import MESSAGES as RELAY_MESSAGES
 from .relay import content, ms
-from .remote import Grant, RemoteDenied, Viewer
+from .remote import Grant, RemoteDenied, Viewer, approved_devices
 from .settings import DAY, RIGHTS, DesktopTrust
 from .source import OTHER
 from .text import clean, shorten
@@ -914,11 +914,7 @@ class Control:
         info = self.app.remote.info()
         if info.get("account") != scope.stamp:
             raise RemoteDenied()
-        return [
-            {k: p[k] for k in ("id", "os", "name")}
-            for p in info["devices"]
-            if p["approved"] and not p.get("unavailable")
-        ]
+        return approved_devices(info)
 
     def _candidate(self, scope, fields, devices, view, cap=None):
         minutes = fields["minutes"]

@@ -256,6 +256,17 @@
   gap: 12px;
   background: linear-gradient(105deg, var(--card), var(--wash));
 }
+.relay-access .relay-choice span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 7px;
+}
+.relay-access .relay-note[role='status'] {
+  padding: 10px 12px;
+  border-radius: 9px;
+  color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 9%, var(--card));
+}
 .relay-access .relay-disable,
 .relay-active > header .text-link {
   color: var(--orange);

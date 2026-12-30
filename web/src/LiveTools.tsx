@@ -1,4 +1,6 @@
 import { projectTitle } from './ProjectTitle'
+import { deviceStamp, deviceTitle } from './DeviceIdentity'
+import { useDeviceStampReview } from './Alongside'
 import { useState } from 'react'
 import {
   Check,
@@ -180,7 +182,9 @@ export function TerminalCard({ gate, project }: ToolProps) {
 
 export function MessagePermission({ gate }: { gate: Gate }) {
   const { status, enabled, busy, clear, act } = gate
-  const [intent, set] = useState<{ device: string; until: number; allow: boolean }>()
+  const [intent, set] = useState<{ device: string; peer: string; until: number; allow: boolean }>()
+  const device = status.devices.find((d) => d.id === status.device)
+  const samePeer = useDeviceStampReview(intent?.peer, device)
   const allow = intent?.allow
   if (!status.live || !enabled || !status.rights.includes('execute')) return null
   const granted = status.live.nativeAllowed
@@ -193,12 +197,12 @@ export function MessagePermission({ gate }: { gate: Gate }) {
         </span>
       </div>
     ) : null
-  const device = status.devices.find((d) => d.id === status.device)
   const close = () => {
     clear()
     set(undefined)
   }
   const valid =
+    samePeer &&
     intent?.device === status.device &&
     intent?.until === status.until &&
     allow !== granted &&
@@ -215,7 +219,7 @@ export function MessagePermission({ gate }: { gate: Gate }) {
           disabled={busy}
           onClick={() => {
             clear()
-            set({ device: status.device, until: status.until, allow: !granted })
+            set({ device: status.device, peer: deviceStamp(device), until: status.until, allow: !granted })
           }}
         >
           {granted ? '关闭留言权限' : '允许手机留言'}
@@ -261,7 +265,7 @@ export function MessagePermission({ gate }: { gate: Gate }) {
           ) : (
             <>
               <h3>
-                {device?.name || '当前已授权设备'} · {device?.os || '手机'}
+                {deviceTitle(device) || '当前已授权设备'} · {device?.os || '手机'}
               </h3>
               <p>
                 {allow

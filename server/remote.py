@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import secrets
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
@@ -18,6 +20,56 @@ from .tailnet import Network, Peer, Tailnet
 
 COOKIE = "orbit_remote"
 MAX_PROOFS = 3
+
+
+def label_devices(rows: list[dict]) -> None:
+    """Number namesakes once on the computer, before filtering by approval."""
+
+    def normalized(value):
+        return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        groups.setdefault(normalized(row["name"]), []).append(row)
+    reserved = set(groups)
+    for _, group in sorted(groups.items()):
+        if len(group) == 1:
+            continue
+        rank = 0
+        for row in sorted(group, key=lambda item: item["id"]):
+            while True:
+                rank += 1
+                title = f"{row['name']} · 同名 {rank}"
+                key = normalized(title)
+                if key not in reserved:
+                    break
+            reserved.add(key)
+            row["label"] = title
+
+
+def approved_devices(info: dict) -> list[dict]:
+    """Only the local UI receives this subset. Never include pending peers."""
+    return [
+        {k: p[k] for k in ("id", "name", "os", "label") if k in p}
+        for p in info["devices"]
+        if p["approved"] and not p.get("unavailable")
+    ]
+
+
+def expected_lease(fields: dict) -> tuple[str, int] | None:
+    """An older client may omit both fields. Partial reviews are not valid."""
+    if "expectedDevice" not in fields and "expectedUntil" not in fields:
+        return None
+    device = fields.pop("expectedDevice", None)
+    until = fields.pop("expectedUntil", None)
+    if not isinstance(device, str) or not device or type(until) is not int or until <= 0:
+        raise ValueError("请重新核对设备和授权期限。")
+    return device, until
+
+
+def check_lease(expected: tuple[str, int] | None, lease) -> None:
+    if expected and (not lease or (lease.grant.device, lease.until) != expected):
+        raise ValueError("授权已变化，请重新核对设备和期限。")
 
 
 class RemoteDenied(Exception):
@@ -180,6 +232,7 @@ class Remote:
                         "sessions": 0,
                     }
                 )
+            label_devices(items)
             return {
                 "state": network.state,
                 "devices": items,
@@ -269,6 +322,7 @@ class Remote:
                         item["id"],
                         item["name"],
                         item["os"],
+                        item.get("label", ""),
                         modes.get(item["id"]),
                         self._versions.get(item["id"], 0),
                     )
@@ -331,17 +385,30 @@ class Remote:
     def authenticated(self, grant: Grant, raw_cookie: str | None) -> bool:
         return self.viewer(grant, raw_cookie) is not None
 
+    def _current_session(self, grant: Grant, raw_cookie: str | None) -> Session | None:
+        # Caller holds the lock. _valid also expires stale sessions.
+        if not self._valid(grant):
+            return None
+        session = self._sessions.get(remote_token(raw_cookie))
+        return session if session and session.grant == grant else None
+
     def viewer(self, grant: Grant, raw_cookie: str | None) -> Viewer | None:
         """Identity for session-local UI state. This marker cannot authorize any request."""
-        token = remote_token(raw_cookie)
         with self._mutex:
-            if not self._valid(grant):
-                return None
-            session = self._sessions.get(token)
-            if session and session.grant == grant:
+            session = self._current_session(grant, raw_cookie)
+            if session:
                 self._last[grant.device] = int(time.time() * 1000)
                 return session.viewer
             return None
+
+    def session_minutes(self, grant: Grant, raw_cookie: str | None) -> int | None:
+        """Advisory display for this verified browser only. Never refresh its deadline."""
+        with self._mutex:
+            session = self._current_session(grant, raw_cookie)
+            if not session:
+                return None
+            left = session.deadline - time.monotonic()
+            return math.ceil(left / 60) if left > 0 else None
 
     def _login(self, grant: Grant):
         # Bound the number of open sessions per device, evict the oldest first.

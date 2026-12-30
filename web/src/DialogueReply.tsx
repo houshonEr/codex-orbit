@@ -1,4 +1,5 @@
 import { projectTitle, useOpenedProject } from './ProjectTitle'
+import { InboxTurnChanged, useInboxTurn } from './InboxTurn'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -98,7 +99,7 @@ export function DialogueReply({
   const submitted = useRef('')
   const project = board.projects.find((p) => p.id === item.project)
   const sameProject = useOpenedProject(project)
-  const task = board.tasks.find((t) => t.id === item.task && t.project === item.project)
+  const { task, stale } = useInboxTurn(board, item)
   const deadline = proof?.deadline ?? item.deadline
   const close = useCallback(
     (reason: State) => {
@@ -211,6 +212,7 @@ export function DialogueReply({
     const known = original.current
     if (
       !review ||
+      stale ||
       !sameProject ||
       !known ||
       !fresh.current ||
@@ -306,14 +308,16 @@ export function DialogueReply({
         </div>
         <div className="ct-between">
           <h1 tabIndex={-1}>回复原问题</h1>
-          {!retired.current && !submitted.current && <Deadline deadline={deadline} />}
+          {!stale && !retired.current && !submitted.current && <Deadline deadline={deadline} />}
         </div>
         {task && (
           <span className="ct-note">
             第 {task.number} 轮 · {task.title}
           </span>
         )}
-        {state === 'loading' || busy ? (
+        {stale && !busy && state !== 'unknown' && state !== 'received' ? (
+          <InboxTurnChanged dialogue />
+        ) : state === 'loading' || busy ? (
           <Spinner label={busy ? '正在提交回复' : '正在核对文字对话权限'} />
         ) : !sameProject && state === 'ready' ? (
           <p className="ct-alert" role="alert">
@@ -446,7 +450,7 @@ export function DialogueReply({
           )
         )}
       </section>
-      {project && acknowledged && state === 'received' && next}
+      {project && acknowledged && state === 'received' && !stale && next}
     </div>
   )
 }

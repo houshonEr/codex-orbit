@@ -14,7 +14,7 @@ from uuid import uuid4
 from .assistant import project_issues
 from .media import key
 from .relay import content, ms
-from .remote import Grant, RemoteDenied
+from .remote import Grant, RemoteDenied, approved_devices, check_lease, expected_lease
 from .source import OTHER
 
 WRITES = {
@@ -252,11 +252,7 @@ class Collab:
         info = self.app.remote.info()
         if not scope or info["account"] != scope.stamp:
             raise RemoteDenied()
-        return [
-            {k: p[k] for k in ("id", "name", "os")}
-            for p in info["devices"]
-            if p["approved"] and not p.get("unavailable")
-        ]
+        return approved_devices(info)
 
     def _access(self, project, grant):
         lease = self.lease
@@ -334,6 +330,7 @@ class Collab:
 
     def act(self, op, body, scope, view, grant, current):
         fields = dict(body)
+        reviewed = expected_lease(fields) if op == "disable" else None
         project = fields.pop("project", None) if op != "summary" else None
         known = fields.pop("known", "") if op == "status" else ""
         required = (
@@ -384,6 +381,7 @@ class Collab:
             if not valid() or view.manifest.get("view") != scope.stamp:
                 raise RemoteDenied()
             if op == "disable":
+                check_lease(reviewed, self.lease)
                 if self.lease and self.lease.project != project:
                     raise ValueError("请前往已授权项目关闭手机协作。")
                 # An unreadable project database must not keep a permission alive.
