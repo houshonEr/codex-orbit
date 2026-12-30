@@ -12,7 +12,9 @@ import {
   X,
 } from 'lucide-react'
 import { hubRows, Switch, useHub, type Row } from './ControlHub'
+import { exactTurn } from './CommandLinks'
 import { HubSync } from './HubSync'
+import { WatchBar, selectable as ready, useSwitchWatch } from './SwitchWatch'
 import { PinButton, usePinned, type PinProps } from './HubPins'
 import { Preview, usePreview } from './HubPreview'
 import { switchReason } from './Readiness'
@@ -101,6 +103,16 @@ export function QuickSwitch(props: Props) {
     (r) => r.turn.current && r.task.id === data?.activeTask && r.project.id === data?.activeProject,
   )
   const temp = data && temporaryMember(data)
+  const candidates = fresh
+    ? all.filter(
+        ({ turn, member, task }) =>
+          !turn.current &&
+          task.id !== data?.activeTask &&
+          ['trusted', 'active', 'temporary'].includes(member.mode) &&
+          turn.state === task.state,
+      )
+    : []
+  const watch = useSwitchWatch(board, gate, candidates)
   if (review && data)
     return (
       <Switch
@@ -117,18 +129,9 @@ export function QuickSwitch(props: Props) {
         active={current}
         temporaryProject={temp && projects.get(temp.project)}
         sourceProject={projects.get(data.activeProject)}
-        latestTask={tasks.get(review.task.id)}
+        latestTask={exactTurn(board, review.task)}
       />
     )
-  const candidates = fresh
-    ? all.filter(
-        ({ turn, member, task }) =>
-          !turn.current &&
-          task.id !== data?.activeTask &&
-          ['trusted', 'active', 'temporary'].includes(member.mode) &&
-          turn.state === task.state,
-      )
-    : []
   const words = norm(query)
   const inScope = (id: string) => !scope || (!unavailable && scope === id)
   const matches = candidates.filter(
@@ -138,7 +141,6 @@ export function QuickSwitch(props: Props) {
       (state === 'all' || state === r.turn.state) &&
       norm(caption(r)).includes(words),
   )
-  const ready = (r: Row) => r.turn.selectable && !!r.member.ticket
   // Pinned turns keep their manual order and their previous-turn delta. A
   // blocked pin must never inherit the actions of its former, ready row.
   const pinned = saved.rows(matches)
@@ -191,6 +193,14 @@ export function QuickSwitch(props: Props) {
     ask(undefined)
     notify(false)
   }
+  function reviewTarget(row: Row) {
+    if (!gate.current() || row.epoch !== gate.epoch || !ready(row)) return
+    watch.clear()
+    remember(turnKey(row))
+    ask(undefined)
+    gate.clear()
+    select(row)
+  }
   const pin = (row: Row) => (
     <span className="qs-pin" data-pin-return={turnKey(row) === focusPin}>
       <PinButton
@@ -214,6 +224,7 @@ export function QuickSwitch(props: Props) {
       </div>
       <b>{row.task.title}</b>
       <p>{switchReason(row.member.reason)}</p>
+      {watch.button(row)}
     </div>
   )
   const item = (row: Row) => {
@@ -241,6 +252,7 @@ export function QuickSwitch(props: Props) {
             onClick={(e) => {
               if (!gate.current() || row.epoch !== gate.epoch) return
               scroll.current = e.currentTarget.closest('.popup-body')?.scrollTop ?? 0
+              watch.clear()
               remember(turnKey(row))
               ask(undefined)
               preview.show(visible, row)
@@ -254,13 +266,7 @@ export function QuickSwitch(props: Props) {
             aria-label={'选择任务 · ' + caption(row)}
             title={caption(row)}
             data-return={turnKey(row) === last}
-            onClick={() => {
-              if (!gate.current() || row.epoch !== gate.epoch) return
-              remember(turnKey(row))
-              ask(undefined)
-              gate.clear()
-              select(row)
-            }}
+            onClick={() => reviewTarget(row)}
           >
             {paused ? '定位原对话' : '接管任务'}
             <ArrowRight size={14} />
@@ -412,6 +418,22 @@ export function QuickSwitch(props: Props) {
                 仅看固定
               </button>
             </div>
+            {watch.target && (
+              <WatchBar
+                row={watch.target}
+                visible={matches.includes(watch.target)}
+                cancel={watch.clear}
+                reveal={() => {
+                  if (!gate.current() || !watch.target) return
+                  search('')
+                  filter('all')
+                  choose(watch.target.project.id)
+                  narrow(false)
+                  reset()
+                }}
+                review={reviewTarget}
+              />
+            )}
             {cleared && (
               <p className="ct-note" role="status">
                 最近记录已清空。原任务、固定列表和授权保持不变。

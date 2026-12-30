@@ -1,0 +1,51 @@
+.kp-return {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  border-top: 1px dashed var(--ct-forest);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.kp-return button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--ct-forest);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.kp-return button svg {
+  flex-shrink: 0;
+}
+.kp-return button:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+.kp-return button:enabled:hover {
+  background: var(--soft-green);
+}
+.kp-return > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.kp-return[data-warning='true'] > span {
+  color: var(--ct-signal);
+}
+@container command (max-width: 540px) {
+  .kp-return {
+    display: grid;
+    text-align: center;
+  }
+  .kp-return button {
+    width: 100%;
+  }
+}

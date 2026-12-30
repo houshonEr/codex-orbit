@@ -76,6 +76,14 @@ await fixture(async ({ pc, phone, call }) => {
     assert.deepEqual(overflow, [])
     assert.equal(await guide(page).locator('a,[href],form').count(), 0)
     assert.doesNotMatch(await guide(page).textContent(), /星图工作室|潮汐观测站|dummy-control-/)
+    if (label?.startsWith('help') && process.env.ORBIT_HELP_SHOTS === '1') {
+      const dir = '.local/v530'
+      await mkdir(dir, { recursive: true })
+      await sharp(await page.screenshot({ animations: 'disabled' }))
+        .flatten({ background: '#f8f5eb' })
+        .webp({ quality: 93 })
+        .toFile(dir + '/' + label + '530.webp')
+    }
     if (label && process.env.ORBIT_350_SHOTS === '1') {
       const directory = '.local/v350'
       await mkdir(directory, { recursive: true })
@@ -107,10 +115,19 @@ await fixture(async ({ pc, phone, call }) => {
     ['如何暂停和恢复', 'pause'],
     ['断网怎么办', 'receipt'],
     ['如何切换项目', 'switch'],
+    ['为什么切换不了？', 'wait'],
+    ['暂不可接管', 'wait'],
+    ['如何保存草稿？', 'draft'],
+    ['「更换基准」！', 'review'],
+    ['我想核对来源。', 'review'],
   ]) {
     await search(pc).fill(query)
     assert.equal(await guide(pc).locator('.cg-link').first().getAttribute('data-id'), first)
   }
+  await search(pc).fill('可用时提醒我')
+  await search(pc).press('Enter')
+  await guide(pc).locator('h3').filter({ hasText: '为什么还不能切换' }).waitFor()
+  await check(pc, 1440, 920, 'helpdesk')
   await button(guide(pc), '关闭控制指南').click()
   await guide(pc).waitFor({ state: 'detached' })
   assert.equal(await filter.inputValue(), '星图')
@@ -160,11 +177,18 @@ await fixture(async ({ pc, phone, call }) => {
     receipt: '不要重复提交',
     queue: '暂停队列',
     auto: '自动接管会暂停',
+    wait: '可用时提醒我',
+    review: '更换基准',
+    draft: '暂存并关闭',
   }
   for (const [id, text] of Object.entries(contents)) {
     await card(mobile, id).click()
     await guide(mobile).locator('.cg-article').getByText(new RegExp(text)).first().waitFor()
     await check(mobile, 320, 640)
+    if (['wait', 'draft', 'review'].includes(id)) {
+      await check(mobile, 840, 360)
+      await check(mobile, 390, 882, 'help' + id)
+    }
     await button(guide(mobile), '返回目录').click()
   }
   await button(guide(mobile), '关闭控制指南').click()

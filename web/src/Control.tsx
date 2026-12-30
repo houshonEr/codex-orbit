@@ -85,6 +85,7 @@ import { currentOffer } from './controlState'
 import { QuickSwitch } from './QuickSwitch'
 import { ArrowRightLeft } from 'lucide-react'
 import { TemporaryBanner, ExpiryNotice } from './TemporaryControl'
+import { ReturnControl, rememberControl, type ReturnTarget } from './ReturnControl'
 import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 import { DialogueReply } from './DialogueReply'
@@ -142,7 +143,7 @@ function ControlPage(props: Props) {
     window.scrollTo(0, 0)
   }
   const [filters, change] = useState<HubFilter>({ project: '', query: '', state: 'all' })
-  const [seed, open] = useState<ControlSeed>(() => ({
+  const [seed, open] = useState<ControlSeed & { returnTo?: ReturnTarget }>(() => ({
     ...props.seed,
     target: undefined,
     project:
@@ -153,6 +154,14 @@ function ControlPage(props: Props) {
       projects[0]?.id,
   }))
   const project = projects.find((p) => p.id === seed.project)
+  // Losing the summary (including while hidden) must never turn a pending
+  // project choice into an implicit visit to the first automatic project.
+  const multiple = !props.local && !!seed.suggested && trusted.length > 1 && trusted.some((p) => p.automatic)
+  const [awaitingChoice, requireChoice] = useState(multiple)
+  useEffect(() => {
+    if (multiple) requireChoice(true)
+    else if (!seed.suggested) requireChoice(false)
+  }, [multiple, seed.suggested])
   const followUp = inbox?.item && inbox.item.action !== 'join' && (
     <InboxNext board={props.board} local={props.local} filter={inbox} change={showInbox} />
   )
@@ -202,7 +211,8 @@ function ControlPage(props: Props) {
         }}
       />
     )
-  if (!props.local && seed.suggested && trusted.length > 1 && trusted.some((p) => p.automatic))
+  if (seed.suggested && (multiple || awaitingChoice)) {
+    const choices = projects.filter((p) => trusted.some((t) => t.project === p.id))
     return (
       <div className="content subpage ct-page">
         <section className="ct-panel dt-return ct-pass">
@@ -211,22 +221,32 @@ function ControlPage(props: Props) {
             选择接管项目
           </h2>
           <p className="ct-note">一次只接管一个项目。选择标有「自动接管」的项目后，手机会尝试连接原轮次。</p>
-          {projects
-            .filter((p) => trusted.some((t) => t.project === p.id))
-            .map((p) => {
-              const status = trusted.find((t) => t.project === p.id)
-              return (
-                <button key={p.id} className="secondary dt-project" onClick={() => open({ project: p.id })}>
-                  <ProjectMark project={p} />
-                  <b>{p.name}</b>
-                  <span>{status?.enabled ? '接管中' : status?.automatic ? '自动接管' : '已信任'}</span>
-                  <ArrowUpRight size={15} />
-                </button>
-              )
-            })}
+          {!choices.length && (
+            <>
+              <p role="status" className="ct-note">
+                暂时没有可选项目。请重新核对电脑连接和项目信任。
+              </p>
+              <button className="secondary" onClick={props.onChange}>
+                <RotateCw size={15} />
+                重新核对项目
+              </button>
+            </>
+          )}
+          {choices.map((p) => {
+            const status = trusted.find((t) => t.project === p.id)
+            return (
+              <button key={p.id} className="secondary dt-project" onClick={() => open({ project: p.id })}>
+                <ProjectMark project={p} />
+                <b>{p.name}</b>
+                <span>{status?.enabled ? '接管中' : status?.automatic ? '自动接管' : '已信任'}</span>
+                <ArrowUpRight size={15} />
+              </button>
+            )
+          })}
         </section>
       </div>
     )
+  }
   if (!project)
     return (
       <Empty title="暂无可控制的项目" text="请先在电脑 Codex 中打开项目，并在当前账号下完成首次同步。">
@@ -268,6 +288,7 @@ function ControlPage(props: Props) {
         manual={manual}
         project={project}
         seed={seed}
+        returnTo={seed.returnTo}
         inspected={
           seed.inspect
             ? () => open((current) => (current === seed ? { ...current, inspect: false } : current))
@@ -288,10 +309,10 @@ function ControlPage(props: Props) {
               }
             : undefined
         }
-        choose={(id, compose = false, manual = false) => {
+        choose={(id, compose = false, manual = false, returnTo) => {
           setManual(manual)
           receive(undefined)
-          open({ project: id, compose })
+          open({ project: id, compose, returnTo })
         }}
       />
     </div>
@@ -584,7 +605,8 @@ type Current = Props &
     switchTo: (id: string, result?: Status, viewOnly?: boolean) => void
     manual: boolean
     project: Project
-    choose: (id: string, compose?: boolean, manual?: boolean) => void
+    choose: (id: string, compose?: boolean, manual?: boolean, returnTo?: ReturnTarget) => void
+    returnTo?: ReturnTarget
     received?: Status
     dashboard?: (focus?: string) => void
     showInbox: (f?: InboxFilter) => void
@@ -657,6 +679,7 @@ function Console({
   pins,
   setPins,
   switchTo,
+  returnTo,
   onChange,
   showInbox,
 }: Current & { gate: Gate }) {
@@ -864,14 +887,26 @@ function Console({
         now={time}
         state={status.parked ? 'parked' : enabled ? 'retained' : 'other'}
         summary={
-          activity && (
-            <div className="kp-status" data-waiting={!!retained?.waiting}>
-              {activity}
-            </div>
+          !local && status.parked && returnTo ? (
+            <ReturnControl
+              gate={gate}
+              target={returnTo}
+              open={(result) => switchTo(returnTo.project, result, true)}
+            />
+          ) : (
+            activity && (
+              <div className="kp-status" data-waiting={!!retained?.waiting}>
+                {activity}
+              </div>
+            )
           )
         }
         busy={busy}
-        review={status.parked ? undefined : () => choose(temporary.id, false, true)}
+        review={
+          status.parked
+            ? undefined
+            : () => choose(temporary.id, false, true, rememberControl(status, board, time))
+        }
         locate={dashboard && (status.parked || !enabled) ? () => dashboard(project.id) : undefined}
         canReturn={
           !!(status.desktop?.selectable && status.desktop.lockAccess && status.rights.includes('execute'))

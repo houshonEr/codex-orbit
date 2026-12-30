@@ -1,5 +1,7 @@
+import { CompletedRecap } from './CompletedRecap'
 import { CommandStrip } from './CommandLinks'
 import { Attention, LatestArt, useHomeLayout } from './HomePanels'
+import { useRunning } from './HomeRunning'
 import { useFeed } from './feed'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MiniActivity } from './Trace'
@@ -166,13 +168,18 @@ export function Home({
 }: Common & { pickArchive: (photo: string) => void }) {
   const panels = useHomeLayout()
   const images = board.archive?.items ?? []
-  const running = board.tasks
-    .filter((t) => t.state === 'running')
-    .sort(
-      (a, b) =>
-        Number(b.news.kind === 'question') - Number(a.news.kind === 'question') || b.updated - a.updated,
-    )
-  const completed = board.tasks.filter((t) => t.state === 'done')
+  const running = useMemo(
+    () =>
+      board.tasks
+        .filter((t) => t.state === 'running')
+        .sort(
+          (a, b) =>
+            Number(b.news.kind === 'question') - Number(a.news.kind === 'question') || b.updated - a.updated,
+        ),
+    [board.tasks],
+  )
+  const live = useRunning(running, board.projects, actions.unread)
+  const completed = useMemo(() => board.tasks.filter((t) => t.state === 'done'), [board.tasks])
   const projects = board.projects.filter((p) => p.id !== 'unassigned').length
   const recentlyStopped = board.tasks.filter((t) => t.state !== 'done' && t.state !== 'running').slice(0, 3)
   return (
@@ -222,7 +229,11 @@ export function Home({
               <Radio className="section-icon" size={22} />
               进行中 <span className="count">{running.length}</span>
             </SectionHead>
-            <Tasks items={running} actions={actions} now={now} layout={layout} feature />
+            {live.tools}
+            {live.items.length > 0 && (
+              <Tasks items={live.items} actions={actions} now={now} layout={layout} feature />
+            )}
+            {live.more}
           </section>
         ),
         finished: (
@@ -242,12 +253,14 @@ export function Home({
               最近完成
             </SectionHead>
             {completed.length ? (
-              <Tasks
-                items={completed.slice(0, 6)}
-                actions={actions}
-                now={now}
-                layout={running.length ? 'list' : layout}
-              />
+              <CompletedRecap done={completed} actions={actions} now={now}>
+                <Tasks
+                  items={completed.slice(0, 6)}
+                  actions={actions}
+                  now={now}
+                  layout={running.length ? 'list' : layout}
+                />
+              </CompletedRecap>
             ) : (
               <div className="quiet">完成的任务会保留在这里。</div>
             )}

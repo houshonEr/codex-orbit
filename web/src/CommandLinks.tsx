@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   ChevronRight,
@@ -15,9 +15,10 @@ import { projectFor, type Board, type Task, type ArchiveItem } from './model'
 import type { ControlSeed } from './Control'
 import type { InboxCount, TurnTarget } from './controlState'
 import { backgroundAlerts } from './Signals'
+import { homeControls } from './HomeControls'
 import './command-links.css'
 
-type Summary = {
+export type Summary = {
   parked?: boolean
   temporaryUntil?: number
   observedAt?: number
@@ -72,45 +73,43 @@ export function useCommands(project = '') {
       !!(route.local || status?.canExecute),
   }
 }
+type Snapshot = { projects: Summary[]; hub?: boolean; inbox?: InboxCount; dialogue?: Dialogue | null }
+const emptyProjects: Summary[] = []
 export function useCommandSummary(allowed: boolean, auto: boolean) {
   const { api, view } = useFeed()
-  const [projects, set] = useState<Summary[]>([])
+  const [snapshot, set] = useState<Snapshot>()
+  const projects = snapshot?.projects ?? emptyProjects
   const [ready, setReady] = useState(false)
   const [hub, setHub] = useState(false)
-  const [requests, count] = useState<number>()
-  const [pendingReply, reply] = useState<Dialogue | null>()
-  const dialogue = useDialogue(pendingReply)
+  const counts = snapshot?.inbox
+  const requests = counts ? counts.approve + counts.answer + counts.join : undefined
+  const dialogue = useDialogue(snapshot?.dialogue)
   const inbox = dialogue ? (requests ?? 0) + 1 : requests
   const version = useRef(0)
   const pending = useRef(false)
+  const scope = useRef<typeof api | undefined>(undefined)
   const refresh = useCallback(() => {
-    if (!allowed) return
+    if (!allowed || scope.current !== api) return
     const serial = ++version.current
     const started = performance.now()
     pending.current = true
-    void api<{ projects: Summary[]; hub?: boolean; inbox?: InboxCount; dialogue?: Dialogue | null }>(
-      'control/summary',
-      {},
-      AbortSignal.timeout(10000),
-    )
+    void api<Snapshot>('control/summary', {}, AbortSignal.timeout(10000))
       .then((r) => {
         if (version.current === serial) {
           setHub(r.hub === true || r.projects.some((p) => p.hub === true))
-          count(r.inbox ? r.inbox.approve + r.inbox.answer + r.inbox.join : undefined)
-          reply(r.dialogue)
           const rows = r.projects.map((row) =>
             row.parked && row.temporaryUntil
               ? { ...row, observedAt: document.hidden ? undefined : started }
               : row,
           )
-          set((prev) => (JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows))
+          set((prev) => ({
+            ...r,
+            projects: prev && JSON.stringify(prev.projects) === JSON.stringify(rows) ? prev.projects : rows,
+          }))
         }
       })
       .catch(() => {
-        if (version.current === serial) {
-          set([])
-          reply(undefined)
-        }
+        if (version.current === serial) set(undefined)
       })
       .finally(() => {
         if (version.current === serial) {
@@ -119,31 +118,73 @@ export function useCommandSummary(allowed: boolean, auto: boolean) {
         }
       })
   }, [allowed, api])
-  useEffect(() => {
-    if (!allowed) {
-      set([])
-      setHub(false)
-      count(undefined)
-      reply(undefined)
-      setReady(false)
-      return
-    }
-    let timer: number
-    const poll = () => {
-      clearTimeout(timer)
-      if (auto && !pending.current && (!document.hidden || backgroundAlerts(view))) refresh()
-      timer = window.setTimeout(poll, document.hidden ? 45000 : 5500)
-    }
-    if (!auto) refresh()
-    poll()
-    window.addEventListener('online', poll)
-    document.addEventListener('visibilitychange', poll)
+  useLayoutEffect(() => {
+    const kept = projects.find((row) => row.enabled && row.parked)
+    if (!kept?.temporaryUntil || kept.observedAt === undefined) return
+    if (!projects.some((p) => p.enabled && !p.parked && p.trusted && p.desktop && p.activeThread)) return
+    // The global count can't be split by lease. Retire the whole reading together.
+    const age = performance.now() - kept.observedAt
+    const remaining = Math.min(10000 - age, kept.temporaryUntil - Date.now())
+    const expire = () => set((s) => (s === snapshot ? undefined : s))
+    if (remaining <= 0) return expire()
+    const timer = window.setTimeout(expire, remaining)
+    return () => clearTimeout(timer)
+  }, [projects, snapshot])
+  useLayoutEffect(() => {
+    scope.current = allowed ? api : undefined
+    set(undefined)
+    setHub(false)
+    if (!allowed) setReady(false)
     return () => {
+      scope.current = undefined
+    }
+  }, [api, allowed, view])
+  useLayoutEffect(() => {
+    if (!allowed) return
+    let timer: number
+    const cancel = () => {
       ++version.current
       pending.current = false
       clearTimeout(timer)
-      window.removeEventListener('online', poll)
-      document.removeEventListener('visibilitychange', poll)
+    }
+    const poll = () => {
+      clearTimeout(timer)
+      if (!auto) return
+      if (!pending.current && (!document.hidden || backgroundAlerts(view))) refresh()
+      timer = window.setTimeout(poll, document.hidden ? 45000 : 5500)
+    }
+    // Keep the detected hub capability during rechecks so an open hub stays mounted.
+    const suspend = () => {
+      cancel()
+      set(undefined)
+    }
+    const recheck = () => {
+      // When the user enabled system alerts, keep their previous revisions for
+      // the hidden comparison. Re-reading an existing approval isn't a new alert.
+      if (document.hidden && auto && backgroundAlerts(view)) cancel()
+      else suspend()
+      if (!auto && !document.hidden) refresh()
+      poll()
+    }
+    const cache = (event: PageTransitionEvent) => {
+      if (!event.persisted) return
+      if (event.type === 'pagehide') suspend()
+      else recheck()
+    }
+    if (!auto && !document.hidden) refresh()
+    poll()
+    window.addEventListener('online', recheck)
+    window.addEventListener('offline', suspend)
+    window.addEventListener('pagehide', cache)
+    window.addEventListener('pageshow', cache)
+    document.addEventListener('visibilitychange', recheck)
+    return () => {
+      cancel()
+      window.removeEventListener('online', recheck)
+      window.removeEventListener('offline', suspend)
+      window.removeEventListener('pagehide', cache)
+      window.removeEventListener('pageshow', cache)
+      document.removeEventListener('visibilitychange', recheck)
     }
   }, [refresh, allowed, auto, view])
   const first = preferredProject(projects)
@@ -163,6 +204,8 @@ export function CommandStrip() {
   const route = useContext(CommandContext)
   if (!route?.open || !route.board.projects.some((p) => p.id !== 'unassigned')) return null
   const { open, projects, board, local } = route
+  const pair = route.hub && homeControls(projects, board, () => open({ hubOnly: true }))
+  if (pair) return pair
   const active = preferredProject(projects)
   const pick =
     !local &&

@@ -44,6 +44,7 @@ import { ListTools, ListInfo, ListTitle, useHubList, moveWithinList } from './Hu
 import { HubStart } from './HubStart'
 import { ControlGuide } from './ControlGuide'
 import { useSwitchReceipt } from './SwitchReceipt'
+import { SwitchRights, accessStamp, sameSwitchAccess } from './SwitchRights'
 import { HubSync, hubDeadline, useHubEvents, type SyncPhase } from './HubSync'
 import { exactTurn } from './CommandLinks'
 import type { TurnTarget } from './controlState'
@@ -93,8 +94,8 @@ const sourceOf = (hub: Hub) => {
     hub.activeTask,
     hub.temporaryProject,
     hub.temporaryUntil,
-    temp?.until,
-    temp?.rights,
+    accessStamp(temp),
+    accessStamp(hub.projects.find((m) => m.project === hub.activeProject)),
   ])
 }
 const visible = () => !document.hidden && document.visibilityState === 'visible'
@@ -271,6 +272,7 @@ export function useHub({
             action.source === sourceOf(live) &&
             member &&
             member.ticket &&
+            sameSwitchAccess(live, member, action.member) &&
             (!live.serverTime || member.until > live.serverTime + performance.now() - sampled.current) &&
             member.ticket === action.member.ticket &&
             member.switchRef === action.member.switchRef &&
@@ -998,7 +1000,7 @@ export function ControlHub(props: Props) {
           active={active}
           temporaryProject={temporaryProject}
           sourceProject={byId.get(data.activeProject)}
-          latestTask={target ? exactTurn(board, review.task) : tasks.get(review.task.id)}
+          latestTask={exactTurn(board, review.task)}
         />
       )}
     </div>
@@ -1053,9 +1055,8 @@ export function Switch({
     latestTask.number === task.number &&
     latest?.switchRef === member.switchRef &&
     latest?.ticket === member.ticket &&
-    latest.mode === member.mode &&
-    latest.until === member.until &&
-    latest.rights?.includes('execute') &&
+    !!latest?.ticket &&
+    sameSwitchAccess(data, latest, member) &&
     latest.tasks.some((t) => t.task === task.id && t.state === turn.state && t.selectable)
   useEffect(() => {
     if (!valid) expire(true)
@@ -1094,62 +1095,69 @@ export function Switch({
         </p>
       ) : (
         <>
-          <div className="ct-route">
-            <ProjectMark project={project} />
-            <strong>
-              {project.name} · 第 {task.number} 轮
-            </strong>
-          </div>
-          <div className="pk-preview pk-selected">
-            <strong>{task.title}</strong>
-            <p className="ct-note">{task.step || task.brief?.focus || task.summary}</p>
-          </div>
-          {active && active.task.id !== task.id ? (
-            <p>
-              将从「{active.project.name}」的「{active.task.title}」切换到所选任务。
-              {active.turn.state === 'interrupted' ? '原任务会保持中断。' : '原任务不会暂停。'}
-              {active.project.id !== project.id &&
-                !leavingTemp &&
-                (temporary ? '原项目只结束本次桌面接管，长期信任保留。' : '原项目的本次手机控制将结束。')}
-            </p>
-          ) : data.activeProject && data.activeProject !== project.id ? (
-            <p>
-              {leavingTemp
-                ? '将切换到所选桌面任务。'
-                : temporary
-                  ? '「' + (sourceProject?.name || '原项目') + '」只结束本次桌面接管，长期信任保留。'
-                  : '切换后将结束「' + (sourceProject?.name || '原项目') + '」的本次手机控制。'}
-              原任务执行状态不变。
-            </p>
-          ) : data.activeTask && data.activeTask !== task.id ? (
-            <p>切换到所选任务时，原任务执行状态不变。</p>
-          ) : (
-            data.activeTask === task.id && <p>重新定位当前对话并核对原轮次。</p>
-          )}
-          {temporary && temporaryProject && (returning || temporary.project !== project.id) && (
-            <TemporaryNote
-              project={temporaryProject}
-              until={temporary.until}
-              now={
-                data.serverTime ? data.serverTime + Math.max(0, performance.now() - gate.sampled) : undefined
-              }
-              returning={returning}
-            />
-          )}
-          {paused && (
-            <div className="ct-alert">
-              <CircleAlert size={16} />
-              只定位原对话，不会恢复执行。核对完成后，需另外提交恢复指令才能开启新一轮。
+          <div className="xr-target">
+            <div className="ct-route">
+              <ProjectMark project={project} />
+              <strong>
+                {project.name} · 第 {task.number} 轮
+              </strong>
             </div>
-          )}
-          <div className="dt-lock">
-            <LockKeyhole size={17} />
-            <div>
-              <b>仅锁屏时自动定位</b>
-              <p>按需展开并切换窗口，不会解锁 Windows。解锁后窗口内容可能直接可见。</p>
+            <div className="pk-preview pk-selected">
+              <strong>{task.title}</strong>
+              <p className="ct-note">{task.step || task.brief?.focus || task.summary}</p>
             </div>
+            <SwitchRights hub={data} member={latest} />
           </div>
-          <p className="ct-note">操作沿用桌面权限，可能包含完全访问。不会自动发送指令或处理审批。</p>
+          <div className="xr-effects">
+            {active && active.task.id !== task.id ? (
+              <p>
+                将从「{active.project.name}」的「{active.task.title}」切换到所选任务。
+                {active.turn.state === 'interrupted' ? '原任务会保持中断。' : '原任务不会暂停。'}
+                {active.project.id !== project.id &&
+                  !leavingTemp &&
+                  (temporary ? '原项目只结束本次桌面接管，长期信任保留。' : '原项目的本次手机控制将结束。')}
+              </p>
+            ) : data.activeProject && data.activeProject !== project.id ? (
+              <p>
+                {leavingTemp
+                  ? '将切换到所选桌面任务。'
+                  : temporary
+                    ? '「' + (sourceProject?.name || '原项目') + '」只结束本次桌面接管，长期信任保留。'
+                    : '切换后将结束「' + (sourceProject?.name || '原项目') + '」的本次手机控制。'}
+                原任务执行状态不变。
+              </p>
+            ) : data.activeTask && data.activeTask !== task.id ? (
+              <p>切换到所选任务时，原任务执行状态不变。</p>
+            ) : (
+              data.activeTask === task.id && <p>重新定位当前对话并核对原轮次。</p>
+            )}
+            {temporary && temporaryProject && (returning || temporary.project !== project.id) && (
+              <TemporaryNote
+                project={temporaryProject}
+                until={temporary.until}
+                now={
+                  data.serverTime
+                    ? data.serverTime + Math.max(0, performance.now() - gate.sampled)
+                    : undefined
+                }
+                returning={returning}
+              />
+            )}
+            {paused && (
+              <div className="ct-alert">
+                <CircleAlert size={16} />
+                只定位原对话，不会恢复执行。核对完成后，需另外提交恢复指令才能开启新一轮。
+              </div>
+            )}
+            <div className="dt-lock">
+              <LockKeyhole size={17} />
+              <div>
+                <b>仅锁屏时自动定位</b>
+                <p>按需展开并切换窗口，不会解锁 Windows。解锁后窗口内容可能直接可见。</p>
+              </div>
+            </div>
+            <p className="ct-note">操作沿用桌面权限，可能包含完全访问。不会自动发送指令或处理审批。</p>
+          </div>
         </>
       )}
     </Sheet>

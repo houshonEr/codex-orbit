@@ -1008,10 +1008,22 @@ await fixture(async ({ pc, phone, call }) => {
   await check(mobile, 'autochoose180')
   assert.equal(returns.length, 0)
   await visibility(true)
-  await mobile
-    .locator('.dt-project')
-    .filter({ hasText: '星图工作室' })
-    .evaluate((el) => el.click())
+  // The summary is deliberately dropped when hidden. Its loss must not
+  // select the default project or run automatic return on foregrounding.
+  await mobile.getByText('重新核对项目', { exact: true }).waitFor({ state: 'attached' })
+  assert.equal(await mobile.locator('.dt-project,.dt-card').count(), 0)
+  assert.equal(returns.length, 0)
+  await visibility(false)
+  const chosenProject = mobile.locator('.dt-project').filter({ hasText: '星图工作室' })
+  await chosenProject.waitFor()
+  assert.equal(returns.length, 0)
+  // The user selected the project just as the tab went into the background.
+  await chosenProject.evaluate((el) => {
+    el.click()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
   await mobile.getByText(/正在核对电脑与项目权限/).waitFor({ state: 'attached' })
   assert.equal(returns.length, 0)
   await visibility(false)
@@ -3298,12 +3310,21 @@ await fixture(async ({ pc, phone, call }) => {
   await pc.locator('.hp-clear').click()
   await button(pc, '确认清空').click()
   assert.equal(await pc.locator('.hp-open').count(), 0)
-  // Recap already knows the synthetic turn ids. Pinning must not add a
-  // persistent record or modify any existing one.
+  // A board poll updates the recap timestamp independently of pinning.
+  // Compare every other field and catch new or removed storage entries.
   const pinRecords = () =>
     mobile.evaluate(() =>
-      [localStorage, sessionStorage].flatMap((storage) =>
-        Object.entries(storage).filter(([key, value]) => (key + value).includes('pin-sample-')),
+      [localStorage, sessionStorage].map((storage) =>
+        Object.entries(storage)
+          .filter(([key, value]) => (key + value).includes('pin-sample-'))
+          .map(([key, value]) => {
+            if (storage === localStorage && key.startsWith('orbit.recap.')) {
+              const recap = JSON.parse(value)
+              if (Number.isSafeInteger(recap.at) && recap.at > 0 && recap.at <= Date.now())
+                return [key, { ...recap, at: 0 }]
+            }
+            return [key, value]
+          }),
       ),
     )
   const prior = await pinRecords()
