@@ -263,7 +263,9 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
       history.replaceState(null, '', location.pathname)
   }, [isMobile])
   useEffect(() => {
-    const hashChange = () => {
+    const hashChange = (event: HashChangeEvent) => {
+      // A newer pushState may have already opened a different task or tab.
+      if (event.newURL !== location.href) return
       if (location.hash === '#maintenance' && !isMobile && feed.view && !feed.computer) {
         history.replaceState(null, '', location.pathname)
         if (!document.querySelector('dialog[open]')) setModal('maintenance')
@@ -755,7 +757,8 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
             <Empty title="任务控制暂不可用" text="请检查连接和当前账号，再重新进入。" />
           ) : !keyword && view === 'archive' && board.archive ? (
             <Archive
-              key={epoch}
+              key={[epoch, info.verification].join(':')}
+              access={offline ? undefined : info}
               board={board}
               actions={actions}
               now={now}

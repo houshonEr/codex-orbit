@@ -1,0 +1,351 @@
+.gallery .go-trigger,
+.go-top,
+.go-top h2,
+.go-return,
+.go-label,
+.go-relation,
+.go-project,
+.go-time,
+.go-scroll h4,
+.go-counts,
+.go-counts span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gallery .go-trigger {
+  min-height: 37px;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  background: #f4d6a70f;
+  border: 1px solid #f4d6a756;
+  border-radius: 9px;
+  color: var(--gold);
+  padding-inline: 11px;
+}
+.gallery .go-trigger:hover {
+  background: #f4d6a723;
+}
+.go-panel,
+.go-stale {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 20px 80px #0f1f1ed6;
+  overflow: hidden;
+}
+.go-panel {
+  --gutter: 21px;
+  width: min(436px, calc(100% - 32px));
+  margin: auto max(20px, env(safe-area-inset-right)) auto auto;
+}
+html[data-theme] dialog.go-panel::backdrop,
+.go-panel::backdrop {
+  background: linear-gradient(90deg, #0417112b, #04171173);
+  backdrop-filter: none;
+}
+html[data-theme] dialog.go-stale::backdrop,
+.go-stale::backdrop {
+  background: #101b19;
+  backdrop-filter: none;
+}
+.go-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  max-height: calc(100dvh - 94px);
+}
+.go-top {
+  justify-content: space-between;
+  padding: 13px var(--gutter);
+}
+.go-top h2 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.go-top h2 svg {
+  color: var(--teal);
+}
+.go-return {
+  font-size: 13px;
+  min-height: 40px;
+  color: var(--teal);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding-inline: 12px;
+  font-weight: 560;
+}
+.go-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-inline: var(--gutter);
+}
+.go-switch button {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 10px;
+  padding: 8px;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  min-width: 0;
+  text-align: left;
+}
+.go-switch button[aria-pressed='true'] {
+  background: var(--soft-green);
+  border-color: var(--teal);
+  box-shadow: inset 0 0 0 1px var(--teal);
+}
+.go-switch button:hover,
+.go-return:hover {
+  border-color: var(--teal);
+}
+.go-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+  grid-row: 1 / 3;
+  height: 100%;
+  background: #122724;
+  color: #d2ddd6;
+}
+.go-tile canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #122724;
+}
+.go-label {
+  font: 500 12.5px var(--mono);
+  color: var(--teal);
+  gap: 6px;
+}
+.go-label b {
+  background: var(--teal);
+  color: var(--card);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 13px;
+}
+.go-label svg {
+  margin-left: auto;
+}
+.go-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+  font-size: 12px;
+}
+.go-relation {
+  justify-content: center;
+  padding: 11px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.go-relation span + span::before {
+  content: '·';
+  margin-right: 8px;
+}
+.go-relation b {
+  font-weight: 600;
+  border-radius: 7px;
+  padding: 1px 7px;
+  background: var(--soft-green);
+  color: var(--teal);
+}
+.go-scroll {
+  border-top: 1px solid var(--line);
+  background: var(--card);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px var(--gutter) 21px;
+  overflow-wrap: anywhere;
+  outline-offset: -4px;
+}
+.go-scroll svg {
+  flex-shrink: 0;
+}
+.go-project {
+  font-size: 14px;
+  color: var(--teal);
+  font-weight: 620;
+}
+.go-project .status {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.go-scroll h3 {
+  font-size: 18px;
+  line-height: 1.5;
+  margin: 9px 0 5px;
+}
+.go-scroll h3 span {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--forest);
+  border-radius: 6px;
+  padding: 2px 6px;
+  background: var(--soft-green);
+  margin-right: 9px;
+  vertical-align: 2px;
+}
+.go-time,
+.go-version p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.go-scroll h4 {
+  color: var(--teal);
+  font-size: 14px;
+}
+.go-version {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  margin-block: 16px;
+  padding: 11px 14px;
+  display: grid;
+  gap: 4px;
+}
+.go-version h4 {
+  color: var(--ink);
+}
+.go-version p:first-of-type {
+  color: var(--forest);
+}
+.go-version small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.go-summary {
+  margin-top: 5px;
+  line-height: 1.7;
+  white-space: pre-line;
+}
+.go-counts {
+  margin-top: 16px;
+  padding-top: 13px;
+  border-top: 1px dashed var(--line);
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 5px 12px;
+}
+.go-counts > span:first-child {
+  color: var(--muted);
+  gap: 5px;
+}
+.go-lines {
+  margin-left: auto;
+}
+.go-lines span:first-child {
+  color: var(--green);
+}
+.go-lines span:last-child {
+  color: var(--orange);
+}
+.go-stale {
+  width: min(360px, calc(100% - 32px));
+  padding: 24px;
+}
+.go-stale div {
+  display: grid;
+  gap: 8px;
+}
+.go-stale strong {
+  font-size: 17px;
+}
+.go-stale button {
+  margin-top: 20px;
+}
+@media (max-width: 780px) {
+  .gallery .go-trigger {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 660px) {
+  .go-panel {
+    --gutter: 16px;
+    width: 100%;
+    margin: auto 0 0;
+    border-radius: 20px 20px 0 0;
+    border-width: 1px 0 0;
+  }
+  .go-layout {
+    max-height: calc(100dvh - max(78px, env(safe-area-inset-top)));
+  }
+  .go-scroll {
+    padding: 15px var(--gutter) calc(18px + env(safe-area-inset-bottom));
+  }
+  .go-top {
+    padding-block: 11px;
+  }
+  .go-top h2 {
+    font-size: 16px;
+  }
+  .go-switch {
+    gap: 8px;
+  }
+  .go-switch button {
+    grid-template-columns: minmax(46px, 43%) minmax(0, 1fr);
+    gap: 3px 8px;
+  }
+  .go-scroll h3 {
+    font-size: 16px;
+  }
+}
+@media (max-width: 370px) {
+  .gallery .go-trigger svg,
+  .gallery header:has(.go-trigger) .compare-btn svg {
+    display: none;
+  }
+  .go-panel {
+    --gutter: 12px;
+  }
+  .go-switch button {
+    padding: 7px;
+    gap: 3px 6px;
+  }
+  .go-label {
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .go-name {
+    font-size: 11.5px;
+  }
+  .go-counts {
+    gap: 4px 7px;
+  }
+}
+@media (max-height: 550px) {
+  .go-layout {
+    max-height: calc(100dvh - 18px);
+  }
+  .go-top {
+    padding-block: 6px;
+  }
+  .go-switch button {
+    padding-block: 4px;
+  }
+  .go-switch .go-name {
+    display: none;
+  }
+  .go-relation {
+    padding-block: 5px;
+  }
+  .go-scroll {
+    padding-top: 11px;
+  }
+}

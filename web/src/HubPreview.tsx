@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,7 +16,7 @@ import {
 import { date, when, roles, type Board, type Photo, type Task } from './model'
 import { Cover, ProjectMark } from './ui'
 import type { HubGate, Row } from './ControlHub'
-import { previousVersion, CompareLink, PreviewCompare } from './PreviewCompare'
+import { comparisonPairs, CompareLink, PreviewCompare } from './PreviewCompare'
 import { PreviewProgress } from './PreviewProgress'
 import { Sheet } from './ControlParts'
 import './HubPreview.css'
@@ -247,13 +247,18 @@ export function Preview({
     return () => window.clearTimeout(timer)
   }, [row, local, sampled, data?.serverTime])
   const ready = row && !expired && index >= 0
-  const images = ready ? pictures(row.task, board.archive) : []
+  const target = ready ? row.task : undefined
+  const images = useMemo(() => (target ? pictures(target, board.archive) : []), [target, board.archive])
   const imageIndex = Math.max(
     0,
     images.findIndex((p) => p.id === id),
   )
-  const pair = ready ? previousVersion(board, row.task, images[imageIndex]) : undefined
-  const comparing = !!comparison && comparison === pair?.key
+  const photo = images[imageIndex]
+  const pairs = useMemo(() => (target ? comparisonPairs(board, target, photo) : []), [target, board, photo])
+  // Keep the chosen archive records pinned even when another version arrives.
+  // A missing exact match closes the view; never substitute another baseline.
+  const pair = pairs.find((p) => (comparison ? p.key === comparison : p.previous))
+  const comparing = !!comparison && !!pair
   const checking = ready && review
   const nested = comparing || checking
   function remember(trigger: string) {
@@ -344,7 +349,16 @@ export function Preview({
       {checking ? (
         <PreviewProgress key={keyOf(row)} row={row} current={gate.current} unavailable={() => expire(true)} />
       ) : comparing && pair ? (
-        <PreviewCompare key={pair.key} pair={pair} unavailable={() => leave(true)} />
+        <PreviewCompare
+          key={pair.key}
+          pair={pair}
+          pairs={pairs}
+          choose={(key) => {
+            if (gate.current()) compare(key)
+            else leave(true)
+          }}
+          unavailable={() => leave(true)}
+        />
       ) : ready ? (
         <>
           <Page

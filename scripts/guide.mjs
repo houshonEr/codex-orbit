@@ -250,6 +250,24 @@ const images = new Set(
     'expirychange460',
     'expiryimpact460',
     'expirynight460',
+    'baselinelist470',
+    'baselineearly470',
+    'baselineland470',
+    'baselinedesk470',
+    'baselinewide470',
+    'baselinedark470',
+    'originphone480',
+    'originwide480',
+    'originproof480',
+    'originround480',
+    'originsame480',
+    'originexpired480',
+    'pairphone490',
+    'pairsave490',
+    'pairnight490',
+    'pairmissing490',
+    'pairrestored490',
+    'pairshelf490',
     'trustwide170',
     'trustsave170',
     'trustdesk170',
@@ -326,8 +344,30 @@ const components = {
     return el('img', { ...media.get(src), alt, decoding: 'async', loading: 'lazy' })
   },
 }
+// Preserve each column's meaning when a narrow screen stacks table cells.
+function mobileTableHeadings() {
+  const text = (node) => node.value ?? node.children?.map(text).join('') ?? ''
+  const elements = (node, name) => node?.children?.filter((child) => child.tagName === name) ?? []
+  return (root) => {
+    for (const table of elements(root, 'table')) {
+      const row = elements(elements(table, 'thead')[0], 'tr')[0]
+      const headings = elements(row, 'th').map((cell) => text(cell).trim())
+      if (headings[0] === '我在手机上想做什么') table.properties.className = ['guide-start']
+      for (const tr of elements(elements(table, 'tbody')[0], 'tr')) {
+        elements(tr, 'td').forEach((cell, index) => {
+          if (headings[index]) cell.properties['data-guide-label'] = headings[index]
+        })
+      }
+    }
+  }
+}
+
 const html = renderToStaticMarkup(
-  el(Markdown, { components, remarkPlugins: [gfm] }, read('docs/guide.md').toString('utf8')),
+  el(
+    Markdown,
+    { components, remarkPlugins: [gfm], rehypePlugins: [mobileTableHeadings] },
+    read('docs/guide.md').toString('utf8'),
+  ),
 )
 if (images.size) throw new Error('Missing guide images: ' + [...images].join(', '))
 for (const id of targets) if (!anchors.has(id)) throw new Error('Unknown guide link: ' + id)
@@ -369,9 +409,16 @@ footer{font-size:14px}
 @media(max-width:620px){body{font-size:15px}header,footer{padding:17px 4px}header span{font-size:11px}main{padding:20px 15px}th,td{font-size:14px;padding:6px}td:has(img){padding:2px}h2{font-size:21px;margin-top:24px;padding-top:19px}}
 @media screen and (max-width:620px){
   main>ul:first-of-type strong{display:block}
-  table:has(img) thead{display:none}
-  table:has(img),table:has(img) tbody,table:has(img) tr,table:has(img) td{display:block}
-  table:has(img) td{width:min(320px,100%);margin:10px auto;border-radius:8px}
+  :is(.guide-start,table:has(img)) thead{display:block;height:1px;overflow:hidden;clip-path:inset(50%)}
+  :is(.guide-start,table:has(img)),:is(.guide-start,table:has(img)) :is(tbody,tr,td){display:block}
+  .guide-start tbody tr{margin:12px 0;border:1px solid #ddd5c1;border-radius:12px;background:#fffcf3}
+  .guide-start td{border:0;padding:9px 13px;line-height:1.75}
+  .guide-start td:first-child{border-radius:11px 11px 0 0;font-weight:700;background:#edf0e3;color:#1b5146;font-size:16px}
+  .guide-start td+td{padding-bottom:8px}
+  .guide-start td+td+td{padding-top:0;padding-bottom:12px}
+  .guide-start td+td::before,table:has(img) td[data-guide-label]::before{display:block;content:attr(data-guide-label);color:#94502e;font-weight:650;font-size:13px;letter-spacing:.04em}
+  table:has(img) td{width:min(356px,100%);margin:12px auto;border-radius:10px;padding:5px}
+  table:has(img) td[data-guide-label]::before{padding:3px 5px 6px}
 }
 @media print{body,main{background:white}main{padding:0;border:none;box-shadow:none}header,footer{display:none}h2,h3{break-after:avoid}img,tr{break-inside:avoid}pre{white-space:pre-wrap}}
 body{background:linear-gradient(155deg,#f1eedf,#f5f3e9 32%,#ece5d3) fixed;background-color:#f1eedf}
@@ -410,6 +457,11 @@ h1{font-weight:740}
  h2:target{border-color:#a4dfca;color:#a4dfca}
  blockquote{background:#342d23;border-left-color:#dfae7c}
  a:focus-visible{outline-color:#efb486}
+}
+@media screen and (max-width:620px) and (prefers-color-scheme:dark){
+ .guide-start tbody tr{border-color:#43534a;background:#182d29}
+ .guide-start td:first-child{color:#c8ecd8;background:#243b35}
+ .guide-start td+td::before,table:has(img) td[data-guide-label]::before{color:#efb486}
 }
 @media print{.guide-links{display:none}.guide-layout{display:block;width:100%}body{background:white}main{width:100%}}
 `

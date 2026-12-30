@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useFeed } from './feed'
 import Gallery from './Gallery'
+import { SavedPairs, pairScope, stamp } from './SavedPairs'
 import { ReviewButton, useReviews } from './Collab'
 import {
   ArchiveTools,
@@ -41,6 +42,7 @@ import {
   when,
   type ArchiveItem,
   type Board,
+  type Info,
   type Task,
   type TaskActions,
 } from './model'
@@ -49,6 +51,7 @@ import './archive.css'
 
 interface Props {
   board: Board
+  access?: Info
   actions: TaskActions
   now: number
   local: boolean
@@ -57,7 +60,7 @@ interface Props {
   initialProject?: string
 }
 
-type Preview = { ids: string[]; start: number; peer?: number; run?: boolean; manual?: boolean }
+type Preview = { ids: string[]; start: number; peer?: number; run?: boolean; manual?: string[] }
 const origin = { auto: '自动归档', manual: '手动归档', baseline: '初始快照', watch: '目录监控' }
 const periods = { all: '全部时间', today: '今天', week: '近 7 天', month: '近 30 天', custom: '自选日期' }
 const defaults = { keyword: '', project: '', role: '', period: 'all', from: '', to: '', saved: false }
@@ -254,11 +257,16 @@ function Inspector({
   )
 }
 
-export function Archive({ board, actions, now, local, settings, initial, initialProject }: Props) {
+export function Archive({ board, access, actions, now, local, settings, initial, initialProject }: Props) {
   const archive = board.archive
+  const feed = useFeed()
+  const scope =
+    !feed.computer && !board.warning && !archive?.warning && board.view === feed.view
+      ? pairScope(feed.view, access)
+      : ''
   const reviews = useReviews()
   const [layout, setLayout] = useState<ArchiveLayout>(() => (initial ? 'grid' : archiveLayout()))
-  const [choices, setChoices] = useState<string[]>()
+  const [choices, setChoices] = useState<ArchiveItem[]>()
   const collecting = choices !== undefined
   const [filter, setFilter] = useState(() => ({ ...defaults, project: initial ? '' : initialProject || '' }))
   const [picked, pick] = useState(initial || '')
@@ -329,31 +337,77 @@ export function Archive({ board, actions, now, local, settings, initial, initial
     [layout, groups],
   )
   const visible = layout === 'turn' ? groups : groups.slice(0, limit)
-  const pair = choices?.map((id) => library.photos.get(id)).filter((p) => !!p)
+  const matched = choices?.flatMap((previous) => {
+    const current = library.photos.get(previous.id)
+    return current && stamp(current) === stamp(previous) ? [current] : []
+  })
+  const replaced = matched?.length !== choices?.length
+  const pair = replaced ? [] : matched
   const togglePair = (id: string) => {
-    const ids = pair?.map((p) => p.id) ?? []
-    setChoices(ids.includes(id) ? ids.filter((t) => t !== id) : [...ids.slice(0, 1), id])
+    const current = library.photos.get(id)
+    if (!current) return
+    const picks = pair ?? []
+    setChoices(picks.includes(current) ? picks.filter((t) => t !== current) : [...picks.slice(0, 1), current])
   }
   if (group && !visible.includes(group)) visible.unshift(group)
   const images = viewer?.ids.map((id) => library.photos.get(id)).filter((p) => !!p)
-  const missing = !!viewer && images?.length !== viewer.ids.length
+  const missing =
+    !!viewer &&
+    (images?.length !== viewer.ids.length ||
+      viewer.manual?.some((key, i) => !images?.[i] || stamp(images[i]) !== key))
   const change = (patch: Partial<typeof defaults>) => {
     setFilter((f) => ({ ...f, ...patch }))
     setLimit(24)
     pick('')
   }
-  const show = (id: string) => {
+  // Reload and Forward can land on a marker whose dialog no longer exists.
+  // A new archive layer needs the actual visible parent below it. History
+  // contains navigation flags only, never the pair or the selected image.
+  const pushLayer = (viewer: boolean) => {
+    const entry = viewer
+      ? { orbitArchiveViewer: true, orbitArchiveSheet: sheet }
+      : { orbitArchiveSheet: true }
+    const state = history.state
+    if (!sheet && (state?.orbitArchiveSheet || state?.orbitArchiveViewer)) {
+      history.replaceState(null, '')
+    } else if (sheet && state?.orbitArchiveViewer) {
+      // Forward from the live details sheet. Reuse its empty viewer slot.
+      history.replaceState(entry, '')
+      return
+    }
+    history.pushState(entry, '')
+  }
+  const show = (id: string, reuse = false) => {
     pick(id)
     if (mobileQuery.matches) {
-      if (!history.state?.orbitArchiveSheet) history.pushState({ orbitArchiveSheet: true }, '')
+      if (!sheet && !(reuse && history.state?.orbitArchiveSheet)) pushLayer(false)
       setSheet(true)
     }
   }
   const preview = (selection: Preview) => {
-    history.pushState({ orbitArchiveViewer: true, orbitArchiveSheet: sheet }, '')
+    pushLayer(true)
     setViewer(selection)
   }
-  const closeSheet = () => (history.state?.orbitArchiveSheet ? history.back() : setSheet(false))
+  const compare = (items: ArchiveItem[]) =>
+    preview({ ids: items.map((p) => p.id), start: 0, peer: 1, manual: items.map(stamp) })
+  const saved = (
+    <SavedPairs
+      key={scope}
+      scope={scope}
+      pair={library.photos.size ? pair : undefined}
+      photos={library.photos}
+      projects={projects}
+      tasks={tasks}
+      restore={(items) => {
+        setChoices(items)
+        compare(items)
+      }}
+    />
+  )
+  const closeSheet = () => {
+    if (history.state?.orbitArchiveSheet) history.back()
+    setSheet(false)
+  }
   const closeViewer = () => (history.state?.orbitArchiveViewer ? history.back() : setViewer(undefined))
   useEffect(() => {
     if (!initial || requested.current === initial || !library.photos.has(initial)) return
@@ -367,7 +421,7 @@ export function Archive({ board, actions, now, local, settings, initial, initial
       if (history.state?.orbitCompare)
         history.replaceState(mobileQuery.matches ? { orbitArchiveSheet: true } : null, '')
       focusCard.current?.scrollIntoView({ block: 'nearest' })
-      show(initial)
+      show(initial, true)
     }
     if (!history.state?.orbit) return locate()
     let frame = 0
@@ -435,6 +489,7 @@ export function Archive({ board, actions, now, local, settings, initial, initial
             {library.groups.size} 组图片 · {library.photos.size} 个版本
           </span>
         )}
+        {(!collecting || !library.photos.size) && saved}
         {local && (
           <button className="secondary archive-settings" onClick={settings}>
             <Settings2 size={15} />
@@ -597,12 +652,21 @@ export function Archive({ board, actions, now, local, settings, initial, initial
             )}
           </div>
           {pair && (
-            <ComparisonTray
-              pair={pair}
-              remove={togglePair}
-              close={() => setChoices(undefined)}
-              compare={() => preview({ ids: pair.map((p) => p.id), start: 0, peer: 1, manual: true })}
-            />
+            <div className="sp-dock">
+              <ComparisonTray
+                pair={pair}
+                remove={togglePair}
+                close={() => setChoices(undefined)}
+                compare={() => compare(pair)}
+              />
+              {replaced ? (
+                <span className="sp-disabled" role="status">
+                  快照已变化，请重新选择两张图片。
+                </span>
+              ) : (
+                saved
+              )}
+            </div>
           )}
           {group ? (
             <div className="archive-layout">
@@ -647,6 +711,7 @@ export function Archive({ board, actions, now, local, settings, initial, initial
       )}
       {viewer && images && !missing && (
         <Gallery
+          board={board}
           historyMode={!viewer.manual}
           sources={
             viewer.manual

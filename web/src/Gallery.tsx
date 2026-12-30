@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Columns2,
   Download,
+  FileSearch,
   GalleryHorizontalEnd,
   History,
   ImageOff,
@@ -19,7 +20,8 @@ import {
   Plus,
   SplitSquareHorizontal,
 } from 'lucide-react'
-import { type Photo, fullDate, pad, roles, when } from './model'
+import { type Board, type Photo, fullDate, pad, roles, when } from './model'
+import { CompareOrigin, OriginUnavailable, useOrigins, type Origin } from './CompareOrigin'
 import { Close, Modal } from './ui'
 import './gallery.css'
 
@@ -303,16 +305,8 @@ function Frame({
   )
 }
 
-export default function Gallery({
-  images,
-  start,
-  paired,
-  close,
-  historyMode = false,
-  run = false,
-  sources,
-  peer,
-}: {
+type GalleryProps = {
+  board?: Board
   images: Photo[]
   start: number
   paired: boolean
@@ -321,7 +315,25 @@ export default function Gallery({
   run?: boolean
   sources?: string[]
   peer?: number
-}) {
+}
+
+export default function Gallery(props: GalleryProps) {
+  const origins = useOrigins(props.board, props.images)
+  if (origins === null) return <OriginUnavailable close={props.close} />
+  return <Viewer {...props} origins={origins} />
+}
+
+function Viewer({
+  images,
+  start,
+  paired,
+  close,
+  historyMode = false,
+  run = false,
+  sources,
+  peer,
+  origins,
+}: GalleryProps & { origins?: Origin[] }) {
   const { imageUrl, url } = useFeed()
   const total = images.length
   const initial = images[start] ? start : 0
@@ -350,6 +362,8 @@ export default function Gallery({
       setNatural((old) => ({ ...old, [id]: { width, height } }))
   }
   const strip = useRef<HTMLDivElement>(null)
+  const originButton = useRef<HTMLButtonElement>(null)
+  const [checking, check] = useState<(HTMLImageElement | null | undefined)[]>()
   const stage = useRef<HTMLDivElement>(null)
   const pointer = useRef<{
     x: number
@@ -445,6 +459,7 @@ export default function Gallery({
   }
   useLayoutEffect(() => {
     const cb = (e: KeyboardEvent) => {
+      if (checking) return
       if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.preventDefault()
       if (e.key === 'ArrowRight') step(1)
@@ -563,7 +578,7 @@ export default function Gallery({
     setCompare(!compare)
   }
 
-  return (
+  const gallery = (
     <Modal className="gallery" label={historyMode ? '查看历史版本' : '查看任务图片'} close={close}>
       <div className="gallery-inside" tabIndex={-1}>
         <header>
@@ -575,6 +590,20 @@ export default function Gallery({
               </span>
             )}
           </span>
+          {compare && origins && (
+            <button
+              type="button"
+              ref={originButton}
+              className="go-trigger"
+              aria-haspopup="dialog"
+              onClick={() =>
+                check([index, other].map((i) => strip.current?.children[i]?.querySelector('img')))
+              }
+            >
+              <FileSearch size={16} aria-hidden="true" />
+              核对来源
+            </button>
+          )}
           {snap && (
             <a
               className="icon-btn gallery-download"
@@ -771,5 +800,21 @@ export default function Gallery({
         )}
       </div>
     </Modal>
+  )
+  return (
+    <>
+      {gallery}
+      {checking && compare && origins && (
+        <CompareOrigin
+          sides={[origins[index], origins[other]]}
+          initial={second ? 1 : 0}
+          thumbs={checking}
+          close={() => {
+            check(undefined)
+            requestAnimationFrame(() => originButton.current?.focus({ preventScroll: true }))
+          }}
+        />
+      )}
+    </>
   )
 }

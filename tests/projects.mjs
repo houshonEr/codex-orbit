@@ -113,6 +113,20 @@ async function desk(p, phone) {
   await p.locator('.desk-files details summary').first().click()
   await p.locator('.desk-files details[open] button').first().waitFor()
   await check(p, prefix + 'files')
+  await p.locator('.desk-files details[open] button').first().press('Enter')
+  const detail = p.getByRole('dialog', { name: '任务详情' })
+  const files = detail.locator('.detail-heading').filter({ hasText: '改动文件' })
+  await files.waitFor()
+  // WebKit may deliver the previous back navigation after the next pushState.
+  await p.evaluate(async () => {
+    const previous = new URL(location.href)
+    previous.hash = ''
+    window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: location.href, newURL: previous.href }))
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  })
+  assert.equal(await files.isVisible(), true)
+  await detail.getByRole('button', { name: '关闭任务详情' }).click()
+  await detail.waitFor({ state: 'detached' })
   await tab(p, 'milestones')
   if (!phone) {
     await p.locator('.milestone-add').click()
