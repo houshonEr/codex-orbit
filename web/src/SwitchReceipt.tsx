@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { CircleCheck, CircleHelp, Monitor, ScanLine, WifiOff } from 'lucide-react'
 import type { Hub, HubGate, Row } from './ControlHub'
@@ -16,6 +17,7 @@ function inspect(gate: HubGate, row: Row, hub: Hub, latest?: Task) {
     !member ||
     !member.rights.includes('execute') ||
     gate.visibleProject(project.id)?.name !== project.name ||
+    projectTitle(gate.visibleProject(project.id)) !== projectTitle(project) ||
     !latest ||
     latest.archived ||
     latest.id !== task.id ||
@@ -152,7 +154,7 @@ export function useSwitchReceipt(gate: HubGate, row: Row, hub: Hub, latest?: Tas
           <>
             <div className="sr-turn">
               <span>
-                {row.project.name} · 第 {row.task.number} 轮
+                {projectTitle(gate.visibleProject(row.project.id))} · 第 {row.task.number} 轮
               </span>
               <strong>{row.task.title}</strong>
             </div>

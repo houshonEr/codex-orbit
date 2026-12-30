@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -397,7 +398,7 @@ export function Readiness({
                   {removed && <option value="">选择其他项目</option>}
                   {members.map((m) => (
                     <option key={m.project} value={m.project}>
-                      {projects.get(m.project)?.name}
+                      {projectTitle(projects.get(m.project))}
                     </option>
                   ))}
                 </Choice>
@@ -498,7 +499,7 @@ export function Readiness({
                   )}
                   {temp && !checkingTemp && (
                     <p className="ct-note">
-                      「{projects.get(temp.project)?.name || '原项目'}」的临时控制保留至{' '}
+                      「{projectTitle(projects.get(temp.project)) || '原项目'}」的临时控制保留至{' '}
                       {fullDate(temp.until)}。切换不会延长授权。
                     </p>
                   )}

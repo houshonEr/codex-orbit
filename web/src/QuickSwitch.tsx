@@ -14,7 +14,7 @@ import {
 import { hubRows, Switch, useHub, type Row } from './ControlHub'
 import { exactTurn } from './CommandLinks'
 import { HubSync } from './HubSync'
-import { homeProjectLabels } from './HomeControls'
+import { homeProjectLabels } from './ProjectTitle'
 import { SwitchScope } from './SwitchScope'
 import { WatchBar, selectable as ready, useSwitchWatch } from './SwitchWatch'
 import { useHeldProgress } from './HeldProgress'

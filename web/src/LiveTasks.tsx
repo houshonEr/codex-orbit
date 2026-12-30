@@ -17,6 +17,7 @@ import { fullDate, pad, relative, when, type Project, type Task, type TaskAction
 import { active, type Gate, type NativeMessage } from './controlState'
 import { Sheet } from './ControlParts'
 import { LiveRoute, queueRisk } from './LiveTools'
+import { useOpenedProject, projectStamp, useProjectReview } from './ProjectTitle'
 import { DesktopConnect, DesktopPair, DetailTitle, MobileCodex, OfficialGuide } from './Desktop'
 import './Live.css'
 
@@ -80,7 +81,7 @@ export function LiveSheet({
   const [stage, step] = useState<'inspect' | 'write' | 'review' | 'desktop'>('inspect')
   const [text, edit] = useState('')
   const sharing = !!(task && status.live?.tasks[task.id])
-  const valid = task && linked === sharing && (status.local || gate.enabled)
+  const valid = useOpenedProject(project) && task && linked === sharing && (status.local || gate.enabled)
   const occupied = !!gate.desktop || status.jobs.some(active)
   const permitted = !gate.desktop && can('execute') && (status.local || status.live?.nativeAllowed)
   const writing = stage === 'write'
@@ -315,8 +316,10 @@ function Message({
   project: Project
 }) {
   const { status, busy, act, clear } = gate
-  const [confirm, ask] = useState(false)
-  const allowed = status.local || (status.live?.nativeAllowed && gate.can('execute') && row.mobile)
+  const [confirm, ask] = useState<string>()
+  const allowed =
+    useProjectReview(confirm, project) &&
+    (status.local || (status.live?.nativeAllowed && gate.can('execute') && row.mobile))
   const queued = row.state === 'queued' && row.checkable !== false
   const cancel = async () => {
     if (
@@ -325,11 +328,11 @@ function Message({
       queued &&
       (await act('native/cancel', { id: row.id, confirm: true }, '已请求撤回，请核对原生队列。'))
     )
-      ask(false)
+      ask(undefined)
   }
   const close = () => {
     clear()
-    ask(false)
+    ask(undefined)
   }
   return (
     <article className="lv-message" data-message={row.state}>
@@ -371,7 +374,7 @@ function Message({
               disabled={busy}
               onClick={() => {
                 clear()
-                ask(true)
+                ask(projectStamp(project))
               }}
             >
               <Undo2 size={14} />

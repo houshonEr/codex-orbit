@@ -92,6 +92,7 @@ import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 import { DialogueReply } from './DialogueReply'
 import { InboxNext } from './InboxNext'
+import { projectTitle, useOpenedProject, withProjectTitles } from './ProjectTitle'
 
 export type { ControlSeed } from './controlState'
 
@@ -107,12 +108,10 @@ type Props = {
 
 export default function Control(props: Props) {
   const { view } = useFeed()
-  if (props.local) return <ControlPage {...props} />
-  return (
-    <SteerDrafts key={view}>
-      <ControlPage {...props} />
-    </SteerDrafts>
-  )
+  const board = useMemo(() => withProjectTitles(props.board), [props.board])
+  const page = <ControlPage {...props} board={board} />
+  if (props.local) return page
+  return <SteerDrafts key={view}>{page}</SteerDrafts>
 }
 
 function ControlPage(props: Props) {
@@ -245,7 +244,7 @@ function ControlPage(props: Props) {
             return (
               <button key={p.id} className="secondary dt-project" onClick={() => open({ project: p.id })}>
                 <ProjectMark project={p} />
-                <b>{p.name}</b>
+                <b>{projectTitle(p)}</b>
                 <span>{status?.enabled ? '接管中' : status?.automatic ? '自动接管' : '已信任'}</span>
                 <ArrowUpRight size={15} />
               </button>
@@ -343,7 +342,7 @@ function InboxDetail({
   const [expired, expire] = useState(false)
   const project = board.projects.find((p) => p.id === item.project)
   const task = board.tasks.find((t) => t.id === item.task && t.project === item.project)
-  const valid = project && status && matchesInbox(item, status)
+  const valid = useOpenedProject(project) && project && status && matchesInbox(item, status)
   useEffect(() => {
     if (status && !valid) expire(true)
   }, [status, valid])
@@ -388,7 +387,7 @@ function InboxDetail({
             {project && (
               <span className="ct-route">
                 <ProjectMark project={project} />
-                <b>{project.name}</b>
+                <b>{projectTitle(project)}</b>
               </span>
             )}
             <span className="ct-note">
@@ -864,7 +863,7 @@ function Console({
       >
         {candidates.map((p) => (
           <option key={p.id} value={p.id}>
-            {p.name}
+            {projectTitle(p)}
             {(
               p.id === project.id
                 ? status.parked
@@ -1422,7 +1421,8 @@ function AccessSheet({
   const activeDevice = status.devices.find((d) => d.id === status.device)
   const other = !offer && status.other
   const allowed = !!available && selected.length > 0 && !busy && (!offer || !verify || deadline > gate.time)
-  if (stale)
+  const sameProject = useOpenedProject(project)
+  if (stale || !sameProject)
     return (
       <Sheet
         icon={ShieldCheck}
@@ -1519,7 +1519,7 @@ function AccessSheet({
     >
       <div className="ct-route">
         <ProjectMark project={project} />
-        <strong>{project.name}</strong>
+        <strong>{projectTitle(project)}</strong>
       </div>
       {enabled ? (
         <>
@@ -1668,18 +1668,20 @@ function DecisionSheet({
   const [text, edit] = useState(value || '')
   const [check, verify] = useState(false)
   const paused = kind === 'resume' || kind === 'pause'
-  const valid = paused
-    ? status.paused === (kind === 'resume')
-    : job &&
-      (review
-        ? question && question.id === request
-        : kind === 'cancel'
-          ? job.state === 'queued'
-          : kind === 'suspend'
-            ? !!job.point && ['running', 'waiting'].includes(job.state)
-            : kind === 'steer'
-              ? job.state === 'running'
-              : active(job) && job.state !== 'stopping')
+  const valid =
+    useOpenedProject(project) &&
+    (paused
+      ? status.paused === (kind === 'resume')
+      : job &&
+        (review
+          ? question && question.id === request
+          : kind === 'cancel'
+            ? job.state === 'queued'
+            : kind === 'suspend'
+              ? !!job.point && ['running', 'waiting'].includes(job.state)
+              : kind === 'steer'
+                ? job.state === 'running'
+                : active(job) && job.state !== 'stopping'))
   async function confirm() {
     if (!valid || busy) return
     if (kind === 'steer' && !check) {
@@ -1725,7 +1727,7 @@ function DecisionSheet({
     >
       <div className="ct-route">
         <ProjectMark project={project} />
-        <b>{project.name}</b>
+        <b>{projectTitle(project)}</b>
         {job && <span> · {job.mobile ? '手机' : '电脑'}发起</span>}
       </div>
       {job && <h3>{job.title}</h3>}

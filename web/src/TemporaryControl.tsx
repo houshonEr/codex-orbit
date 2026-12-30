@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { ArrowRight, Clock3, Layers3, ShieldCheck, ChevronDown, Timer } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Hub } from './ControlHub'
@@ -80,7 +81,8 @@ export function TemporaryBanner({
       <div className="kp-copy">
         <div className="kp-head">
           <b>
-            {state === 'current' || state === 'other' ? '临时控制' : '临时控制已保留'} · {project.name}
+            {state === 'current' || state === 'other' ? '临时控制' : '临时控制已保留'} ·{' '}
+            {projectTitle(project)}
           </b>
           <span>
             <Clock3 size={13} />
@@ -121,7 +123,7 @@ export function TemporaryNote({ project, until, returning, now }: { returning: b
       <ShieldCheck size={17} />
       <div>
         <b>
-          {returning ? '沿用原临时授权' : '保留原临时授权'} · {project.name}
+          {returning ? '沿用原临时授权' : '保留原临时授权'} · {projectTitle(project)}
         </b>
         <p>
           {fullDate(until)} 到期，权限和期限不变。

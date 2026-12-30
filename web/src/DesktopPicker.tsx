@@ -1,3 +1,4 @@
+import { projectTitle, projectStamp, useProjectReview } from './ProjectTitle'
 import { useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowRightLeft,
@@ -113,7 +114,7 @@ function Progress({
         </h2>
         {target && (
           <span className="ct-muted">
-            {project.name} · 第 {target.number} 轮
+            {projectTitle(project)} · 第 {target.number} 轮
           </span>
         )}
       </div>
@@ -140,9 +141,12 @@ export function DesktopPicker({ gate, project, board, globalSwitch }: Props) {
   const pick = status.pick
   const [expanded, expand] = useState<boolean>()
   const [query, filter] = useState('')
-  const [review, ask] = useState<{ pick: TaskPick; task: Task }>()
+  const [review, ask] = useState<{ pick: TaskPick; task: Task; selection: string }>()
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const fromProject = pick?.fromProject || (desktop ? project.id : '')
+  const origin = board.projects.find((p) => p.id === fromProject)
+  const sameProjects = useProjectReview(review?.selection, project, origin)
   if (!pick || (!canPick(gate) && !pick.phase && !review)) return null
   const active = picking(pick)
   const target = board.tasks.find((t) => t.project === project.id && t.id === pick.target)
@@ -154,15 +158,14 @@ export function DesktopPicker({ gate, project, board, globalSwitch }: Props) {
   const matches = choices.filter((t) =>
     normalized([t.title, activity(t), '第' + t.number + '轮'].join(' ')).includes(words),
   )
-  const fromProject = pick.fromProject || (desktop ? project.id : '')
   const fromTask = pick.fromTask || desktop?.task
-  const origin = board.projects.find((p) => p.id === fromProject)
   const current = board.tasks.find((t) => t.id === fromTask && t.project === fromProject)
   const across = !!fromProject && fromProject !== project.id
   const open =
     expanded ?? (!desktop || desktop.state === 'ended' || across || !!(fromTask && allowed.has(fromTask)))
   const valid =
     review &&
+    sameProjects &&
     !active &&
     canPick(gate) &&
     review.pick.ticket === pick.ticket &&
@@ -278,7 +281,7 @@ export function DesktopPicker({ gate, project, board, globalSwitch }: Props) {
                 <div className="pk-source">
                   <MonitorSmartphone size={16} />
                   <div>
-                    <span>当前接管{origin ? ' · ' + origin.name : ''}</span>
+                    <span>当前接管{origin ? ' · ' + projectTitle(origin) : ''}</span>
                     {current && <b>{current.title}</b>}
                   </div>
                 </div>
@@ -330,7 +333,7 @@ export function DesktopPicker({ gate, project, board, globalSwitch }: Props) {
                     }
                     onClick={() => {
                       clear()
-                      ask({ pick, task: t })
+                      ask({ pick, task: t, selection: projectStamp(project, origin) })
                     }}
                   >
                     <span className="pk-preview">
@@ -385,7 +388,14 @@ export function DesktopPicker({ gate, project, board, globalSwitch }: Props) {
                 <p>重新定位当前对话并核对原轮次。</p>
               ) : fromTask || across ? (
                 <p>
-                  将{across ? '从「' + (origin?.name || '原项目') + '」切换到「' + project.name + '」并' : ''}
+                  将
+                  {across
+                    ? '从「' +
+                      (projectTitle(origin) || '原项目') +
+                      '」切换到「' +
+                      projectTitle(project) +
+                      '」并'
+                    : ''}
                   接管所选任务。
                   {current ? '「' + current.title + '」' : '原任务'}不会被暂停。
                   {across && '原项目的本次手机控制将结束。'}

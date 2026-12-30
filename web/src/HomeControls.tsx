@@ -2,23 +2,10 @@ import { ChevronRight, Layers3, MonitorSmartphone, PanelsTopLeft } from 'lucide-
 import type { Summary } from './CommandLinks'
 import type { HomeList } from './controlState'
 import type { Board } from './model'
+import { homeProjectLabels } from './ProjectTitle'
 import './HomeControls.css'
 
 type Show = (list?: HomeList) => void
-
-// Display-only labels. The board order changes as projects receive updates.
-// Keep the same namesake number on both sides of a navigation.
-export function homeProjectLabels(board: Board) {
-  const groups = new Map<string, string[]>()
-  for (const p of board.projects) {
-    const key = p.name.normalize('NFKC').toLowerCase().trim()
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key)!.push(p.id)
-  }
-  const ranks = new Map<string, number>()
-  for (const ids of groups.values()) if (ids.length > 1) ids.sort().forEach((id, i) => ranks.set(id, i + 1))
-  return (id: string, name: string) => (ranks.has(id) ? '同名 ' + ranks.get(id) + ' · ' + name : name)
-}
 
 function ControlRow({ row, name, show }: { row: Summary; name: string; show: Show }) {
   const label = row.parked ? '临时控制已保留' : '桌面接管'

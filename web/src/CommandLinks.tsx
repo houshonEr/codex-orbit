@@ -16,6 +16,7 @@ import type { ControlSeed } from './Control'
 import type { InboxCount, TurnTarget } from './controlState'
 import { backgroundAlerts } from './Signals'
 import { homeControls } from './HomeControls'
+import { homeProjectLabels } from './ProjectTitle'
 import './command-links.css'
 
 export type Summary = {
@@ -249,7 +250,7 @@ export function CommandStrip() {
             {pick
               ? '选择已信任项目'
               : active
-                ? projectFor(board.projects, active.project).name
+                ? homeProjectLabels(board)(active.project, projectFor(board.projects, active.project).name)
                 : local
                   ? '本机 Codex'
                   : '电脑已连接'}

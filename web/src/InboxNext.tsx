@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useId, useState } from 'react'
 import { ArrowRight, CircleAlert, MessageCircleQuestion, ShieldCheck } from 'lucide-react'
 import { inboxRows, inboxSources, type InboxFilter } from './ControlInbox'
@@ -68,6 +69,7 @@ function identity({ item, task, project, title }: Candidate) {
     item.created,
     item.source === 'dialogue' && item.until,
     project.name,
+    projectTitle(project),
     task?.thread,
     task?.number,
     task?.started,
@@ -151,7 +153,7 @@ export function InboxNext({ filter, local, board, change }: Props) {
         <div className="in-summary" id={summary}>
           <span className="in-project">
             <ProjectMark project={project} />
-            <strong>{project.name}</strong>
+            <strong>{projectTitle(project)}</strong>
           </span>
           <h2>{title}</h2>
           <span className="ct-note">

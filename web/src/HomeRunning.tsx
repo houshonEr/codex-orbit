@@ -1,31 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, CircleHelp, Folder, Mail, SearchX, X } from 'lucide-react'
 import type { Project, Task } from './model'
+import { homeProjectLabels } from './ProjectTitle'
 import './HomeRunning.css'
 
 const batch = 6
 type Focus = 'all' | 'question' | 'unread'
-const normalize = (name: string) => name.normalize('NFKC').trim().toLocaleLowerCase()
 const titles = new Intl.Collator('zh-CN', { numeric: true })
 
 // Use ids, never display labels or position, for the actual selection. A
 // duplicate's number follows the project list, not the changing task order.
 function projectLabels(projects: Project[]) {
-  const groups = new Map<string, number>()
-  for (const p of projects) {
-    const key = normalize(p.name)
-    groups.set(key, (groups.get(key) ?? 0) + 1)
-  }
-  const ranks = new Map<string, number>()
+  const label = homeProjectLabels({ projects })
   return new Map(
     [...projects]
       .sort((a, b) => titles.compare(a.name, b.name) || a.id.localeCompare(b.id))
-      .map((p) => {
-        const key = normalize(p.name)
-        const rank = (ranks.get(key) ?? 0) + 1
-        ranks.set(key, rank)
-        return [p.id, groups.get(key)! > 1 ? '同名 ' + rank + ' · ' + p.name : p.name]
-      }),
+      .map((p) => [p.id, label(p.id, p.name)]),
   )
 }
 

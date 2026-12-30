@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type KeyboardEvent } from 'react'
 import { Pin, PinOff, ChevronDown, ArrowUpRight, X, Check, Filter, Radio, AlertCircle } from 'lucide-react'
 import type { HubGate, Row, Hub } from './ControlHub'
@@ -20,7 +21,8 @@ const same = (p: Key, t: Task) =>
 const allowed = (local: boolean, m: Hub['projects'][number]) =>
   local || ['temporary', 'active', 'trusted'].includes(m.mode)
 const matches = (row: Row, local: boolean) => allowed(local, row.member) && row.task.state === row.turn.state
-const caption = (row: Row) => row.project.name + ' · 第 ' + row.task.number + ' 轮 · ' + row.task.title
+const caption = (row: Row) =>
+  projectTitle(row.project) + ' · 第 ' + row.task.number + ' 轮 · ' + row.task.title
 const without = (s: Pins, keys: Key[]): Pins => (keys.length ? { ...s, keys } : emptyPins)
 
 export function rowAction(row: Row, local: boolean) {
@@ -239,7 +241,7 @@ export function PinShelf({ saved, rows, local, choose }: ShelfProps) {
                 >
                   <span className="hp-project">
                     <ProjectMark project={project} />
-                    <span>{project.name}</span>
+                    <span>{projectTitle(project)}</span>
                     <small>第 {task.number} 轮</small>
                   </span>
                   <b>{task.title}</b>

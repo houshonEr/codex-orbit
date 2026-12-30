@@ -10,9 +10,10 @@ import { launchBrowser } from './engine.mjs'
 export const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 export async function fixture(run, scenario = 'archive') {
   const python = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
+  const name = ['control', 'journey'].includes(scenario) ? scenario : 'archive'
   const app = spawn(
     process.env.PYTHON || (existsSync(python) ? python : 'python'),
-    ['-u', '-m', scenario === 'control' ? 'tests.control_fixture' : 'tests.archive_fixture'],
+    ['-u', '-m', 'tests.' + name + '_fixture'],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] },
   )
   const lines = createInterface({ input: app.stdout })[Symbol.asyncIterator]()

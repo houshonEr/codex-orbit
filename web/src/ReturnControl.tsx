@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { CornerUpLeft } from 'lucide-react'
 import { CommandContext, exactTurn } from './CommandLinks'
@@ -204,7 +205,7 @@ export function ReturnControl({
         <button type="button" onClick={back} disabled={blocked || phase === 'checking'}>
           <CornerUpLeft size={16} aria-hidden="true" />
           <span>
-            返回接管页 · <bdi>{project.name}</bdi>
+            返回接管页 · <bdi>{projectTitle(project)}</bdi>
           </span>
         </button>
       )}

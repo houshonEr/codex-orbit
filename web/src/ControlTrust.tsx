@@ -1,3 +1,4 @@
+import { projectTitle, projectStamp, useProjectReview } from './ProjectTitle'
 import { useState } from 'react'
 import {
   ArrowLeft,
@@ -51,6 +52,7 @@ type Review = {
   before: TrustRule[]
   device: string
   names: string[]
+  selection: string
   estimate: number
 }
 type ProjectIndex = Map<string, Project>
@@ -148,7 +150,7 @@ function TrustSummary({ rules, now }: { rules: ReturnType<typeof phoneTrustRows>
         </div>
         {first && (
           <p>
-            「<bdi>{first.name}</bdi>」{left(first.until, now)}
+            「<bdi>{first.title}</bdi>」{left(first.until, now)}
             ，请在电脑「全项目任务台」中管理信任。
           </p>
         )}
@@ -272,8 +274,14 @@ export function TrustManager({
   const rules = data.management!.rules
   const now = current(data)
   const devices = Array.from(new Set(rules.map((r) => r.device)))
-  const name = (r: TrustRule) =>
+  const rawName = (r: TrustRule) =>
     projects.get(r.project)?.name ?? '不可用项目 ' + (rules.findIndex((x) => x.project === r.project) + 1)
+  const name = (r: TrustRule) => projectTitle(projects.get(r.project)) || rawName(r)
+  const identity = (items: TrustRule[]) => projectStamp(...items.map((r) => projects.get(r.project)))
+  const sameProjects = useProjectReview(
+    review?.selection,
+    ...(review?.before.map((r) => projects.get(r.project)) ?? []),
+  )
   const match = (r: TrustRule, period: keyof typeof periods) =>
     period === 'all' ||
     (period === 'soon'
@@ -286,7 +294,7 @@ export function TrustManager({
       (r) =>
         (!device || r.device === device) &&
         [
-          name(r),
+          rawName(r),
           deviceLabel(data, r.device),
           rightsLabel(r.rights),
           ...r.rights.map((right) => desktopRights[right]),
@@ -317,6 +325,7 @@ export function TrustManager({
   const valid = fresh && !busy && !changed && canManage(data, next)
   const validReview =
     review &&
+    sameProjects &&
     review.epoch === gate.epoch &&
     valid &&
     canManage(data, review.request) &&
@@ -345,6 +354,7 @@ export function TrustManager({
       request: next,
       before: scope,
       names: scope.map(name),
+      selection: identity(scope),
       device: deviceLabel(data, owner),
       estimate: now + days * day,
     })

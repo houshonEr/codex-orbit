@@ -1,3 +1,3 @@
 """Orbit. A private, visual workspace and task controller for Codex on this machine."""
 
-VERSION = "4.7.0"
+VERSION = "5.0.0"

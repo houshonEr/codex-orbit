@@ -24,6 +24,7 @@ import {
 } from './controlState'
 import { ProjectMark, Spinner } from './ui'
 import { OrbitPlate } from './ControlParts'
+import { projectTitle } from './ProjectTitle'
 import './ControlReceipts.css'
 
 type Control = ReturnType<typeof useControl>
@@ -120,7 +121,7 @@ export function Recheck({
       <div className="rc-subject">
         <ProjectMark project={project} />
         <strong>
-          {project.name} · {receiptActions[op]}
+          {projectTitle(project)} · {receiptActions[op]}
         </strong>
         <code>#{number(id)}</code>
       </div>
@@ -205,7 +206,7 @@ export function ReceiptDesk({ gate, project, board }: Desk) {
           <h1>操作回执</h1>
           <span className="ct-line ct-note">
             <ProjectMark project={project} />
-            {project.name}
+            {projectTitle(project)}
           </span>
         </div>
         <OrbitPlate />

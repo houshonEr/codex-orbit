@@ -1,3 +1,4 @@
+import { projectTitle, projectStamp, useProjectReview } from './ProjectTitle'
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import {
   ArrowRight,
@@ -200,7 +201,10 @@ export function ControlForm({
   const [loading, load] = useState(false)
   const [issue, warn] = useState('')
   const [showGallery, setGallery] = useState(false)
-  const [ticket, confirm] = useState<Preview & { queue: boolean; thread: string; task: string }>()
+  const [ticket, confirm] = useState<
+    Preview & { queue: boolean; thread: string; task: string; selection: string }
+  >()
+  const sameProject = useProjectReview(ticket?.selection, project)
   const candidate = origin && entries.find((e) => e.task.thread === origin.thread)
   const stale =
     !!origin &&
@@ -271,7 +275,8 @@ export function ControlForm({
       effort,
       queue,
     })
-    if (data) confirm({ ...data, queue, task, thread: selected?.thread ?? '' })
+    if (data)
+      confirm({ ...data, queue, task, selection: projectStamp(project), thread: selected?.thread ?? '' })
   }
   if (ticket) {
     const expired = time >= ticket.until
@@ -280,15 +285,17 @@ export function ControlForm({
       !!imageError ||
       ticket.thread !== (selected?.thread ?? '') ||
       ticket.task !== (selected?.id ?? '')
-    const problem = expired
-      ? '预览已过期，请返回重新预览。'
-      : ticket.task && invalid
-        ? '原对话的最新轮次已变化，请返回修改并重新选择。'
-        : changed
-          ? '原对话或图片已变化，请返回重新核对。'
-          : !ticket.queue && occupied
-            ? '项目已忙碌或暂停，请返回后加入队列。'
-            : ''
+    const problem = !sameProject
+      ? '项目名称或同名编号已变化，请返回修改并重新预览。'
+      : expired
+        ? '预览已过期，请返回重新预览。'
+        : ticket.task && invalid
+          ? '原对话的最新轮次已变化，请返回修改并重新选择。'
+          : changed
+            ? '原对话或图片已变化，请返回重新核对。'
+            : !ticket.queue && occupied
+              ? '项目已忙碌或暂停，请返回后加入队列。'
+              : ''
     return (
       <Sheet
         key="confirm"
@@ -333,7 +340,7 @@ export function ControlForm({
       >
         <div className="ct-line ct-route">
           <ProjectMark project={project} />
-          <b>{project.name}</b>
+          <b>{projectTitle(project)}</b>
           <ArrowRight size={14} />
           {modes[mode]}
           {ticket.queue ? ' · 按队列执行' : ''}
@@ -415,7 +422,7 @@ export function ControlForm({
           .filter((p) => p.id !== 'unassigned')
           .map((p) => (
             <option value={p.id} key={p.id}>
-              {p.name}
+              {projectTitle(p)}
             </option>
           ))}
       </Choice>

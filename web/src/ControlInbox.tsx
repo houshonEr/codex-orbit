@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 import {
   ArrowLeft,
@@ -245,7 +246,7 @@ export function InboxList({
                 .filter((p) => p.id === filter.project || valid.some((r) => p.id === r.project.id))
                 .map((p) => (
                   <option key={p.id} value={p.id}>
-                    {homeNames?.(p.id, p.name) ?? p.name}
+                    {projectTitle(p)}
                   </option>
                 ))}
             </Choice>
@@ -266,7 +267,7 @@ export function InboxList({
                   <div className="ct-between">
                     <span className="hb-project">
                       <ProjectMark project={project} />
-                      {homeNames?.(project.id, project.name) ?? project.name}
+                      {projectTitle(project)}
                     </span>
                     {item.source === 'dialogue' ? (
                       <Deadline deadline={item.deadline} />

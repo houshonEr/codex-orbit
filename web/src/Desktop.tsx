@@ -1,3 +1,4 @@
+import { projectTitle, useOpenedProject, projectStamp, useProjectReview } from './ProjectTitle'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import {
   Activity,
@@ -112,7 +113,13 @@ export function DesktopPermission({ gate, project }: Pick<Props, 'gate' | 'proje
 
 function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> & { lock: boolean }) {
   const { status, enabled, busy, clear, act } = gate
-  const [intent, setIntent] = useState<{ device: string; until: number; allowed: boolean }>()
+  const [intent, setIntent] = useState<{
+    device: string
+    until: number
+    allowed: boolean
+    selection: string
+  }>()
+  const sameProject = useProjectReview(intent?.selection, project)
   if (!status.local || !status.desktop || !enabled) return null
   const { selectable, mobile, lockAccess } = status.desktop
   const allowed = lock ? lockAccess : selectable
@@ -123,13 +130,18 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
     setIntent(undefined)
   }
   const valid =
-    intent && peer && intent.device === device && intent.until === until && intent.allowed !== allowed
+    sameProject &&
+    intent &&
+    peer &&
+    intent.device === device &&
+    intent.until === until &&
+    intent.allowed !== allowed
   async function confirm() {
     if (!intent || !valid || busy) return
     if (
       await act(
         lock ? 'desktop/locked' : 'desktop/allow',
-        { ...intent, confirm: true },
+        { device: intent.device, until: intent.until, allowed: intent.allowed, confirm: true },
         lock
           ? intent.allowed
             ? '已允许本设备限时接管锁屏中的桌面对话。'
@@ -156,7 +168,7 @@ function DesktopOption({ gate, project, lock }: Pick<Props, 'gate' | 'project'> 
           disabled={busy}
           onClick={() => {
             clear()
-            setIntent({ device, until, allowed: !allowed })
+            setIntent({ device, until, allowed: !allowed, selection: projectStamp(project) })
           }}
         >
           {title}
@@ -352,6 +364,7 @@ export function DesktopConnect({ gate, project, candidates, close }: Setup & { c
   const task = candidates.find((t) => t.id === id)
   const device = status.devices.find((d) => d.id === grant.device)
   const valid =
+    useOpenedProject(project) &&
     enabled &&
     !status.parked &&
     status.desktop?.supported &&
@@ -595,6 +608,7 @@ export function DesktopReview({
   const { draft, binding } = useSteerDraft(gate, steering ? task : undefined)
   const [original, invalidate] = useState(binding)
   const valid =
+    useOpenedProject(project) &&
     permits(gate, action, snapshot) &&
     (action === 'disconnect' || task?.id === snapshot.task) &&
     (!steering || original === binding)
@@ -1034,7 +1048,7 @@ export function DesktopCard(props: Props) {
             <div className="ct-between fc-identity">
               <h2>
                 <ProjectMark project={project} />
-                {project.name}
+                {projectTitle(project)}
               </h2>
               <span className="ct-stage" role="status">
                 <i />

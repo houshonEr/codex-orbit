@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -141,7 +142,7 @@ function Page({ row, children, progress }: { row: Row; children: ReactNode; prog
       <div className="pv-line">
         <div className="pv-name">
           <ProjectMark project={project} />
-          {project.name}
+          {projectTitle(project)}
         </div>
         <span className="pv-round">第 {task.number} 轮</span>
       </div>
@@ -388,7 +389,7 @@ export function Preview({
         <PreviewZoom
           key={shot.key}
           target={shot}
-          project={row.project.name}
+          project={projectTitle(row.project)}
           turn={row.task.number}
           current={gate.current}
           unavailable={(expired) => (expired ? expire(true) : leave('photo'))}

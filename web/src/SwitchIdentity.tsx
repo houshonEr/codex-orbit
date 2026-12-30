@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { Eye } from 'lucide-react'
 import { useCommands } from './CommandLinks'
 import type { Hub, Row } from './ControlHub'
@@ -140,8 +141,8 @@ export function useSwitchIdentity(
   }
   const identity = (
     <section className="si-check" aria-label="接管对象核对">
-      {active && line(active.task, active.project.name, false)}
-      {line(target, row.project.name, true)}
+      {active && line(active.task, safe(active.project.name, '') && projectTitle(active.project), false)}
+      {line(target, safe(row.project.name, '') && projectTitle(row.project), true)}
       <p>
         <Eye size={15} aria-hidden />
         {uncertain

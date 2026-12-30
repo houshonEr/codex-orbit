@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useState, useEffect } from 'react'
 import { ShieldCheck, ArrowRight, Clock3 } from 'lucide-react'
 import { fullDate, type Project } from './model'
@@ -18,6 +19,7 @@ export function useAccessContext(gate: Gate, focus?: Project) {
     project: status.project,
     offer: current && current.project === focus?.id ? current : undefined,
     focusName: focus?.name,
+    focusTitle: projectTitle(focus),
     peer: current && status.devices.find((d) => d.id === current.device),
   }))
   const [stale, invalidate] = useState(false)
@@ -43,6 +45,7 @@ export function useAccessContext(gate: Gate, focus?: Project) {
     current.expires === offer.expires &&
     focus?.id === offer.project &&
     focus.name === origin.focusName &&
+    projectTitle(focus) === origin.focusTitle &&
     status.devices.some((d) => d.id === peer.id && d.name === peer.name && d.os === peer.os)
   const changed =
     origin.other !== status.other ||
@@ -78,7 +81,7 @@ export function Alongside({
       </h3>
       <span className="ag-origin">
         <ProjectMark project={focus} />
-        <strong>{focus.name}</strong>
+        <strong>{projectTitle(focus)}</strong>
       </span>
       <span className="ag-deadline">
         <Clock3 size={14} />
@@ -87,7 +90,7 @@ export function Alongside({
       <p>同一台手机可在本项目另开临时控制，原项目的任务和桌面连接保持不变。</p>
       {until && (
         <p className="ag-until">
-          {target.name} · 临时授权至 {fullDate(until)}
+          {projectTitle(target)} · 临时授权至 {fullDate(until)}
         </p>
       )}
       {grant && (

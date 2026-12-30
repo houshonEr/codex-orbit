@@ -1,3 +1,4 @@
+import { projectTitle, useOpenedProject } from './ProjectTitle'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -96,6 +97,7 @@ export function DialogueReply({
   const original = useRef<Proof | undefined>(undefined)
   const submitted = useRef('')
   const project = board.projects.find((p) => p.id === item.project)
+  const sameProject = useOpenedProject(project)
   const task = board.tasks.find((t) => t.id === item.task && t.project === item.project)
   const deadline = proof?.deadline ?? item.deadline
   const close = useCallback(
@@ -209,6 +211,7 @@ export function DialogueReply({
     const known = original.current
     if (
       !review ||
+      !sameProject ||
       !known ||
       !fresh.current ||
       document.hidden ||
@@ -293,7 +296,7 @@ export function DialogueReply({
           {project && (
             <b className="ct-route">
               <ProjectMark project={project} />
-              {project.name}
+              {projectTitle(project)}
             </b>
           )}
           <span className="ct-line ct-note">
@@ -312,6 +315,10 @@ export function DialogueReply({
         )}
         {state === 'loading' || busy ? (
           <Spinner label={busy ? '正在提交回复' : '正在核对文字对话权限'} />
+        ) : !sameProject && state === 'ready' ? (
+          <p className="ct-alert" role="alert">
+            项目名称或同名编号已变化，请返回待办重新核对。
+          </p>
         ) : !project || state === 'expired' || state === 'stale' ? (
           <div className="ct-stack ib-stale dl-stale" role="alert">
             <CircleAlert size={24} />
@@ -420,7 +427,7 @@ export function DialogueReply({
                   <div className="ct-between">
                     <b className="ct-route">
                       <ProjectMark project={project} />
-                      {project.name}
+                      {projectTitle(project)}
                     </b>
                     <Deadline deadline={deadline} />
                   </div>

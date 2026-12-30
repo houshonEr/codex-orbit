@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
@@ -107,7 +108,7 @@ export function HubWork({ gate, groups, scope, tasks, back, control, inbox, home
   const paused = shown.filter(({ work }) => work.paused).length
   const queued = shown.reduce((acc, { work }) => acc + work.queue.length, 0)
   const scoped = selected && (homeNames || groups.length > 1 || !shown.length)
-  const name = (p: Project) => homeNames?.(p.id, p.name) ?? p.name
+  const name = (p: Project) => projectTitle(p)
   const range = scoped ? (shown[0] ? name(shown[0].project) : '原项目已不可用') : '全部项目'
   return (
     <div className="content subpage ct-page hb-page wq-page" data-home-list={!!homeNames}>

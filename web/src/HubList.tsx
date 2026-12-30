@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useState, type KeyboardEvent } from 'react'
 import { ArrowDownWideNarrow, Eye, LayoutGrid, List, Radio } from 'lucide-react'
 import { Choice } from './ControlParts'
@@ -100,9 +101,9 @@ export function ListInfo({ row, now }: { row: Row; now?: number }) {
   const dated = age(task, now) !== undefined
   return (
     <>
-      <div className="hl-project" title={project.name}>
+      <div className="hl-project" title={projectTitle(project)}>
         <ProjectMark project={project} size={15} />
-        <b>{project.name}</b>
+        <b>{projectTitle(project)}</b>
       </div>
       <div className="hl-time" title={dated ? fullDate(task.updated) : undefined}>
         <span>第 {task.number} 轮</span>

@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useState } from 'react'
 import {
   Check,
@@ -27,7 +28,7 @@ export function LiveRoute({ project }: { project: Project }) {
   return (
     <div className="ct-route">
       <ProjectMark project={project} />
-      <b>{project.name}</b>
+      <b>{projectTitle(project)}</b>
     </div>
   )
 }

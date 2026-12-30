@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { CalendarClock, Layers3, Monitor, Search, ShieldCheck, X } from 'lucide-react'
 import type { Hub } from './ControlHub'
@@ -48,6 +49,7 @@ export function phoneTrustRows(hub: Hub, projects: Map<string, Project>) {
         {
           id: m.project,
           name: hidden ? '项目名称已隐藏' : name,
+          title: hidden ? '项目名称已隐藏' : projectTitle(project).trim(),
           until: m.trustedUntil,
           rights: [...m.trustedRights].sort(),
           session:
@@ -81,7 +83,7 @@ function Entry({ rule }: { rule: Rule }) {
       <div className="pt-name">
         <ShieldCheck size={17} aria-hidden />
         <strong>
-          <bdi>{rule.name}</bdi>
+          <bdi>{rule.title}</bdi>
         </strong>
         <span className="tm-when" data-soon={rule.soon}>
           {rule.remaining}

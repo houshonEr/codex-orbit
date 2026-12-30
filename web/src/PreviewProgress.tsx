@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
   Check,
@@ -160,7 +161,7 @@ export function PreviewProgress(props: Props) {
       <div className="pv-line">
         <div className="pv-name">
           <ProjectMark project={project} />
-          {project.name}
+          {projectTitle(project)}
         </div>
         <span>
           第 {task.number} 轮 · {task.state === 'running' ? '进行中' : '已中断'}

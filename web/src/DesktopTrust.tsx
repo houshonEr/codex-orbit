@@ -12,6 +12,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { fullDate, type Project, type Task } from './model'
+import { projectStamp, useProjectReview } from './ProjectTitle'
 import { desktopRights, type Gate, type AutoAccess } from './controlState'
 import { Sheet } from './ControlParts'
 import { LiveRoute } from './LiveTools'
@@ -85,7 +86,9 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
   const { status, busy, enabled, clear, act, read, error, notice } = gate
   const { local, desktop } = status
   const [days, duration] = useState(30)
-  const [review, confirm] = useState<{ stamp: string; mode: keyof typeof choices }>()
+  const [review, confirm] = useState<{ stamp: string; mode: keyof typeof choices; selection: string }>()
+  const selection = projectStamp(project)
+  const sameProject = useProjectReview(review?.selection, project)
   const trust = trustedPhone(gate)
   const peer = status.devices.find((d) => d.id === (trust?.device || status.device))
   const save =
@@ -111,7 +114,8 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
   const mode = review?.mode ?? primary
   const automatic = status.auto?.enabled
   const change = mode === 'allow' || mode === 'deny'
-  const blocked = waiting && !!(status.enabled || status.other || other || status.temporaryProject)
+  const blocked =
+    !sameProject || (waiting && !!(status.enabled || status.other || other || status.temporaryProject))
   const [title, label, hint] = choices[mode]
   const access = trust?.rights ?? status.rights
   const stamp = JSON.stringify([
@@ -202,7 +206,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
           disabled={busy}
           onClick={() => {
             clear()
-            confirm({ stamp, mode: automatic ? 'deny' : 'allow' })
+            confirm({ stamp, selection, mode: automatic ? 'deny' : 'allow' })
           }}
         >
           <Radio size={16} />
@@ -245,7 +249,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
           disabled={busy}
           onClick={() => {
             clear()
-            confirm({ stamp, mode: 'end' })
+            confirm({ stamp, selection, mode: 'end' })
           }}
         >
           结束本次接管
@@ -265,7 +269,7 @@ export function DesktopTrust({ gate, project, other, choose }: Props) {
           disabled={busy}
           onClick={() => {
             clear()
-            confirm({ stamp, mode: primary })
+            confirm({ stamp, selection, mode: primary })
           }}
         >
           {waiting && <LockKeyhole size={16} />}

@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -123,7 +124,7 @@ export function ReadinessMatrix({ checks, local, pick, selected }: Props) {
                     <ProjectMark project={project} size={19} />
                   </i>
                   <span>
-                    <b>{project.name}</b>
+                    <b>{projectTitle(project)}</b>
                     <small>
                       {member.mode === 'temporary'
                         ? '临时授权'

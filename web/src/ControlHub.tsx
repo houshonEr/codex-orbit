@@ -45,7 +45,7 @@ import { useSwitchIdentity } from './SwitchIdentity'
 import { HubSync, hubDeadline, useHubEvents, type SyncPhase } from './HubSync'
 import { exactTurn } from './CommandLinks'
 import type { HomeList, TurnTarget } from './controlState'
-import { homeProjectLabels } from './HomeControls'
+import { homeProjectLabels, projectStamp, projectTitle } from './ProjectTitle'
 import { turnHint, turnSearch } from './turnSearch'
 
 type Turn = {
@@ -796,7 +796,7 @@ export function ControlHub(props: Props) {
             >
               <Radio size={18} />
               <span>
-                <small>当前接管 · {active.project.name}</small>
+                <small>当前接管 · {projectTitle(active.project)}</small>
                 <b>{active.task.title}</b>
               </span>
               <span>查看控制</span>
@@ -845,7 +845,7 @@ export function ControlHub(props: Props) {
                   )}
                   {members.map((m) => (
                     <option key={m.project} value={m.project}>
-                      {byId.get(m.project)?.name}
+                      {projectTitle(byId.get(m.project))}
                     </option>
                   ))}
                 </Choice>
@@ -907,7 +907,7 @@ export function ControlHub(props: Props) {
                         <div className="ct-between">
                           <span className="hb-project">
                             <ProjectMark project={project} />
-                            {project.name}
+                            {projectTitle(project)}
                           </span>
                           <span className="hb-state">
                             {turn.approval ? '待审批' : interrupted ? '已中断' : '进行中'}
@@ -920,7 +920,12 @@ export function ControlHub(props: Props) {
                           {...location.trigger(row)}
                           type="button"
                           aria-label={
-                            '任务速览 · ' + project.name + ' · 第 ' + task.number + ' 轮 · ' + task.title
+                            '任务速览 · ' +
+                            projectTitle(project) +
+                            ' · 第 ' +
+                            task.number +
+                            ' 轮 · ' +
+                            task.title
                           }
                           disabled={
                             busy ||
@@ -965,7 +970,12 @@ export function ControlHub(props: Props) {
                         <button
                           className={'hb-entry ' + (action ? 'primary' : 'secondary')}
                           disabled={busy || !fresh}
-                          aria-label={label + ' · ' + task.title}
+                          aria-label={
+                            label +
+                            ' · ' +
+                            (projectTitle(project) !== project.name ? projectTitle(project) + ' · ' : '') +
+                            task.title
+                          }
                           onClick={() => chooseRow(row)}
                         >
                           {label}
@@ -1018,7 +1028,7 @@ export function ControlHub(props: Props) {
               <option value="">选择项目进入控制页</option>
               {members.map((m) => (
                 <option key={m.project} value={m.project}>
-                  {byId.get(m.project)?.name}
+                  {projectTitle(byId.get(m.project))}
                 </option>
               ))}
             </Choice>
@@ -1033,7 +1043,7 @@ export function ControlHub(props: Props) {
                 >
                   <ProjectMark project={p} />
                   <span>
-                    <b>{p.name}</b>
+                    <b>{projectTitle(p)}</b>
                     <small>
                       {m.reason || (m.until ? '到期 · ' + fullDate(m.until) : m.tasks.length + ' 个任务')}
                     </small>
@@ -1134,6 +1144,7 @@ export function Switch({
   const leavingTemp = !!temporary && temporary.project === data.activeProject
   const returning = !!temporary && temporary.project === project.id && !leavingTemp
   const receipt = useSwitchReceipt(gate, row, data, latestTask)
+  const [selection] = useState(() => projectStamp(project, sourceProject, temporaryProject))
   const [expired, expire] = useState(false)
   useEffect(() => {
     if (!data.serverTime || !latest) return
@@ -1148,6 +1159,7 @@ export function Switch({
     row.epoch === gate.epoch &&
     row.source === sourceOf(data) &&
     gate.visibleProject(project.id)?.name === project.name &&
+    selection === projectStamp(gate.visibleProject(project.id), sourceProject, temporaryProject) &&
     latestTask?.project === project.id &&
     latestTask.thread === task.thread &&
     latestTask.started === task.started &&
@@ -1210,7 +1222,7 @@ export function Switch({
                 <div className="ct-route">
                   <ProjectMark project={project} />
                   <strong>
-                    {project.name} · 第 {task.number} 轮
+                    {projectTitle(project)} · 第 {task.number} 轮
                   </strong>
                 </div>
                 <div className="pk-preview pk-selected">
@@ -1226,7 +1238,7 @@ export function Switch({
               <p>
                 {!identity && (
                   <>
-                    将从「{active.project.name}」的「{active.task.title}」切换到所选任务。
+                    将从「{projectTitle(active.project)}」的「{active.task.title}」切换到所选任务。
                   </>
                 )}
                 {active.turn.state === 'interrupted' ? '原任务会保持中断。' : '原任务不会暂停。'}
@@ -1239,8 +1251,10 @@ export function Switch({
                 {leavingTemp
                   ? '将切换到所选桌面任务。'
                   : temporary
-                    ? '「' + (sourceProject?.name || '原项目') + '」只结束本次桌面接管，长期信任保留。'
-                    : '切换后将结束「' + (sourceProject?.name || '原项目') + '」的本次手机控制。'}
+                    ? '「' +
+                      (projectTitle(sourceProject) || '原项目') +
+                      '」只结束本次桌面接管，长期信任保留。'
+                    : '切换后将结束「' + (projectTitle(sourceProject) || '原项目') + '」的本次手机控制。'}
                 原任务执行状态不变。
               </p>
             ) : data.activeTask && data.activeTask !== task.id ? (

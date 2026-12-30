@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useLayoutEffect, useState } from 'react'
 import { Bell, BellRing, Check, ChevronRight, X } from 'lucide-react'
 import { exactTurn } from './CommandLinks'
@@ -65,7 +66,7 @@ export function useSwitchWatch(board: Board, gate: HubGate, candidates: Row[]) {
         aria-label={
           (held ? '取消此轮提醒' : text) +
           ' · ' +
-          row.project.name +
+          projectTitle(row.project) +
           ' · 第 ' +
           row.task.number +
           ' 轮 · ' +
@@ -109,7 +110,7 @@ export function WatchBar({
         </strong>
         {visible && (
           <p>
-            {row.project.name} · 第 {row.task.number} 轮 · {row.task.title}
+            {projectTitle(row.project)} · 第 {row.task.number} 轮 · {row.task.title}
           </p>
         )}
       </div>
