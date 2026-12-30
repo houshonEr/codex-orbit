@@ -163,6 +163,22 @@ HTTP 层在离开 Control.lock 后调用 Relay.attention，为 control/hub 和 c
 
 `Away` 对比 `recentTurns` 保存的计数和当前看板，只显示可靠的正差值。结束卡片要求看板确认结束且任务台不再列出该轮次。状态错序、归档、撤权和两种完成顺序见 `tests/quick_switch.mjs`。
 
+### 控制指南
+
+`ControlGuide` 内置常见问题和关联阅读路径。组件不接收项目内容或控制回调。`tests/control_guide.mjs` 检查搜索、返回、键盘操作、离线阅读和无控制请求。`scripts/guide.mjs` 生成内嵌图片的离线单页，快捷目录使用普通锚点，保留无脚本阅读。
+
+### 从任务核对接管
+
+`ContinueTask` 使用 `exactTurn` 核对同一对话的最新轮次。`ControlSeed.target` 只在本次导航消费一次，`ControlHub` 对照当前看板和最新项目授权，复用 `Switch`。`tests/task_takeover.mjs` 覆盖占用、过期、已中断、误选保护、回执丢失和多种屏宽。
+
+### 核对下一项待办
+
+`InboxNext` 和待办列表共用 `inboxRows` 的顺序及筛选。在明确的提交回执之后读取任务台，排除本次已处理、需接入、过期及不可操作的请求。候选标识固定，跳转时按新请求重建详情并复查。`tests/inbox_next.mjs` 覆盖筛选、同项目换题、文字对话、断线和过期。
+
+### 项目接管概览
+
+`Readiness` 为列表及明细共用同一组项目和判断条件，`ReadinessMatrix` 只负责分组、筛选和定位。手机按可选任务和当次授权判断，电脑对待查项目单独标注。`tests/readiness_matrix.mjs` 覆盖项目计数、筛选、切换明细、授权变化、断线和无写入。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

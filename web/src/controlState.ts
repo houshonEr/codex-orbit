@@ -3,7 +3,10 @@ import { HttpError, type Task } from './model'
 import { useFeed } from './feed'
 
 export type Mode = 'new' | 'resume' | 'fork'
+export type TurnTarget = Pick<Task, 'project' | 'id' | 'thread' | 'number' | 'started' | 'state' | 'title'>
 export type ControlSeed = {
+  hubOnly?: boolean
+  target?: TurnTarget
   suggested?: boolean
   project?: string
   task?: string
@@ -305,6 +308,7 @@ export function useControl(
   const { api, view } = useFeed()
   const scope = JSON.stringify([view, local, project])
   const [reference, remember] = useState(() => lost.get(scope))
+  const [decision, recordDecision] = useState<{ channel: string; op: string; track: string }>()
   const [ledger, inspectReceipts] = useState<string>()
   const [checkedAt, checked] = useState(0)
   const [checking, checkingNow] = useState(false)
@@ -472,6 +476,26 @@ export function useControl(
   const permittedReceipts = !!status && Array.isArray(status.receipts) && (local || enabled)
   const receipts = permittedReceipts ? status?.receipts : undefined
   const resolved = reference && receipts?.find((r) => r.id === reference.id && r.op === reference.op)
+  // Only continue from this view's acknowledged decision. A different channel,
+  // an ambiguous POST, pending observation or attachment cannot advance it.
+  const observation =
+    decision &&
+    receipts?.find(
+      (r) =>
+        r.id === decision.track && r.op === decision.op && (!r.task || !item?.task || r.task === item.task),
+    )
+  const reviewed = !!(
+    decision &&
+    item &&
+    status &&
+    status.channel === decision.channel &&
+    can(item.action === 'approve' ? 'approve' : 'execute') &&
+    status.inbox &&
+    !matchesInbox(item, status) &&
+    (decision.track
+      ? observation?.state === 'received' || observation?.state === 'confirmed'
+      : !status.receipts)
+  )
   const delivery =
     reference &&
     lost.get(scope) === reference &&
@@ -749,6 +773,8 @@ export function useControl(
       if ('ticket' in data) return data
       if (receipt) awaiting = undefined
       acceptStatus(data)
+      if (item && (op === 'respond' || op === 'desktop/decide') && data.channel === status.channel)
+        recordDecision({ op, channel: status.channel, track })
       if (
         [
           'trust/pick',
@@ -804,6 +830,7 @@ export function useControl(
     receipts,
     ledger,
     checkedAt,
+    reviewed,
     checking,
     receiptsPage,
     recheck,

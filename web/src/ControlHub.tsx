@@ -41,7 +41,10 @@ import { PinShelf, PinButton, usePinned, rowAction, type PinProps } from './HubP
 import { TemporaryBanner, TemporaryNote, temporaryMember } from './TemporaryControl'
 import { HubWork, WorkSummary, workGroups, type Work } from './HubWork'
 import { HubStart } from './HubStart'
+import { ControlGuide } from './ControlGuide'
 import { useSwitchReceipt } from './SwitchReceipt'
+import { exactTurn } from './CommandLinks'
+import type { TurnTarget } from './controlState'
 
 type Turn = {
   task: string
@@ -111,6 +114,8 @@ const modes = {
 }
 export type HubFilter = { project: string; query: string; state: keyof typeof tabs }
 type Props = PinProps & {
+  target?: TurnTarget
+  consumeTarget: () => void
   recent: Recent
   inbox?: InboxFilter
   showInbox: (filter?: InboxFilter) => void
@@ -252,6 +257,7 @@ export function useHub({
             action.source === sourceOf(live) &&
             member &&
             member.ticket &&
+            (!live.serverTime || member.until > live.serverTime + performance.now() - sampled.current) &&
             member.ticket === action.member.ticket &&
             member.switchRef === action.member.switchRef &&
             member.tasks.some(
@@ -358,9 +364,35 @@ export function hubRows(data: Hub, projects: Map<string, Project>, tasks: Map<st
   }
   return all
 }
+function checkTarget(target: TurnTarget, board: Board, gate: Gate): Row | string {
+  const hub = gate.data
+  if (!hub || !gate.current()) return '暂时无法连接电脑。请返回任务台，重新连线后再选择。'
+  const member = hub.projects.find((m) => m.project === target.project)
+  const project = gate.visibleProject(target.project)
+  if (
+    hub.local ||
+    !member ||
+    !project ||
+    !hub.serverTime ||
+    !(member.until > hub.serverTime + performance.now() - gate.sampled) ||
+    !member.rights?.includes('execute')
+  )
+    return '当前手机没有有效的项目执行权限。请返回任务台，在电脑上重新核对授权。'
+  const task = exactTurn(board, target)
+  const turn = member.tasks.find((t) => t.task === target.id)
+  if (!task || !turn || turn.state !== target.state)
+    return '原轮次已变化或不再可用。请返回任务台重新选择，不会改选其他轮次。'
+  if (!turn.selectable || !member.ticket) {
+    if (turn.current) return '本轮已在接管中。请返回任务台查看当前控制。'
+    if (member.reason) return member.reason + '请返回任务台核对。'
+    return '本轮暂不可接管。请返回任务台检查共享终端、正在执行的任务或队列。'
+  }
+  return { member, project, task, turn, source: sourceOf(hub), epoch: gate.epoch }
+}
 export function ControlHub(props: Props) {
   const { board, local, filter, change, open } = props
-  const gate = useHub(props)
+  const [target, resolve] = useState<TurnTarget | string | undefined>(props.target)
+  const gate = useHub({ ...props, open: (id, result, manual) => open(id, result, !!target || manual) })
   const { data, busy, fresh, read, notice, error, clear } = gate
   const [batch, setup] = useState(false)
   const [manage, admin] = useState(false)
@@ -368,6 +400,17 @@ export function ControlHub(props: Props) {
   const [scope, showWork] = useState<string>()
   const workEntry = useRef<HTMLButtonElement>(null)
   const [review, select] = useState<Row>()
+  // Consume the navigation intent before waiting for the first hub read. A
+  // remount or a later successful poll must never replay a dismissed choice.
+  useEffect(() => {
+    if (props.target) props.consumeTarget()
+  }, [props.target, props.consumeTarget])
+  useEffect(() => {
+    if (!target || typeof target === 'string' || review || (!fresh && !gate.offline)) return
+    const result = checkTarget(target, board, gate)
+    if (typeof result === 'string') resolve(result)
+    else select(result)
+  }, [target, review, fresh, gate, board])
   const search = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const dialogue = useDialogue(data?.dialogue)
@@ -438,6 +481,7 @@ export function ControlHub(props: Props) {
     return (
       <Readiness
         data={data}
+        sampled={gate.sampled}
         report={data.readiness}
         selected={filter.project}
         projects={byId}
@@ -518,6 +562,7 @@ export function ControlHub(props: Props) {
     else options[next]?.focus()
   }
   const close = () => {
+    resolve(undefined)
     select(undefined)
     setup(false)
     clear()
@@ -530,7 +575,10 @@ export function ControlHub(props: Props) {
             <span className="strokes" />
             MISSION CONTROL
           </span>
-          <h1>全项目任务台</h1>
+          <div className="cg-title">
+            <h1>全项目任务台</h1>
+            <ControlGuide />
+          </div>
           <span className="ct-note">
             {!fresh
               ? gate.offline
@@ -867,6 +915,25 @@ export function ControlHub(props: Props) {
       {batch && data && local && (
         <BatchGrant gate={gate} data={data} projects={byId} close={() => setup(false)} />
       )}
+      {target && !review && (
+        <Sheet
+          title="核对本轮"
+          icon={MonitorSmartphone}
+          busy={false}
+          close={close}
+          footer={
+            <button className="secondary" onClick={close}>
+              返回任务台
+            </button>
+          }
+        >
+          {typeof target === 'string' ? (
+            <p role="alert">{target}</p>
+          ) : (
+            <Spinner label="正在核对电脑授权与原轮次" />
+          )}
+        </Sheet>
+      )}
       {review && data && !local && (
         <Switch
           gate={gate}
@@ -876,7 +943,7 @@ export function ControlHub(props: Props) {
           active={active}
           temporaryProject={temporaryProject}
           sourceProject={byId.get(data.activeProject)}
-          latestTask={tasks.get(review.task.id)}
+          latestTask={target ? exactTurn(board, review.task) : tasks.get(review.task.id)}
         />
       )}
     </div>
@@ -908,18 +975,36 @@ export function Switch({
   const leavingTemp = !!temporary && temporary.project === data.activeProject
   const returning = !!temporary && temporary.project === project.id && !leavingTemp
   const receipt = useSwitchReceipt(gate, row, data, latestTask)
+  const [expired, expire] = useState(false)
+  useEffect(() => {
+    if (!data.serverTime || !latest) return
+    const wait = gate.sampled + latest.until - data.serverTime - performance.now()
+    if (wait > 30000) return
+    const timer = window.setTimeout(() => expire(true), Math.max(0, Math.ceil(wait)))
+    return () => window.clearTimeout(timer)
+  }, [latest, gate.sampled, data.serverTime])
   const valid =
     gate.fresh &&
+    !expired &&
     row.epoch === gate.epoch &&
     row.source === sourceOf(data) &&
+    gate.visibleProject(project.id)?.name === project.name &&
     latestTask?.project === project.id &&
+    latestTask.thread === task.thread &&
+    latestTask.started === task.started &&
     latestTask.title === task.title &&
     latestTask.state === turn.state &&
     !latestTask.archived &&
     latestTask.number === task.number &&
     latest?.switchRef === member.switchRef &&
     latest?.ticket === member.ticket &&
+    latest.mode === member.mode &&
+    latest.until === member.until &&
+    latest.rights?.includes('execute') &&
     latest.tasks.some((t) => t.task === task.id && t.state === turn.state && t.selectable)
+  useEffect(() => {
+    if (!valid) expire(true)
+  }, [valid])
   const paused = turn.state === 'interrupted'
   const title = paused ? '定位已中断的任务' : '确认接管任务'
   return (

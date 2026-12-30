@@ -181,6 +181,29 @@ const images = new Set(
     'awayphoto340',
     'awayfailed340',
     'awayresult340',
+    'learnwide350',
+    'learnphone350',
+    'learnsearch350',
+    'learnlock350',
+    'learncheck350',
+    'learntrust350',
+    'targetdesk360',
+    'targetdetail360',
+    'targetreview360',
+    'targetpaused360',
+    'targetblocked360',
+    'targetreceipt360',
+    'nextwide370',
+    'nextphone370',
+    'nextquestion370',
+    'nextapproval370',
+    'nextchanged370',
+    'matrixwide380',
+    'matrixphone380',
+    'matrixchoice380',
+    'matrixnight380',
+    'matrixdetail380',
+    'matrixoffline380',
     'trustwide170',
     'trustsave170',
     'trustdesk170',
@@ -305,6 +328,44 @@ footer{font-size:14px}
   table:has(img) td{width:min(320px,100%);margin:10px auto;border-radius:8px}
 }
 @media print{body,main{background:white}main{padding:0;border:none;box-shadow:none}header,footer{display:none}h2,h3{break-after:avoid}img,tr{break-inside:avoid}pre{white-space:pre-wrap}}
+body{background:linear-gradient(155deg,#f1eedf,#f5f3e9 32%,#ece5d3) fixed;background-color:#f1eedf}
+:root{scroll-padding-top:14px}
+.guide-layout{position:relative;margin:auto;width:min(1160px,94%);display:grid;gap:24px;grid-template-columns:208px minmax(0,1fr);align-items:start}
+header,footer{width:min(1160px,94%)}
+main{margin:0;width:100%}
+.guide-links{position:sticky;top:18px;z-index:5;display:grid;gap:5px;border-radius:16px;padding:16px 11px;border:1px solid #d8d1bc;background:#fcf9ef;box-shadow:0 6px 32px #574c340e}
+.guide-links strong{padding:2px 8px 9px;color:#425850;font-size:14px}
+.guide-links a{display:flex;gap:10px;align-items:center;min-height:44px;padding:8px 10px;font-size:15px;line-height:1.5;text-decoration:none;border-radius:8px}
+.guide-links a:hover,.guide-links a:focus-visible{background:#e4efe4}
+.guide-links a span{color:#99502e;font:12px ui-monospace,monospace}
+.guide-links small{padding:10px 8px 2px;margin-top:6px;border-top:1px solid #d8d1bc;color:#50625b;font-size:13px}
+h2:target{border-top:2px solid #267268;color:#146251}
+h1{font-weight:740}
+@media screen and (max-width:990px),screen and (max-height:560px){
+ :root{scroll-padding-top:65px}
+ .guide-layout{display:block;width:min(900px,96%)}
+ .guide-links{top:4px;grid-template-columns:repeat(6,1fr);margin:0 0 10px;gap:2px;padding:4px;border-radius:12px}
+ .guide-links a{justify-content:center;text-align:center;white-space:nowrap;padding-inline:2px;font-size:14px}
+ .guide-links strong,.guide-links small,.guide-links span,.guide-links em{display:none}
+}
+@media screen and (max-width:380px){
+ .guide-links a{font-size:13px}
+}
+@media screen and (prefers-color-scheme: dark){
+ body{color:#e0e7de;background:#10201e}
+ header span,footer,.guide-links strong,.guide-links small{color:#c2d0c8}
+ main,.guide-links{background:#182d29;border-color:#43534a}
+ h1,h2,h3{color:#e9ecdb}
+ a,.guide-links a{color:#a7dfc7}
+ header a{color:#132a24;background:#b7e7d0}
+ .guide-links a span,li::marker,h3{color:#efb486}
+ .guide-links a:hover,.guide-links a:focus-visible,main>ul:first-of-type,th,pre,code{background:#243b35}
+ .guide-links small,main>ul:first-of-type li+li,h2,td,th,img{border-color:#43534a}
+ h2:target{border-color:#a4dfca;color:#a4dfca}
+ blockquote{background:#342d23;border-left-color:#dfae7c}
+ a:focus-visible{outline-color:#efb486}
+}
+@media print{.guide-links{display:none}.guide-layout{display:block;width:100%}body{background:white}main{width:100%}}
 `
 const page = `<!doctype html>
 <html lang="zh-CN"><head>
@@ -314,5 +375,14 @@ const page = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>星轨 · 图文教程 ${version}</title><style>${css}</style></head>
 <body id="top"><header><span>星轨　/　CODEX ORBIT　${version}</span><a href="http://127.0.0.1:43127/" target="_blank" rel="noreferrer noopener">打开本机看板 ↗</a></header>
-<main>${html}</main><footer>星轨 · 本机任务看板与远程控制<a href="#top">回到顶部 ↑</a></footer></body></html>`
+<div class="guide-layout"><nav class="guide-links" aria-label="教程快捷目录">
+<strong>使用指南</strong>
+<a href="#top"><span>01</span>顶部</a>
+<a href="#下载与启动"><span>02</span>安装</a>
+<a href="#手机访问"><span>03</span>手机</a>
+<a href="#远程控制"><span>04</span>控制</a>
+<a href="#全项目任务台"><span>05</span>接管</a>
+<a href="#常见问题"><span>06</span>排查</a>
+<small>使用浏览器的页面查找可搜索全文。在电脑上按 Ctrl + F。</small>
+</nav><main>${html}</main></div><footer>星轨 · 本机任务看板与远程控制<a href="#top">回到顶部 ↑</a></footer></body></html>`
 writeFileSync(process.argv[2], page)

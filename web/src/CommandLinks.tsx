@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CirclePause,
   CirclePlus,
+  MonitorSmartphone,
   Radio,
   ShieldCheck,
   SlidersHorizontal,
@@ -12,7 +13,7 @@ import { useFeed } from './feed'
 import { useDialogue, type Dialogue } from './DialogueDeadline'
 import { projectFor, type Board, type Task, type ArchiveItem } from './model'
 import type { ControlSeed } from './Control'
-import type { InboxCount } from './controlState'
+import type { InboxCount, TurnTarget } from './controlState'
 import { backgroundAlerts } from './Signals'
 import './command-links.css'
 
@@ -249,7 +250,65 @@ export function CommandStrip() {
     </section>
   )
 }
+// A link describes the turn the reader actually opened. Never resolve it to
+// another turn from the same conversation, even when only the latter is live.
+export function exactTurn(board: Board, target: TurnTarget) {
+  const t = board.tasks.find((item) => item.id === target.id)
+  return t &&
+    !t.archived &&
+    t.thread &&
+    t.thread === target.thread &&
+    t.project === target.project &&
+    t.number === target.number &&
+    t.started === target.started &&
+    t.title === target.title &&
+    t.state === target.state &&
+    (t.state === 'running' || t.state === 'interrupted') &&
+    !board.tasks.some((other) => other.thread === t.thread && other.id !== t.id && other.number >= t.number)
+    ? t
+    : undefined
+}
 export function ContinueTask({ task }: { task: Task }) {
+  const route = useContext(CommandContext)
+  const status = route?.projects.find((p) => p.project === task.project)
+  const open = route?.open
+  const turn =
+    !route?.local &&
+    route?.hub &&
+    open &&
+    (status?.trusted || status?.enabled) &&
+    !task.archived &&
+    task.project !== 'unassigned' &&
+    exactTurn(route.board, task)
+  if (!turn || !open) return <ContinueDialogue task={task} />
+  const { project, id, thread, number, started, state, title } = turn
+  const paused = state === 'interrupted'
+  return (
+    <>
+      <button
+        className="command-target"
+        onClick={() =>
+          open({
+            project,
+            hubOnly: true,
+            target: { project, id, thread, number, started, state, title },
+          })
+        }
+      >
+        <MonitorSmartphone size={18} />
+        <span>
+          <strong>{paused ? '核对定位本轮' : '核对接管本轮'}</strong>
+          <small>
+            第 {number} 轮 · {paused ? '只定位，不恢复执行' : '先核对，确认后再接管'}
+          </small>
+        </span>
+        <ChevronRight size={16} />
+      </button>
+      <ContinueDialogue task={task} />
+    </>
+  )
+}
+function ContinueDialogue({ task }: { task: Task }) {
   const { canSend, status, open, board } = useCommands(task.project)
   if (!open || !board || task.project === 'unassigned' || task.archived) return null
   const linked = status?.activeThread === task.thread

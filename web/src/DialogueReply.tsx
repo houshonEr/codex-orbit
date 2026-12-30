@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   Check,
@@ -70,12 +70,14 @@ export function DialogueReply({
   board,
   local,
   back,
+  next,
   onChange,
 }: {
   item: DialogueItem
   board: Board
   local: boolean
   back: () => void
+  next: ReactNode
   onChange: () => void
 }) {
   const { api } = useFeed()
@@ -83,6 +85,7 @@ export function DialogueReply({
   const [proof, show] = useState<Proof>()
   const [text, edit] = useState('')
   const [review, verify] = useState(false)
+  const [acknowledged, confirmReceipt] = useState(false)
   const [error, fail] = useState('')
   const version = useRef(0)
   const mounted = useRef(false)
@@ -241,6 +244,8 @@ export function DialogueReply({
         AbortSignal.timeout(18000),
       )
       if (id !== version.current) return
+      if (response.local === local && response.channel === known.channel && (local || response.enabled))
+        confirmReceipt(true)
       close(response.local === local && response.channel === known.channel ? 'received' : 'stale')
     } catch (e) {
       if (id !== version.current) return
@@ -297,7 +302,7 @@ export function DialogueReply({
           </span>
         </div>
         <div className="ct-between">
-          <h1>回复原问题</h1>
+          <h1 tabIndex={-1}>回复原问题</h1>
           {!retired.current && !submitted.current && <Deadline deadline={deadline} />}
         </div>
         {task && (
@@ -434,6 +439,7 @@ export function DialogueReply({
           )
         )}
       </section>
+      {project && acknowledged && state === 'received' && next}
     </div>
   )
 }

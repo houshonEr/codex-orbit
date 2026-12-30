@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,6 +20,7 @@ import { temporaryMember } from './TemporaryControl'
 import { fullDate, when, type Project, type Task } from './model'
 import { Choice, OrbitPlate } from './ControlParts'
 import { ProjectMark } from './ui'
+import { ReadinessMatrix, type Inspection } from './ReadinessMatrix'
 import './Readiness.css'
 
 type Member = Hub['projects'][number]
@@ -39,6 +40,7 @@ export type ReadinessReport = {
 }
 type Props = {
   data: Hub
+  sampled: number
   report: ReadinessReport
   projects: Map<string, Project>
   tasks: Map<string, Task>
@@ -139,7 +141,8 @@ function advice(
         return ['fix', '桌面未选中原对话。可在项目控制页核对标题并确认定位，或在电脑手动切换。']
       return ['fix', corrections[bound.condition] ?? corrections.unavailable]
     }
-    if (!['steer', 'suspend', 'recover', 'approve'].some(has))
+    if (!['locked', '', 'ok'].includes(bound.condition)) return ['fix', corrections.unavailable]
+    if (!(bound.state === 'paused' ? has('recover') : ['steer', 'suspend', 'approve'].some(has)))
       return ['fix', '已连接原对话，当前无可用操作。请在电脑核对本轮状态与手机权限。']
     if (bound.state === 'paused')
       return ['live', '已连接，本轮已中断。需要继续时，请到项目控制页确认恢复，在原对话开启下一轮。']
@@ -149,6 +152,10 @@ function advice(
   if (m.reason === '正在核对上一次操作。') return ['wait', '正在核对上次操作，请稍候再检查。']
   if (m.mode === 'blocked' || m.reason)
     return ['fix', reasons[m.reason] ?? '请在电脑核对项目目录、当前授权和任务状态。']
+  if (data.local && report.desktop && !report.desktop.mobile)
+    return ['fix', reasons['电脑指定的对话不能由手机替换。']]
+  if (report.desktop?.state === 'checking' || report.desktop?.state === 'sending')
+    return ['wait', '正在核对原对话或上次操作，请稍后检查。']
   const temporary = temporaryMember(data)
   if (temporary?.project === m.project && !active) {
     if (!m.rights.includes('execute'))
@@ -163,8 +170,9 @@ function advice(
   if (active && (!report.selectable || !report.lockAccess || !m.rights.includes('execute')))
     return ['fix', '本次不能由手机自由选取并锁屏接管。请在电脑检查选取、锁屏与执行权限，或由电脑指定原对话。']
   if (!m.tasks.length) return ['idle', '暂未找到最新进行中或已中断的轮次。请在电脑核对 Codex 原对话。']
+  if (!m.rights.includes('execute')) return ['fix', '请在电脑检查当前手机的项目执行权限。']
   if (!data.local && (!m.ticket || !m.tasks.some((t) => t.selectable)))
-    return ['wait', '暂时无法选取任务。请等待当前操作完成，再检查任务台。']
+    return ['wait', '暂时无法选取任务，请回任务台核对。']
   return [
     'idle',
     data.local
@@ -185,7 +193,7 @@ function windowState(d: Snapshot | null) {
         : '锁屏或桌面不可用 · 原对话未核实'
   if (d.condition === 'minimized') return '窗口已最小化'
   if (d.condition === 'draft') return '输入框已有草稿或附件'
-  if (d.state === 'blocked') return '原对话尚未核实'
+  if (d.state === 'blocked' || !['', 'ok'].includes(d.condition)) return '原对话尚未核实'
   return '原对话已核实'
 }
 const operations = [
@@ -194,13 +202,92 @@ const operations = [
   ['recover', '恢复'],
   ['approve', '审批'],
 ]
-export function Readiness({ data, report, projects, tasks, selected, fresh, offline, read, back }: Props) {
+function granted(m: Member) {
+  return m.mode === 'active' || m.mode === 'temporary' || m.mode === 'trusted'
+}
+
+// Use the very same snapshot and guidance in the overview and the detail.
+// The PC never gets a phone ticket and cannot promise a switch is available.
+function inspectProject(data: Hub, report: ReadinessReport, m: Member, tasks: Map<string, Task>) {
+  const active = data.activeProject === m.project && (m.mode === 'active' || m.mode === 'temporary')
+  const latest = m.tasks.flatMap((turn) => {
+    const task = tasks.get(turn.task)
+    return task && task.project === m.project && !task.archived && task.state === turn.state
+      ? [{ turn, task }]
+      : []
+  })
+  const current =
+    active && data.activeTask && latest.some(({ turn }) => turn.current && turn.task === data.activeTask)
+  const desk = current && report.installed && report.listener ? report.desktop : null
+  const outcome = advice(data, report, m, desk, active)
+  const count = latest.filter(
+    ({ turn }) => !data.local && m.ticket && turn.selectable && m.rights.includes('execute'),
+  ).length
+  if (outcome[0] === 'idle' && m.tasks.length && (!latest.length || (!data.local && !count))) {
+    outcome[0] = 'wait'
+    outcome[1] = '轮次记录有变化，请重新检查。'
+  }
+  const [state, message] = outcome
+  const interrupted = latest.filter(({ turn }) => turn.state === 'interrupted').length
+  const assessment = (): Inspection => {
+    if (!granted(m)) return ['setup', m.mode === 'available' ? '可在电脑设置信任或开启临时控制' : message]
+    if (state === 'live' && desk)
+      return [
+        'live',
+        desk.state === 'paused'
+          ? '已定位原对话，恢复需单独确认'
+          : desk.capabilities.includes('approve')
+            ? '原对话正在等待审批'
+            : windowState(desk),
+      ]
+    if (m.reason === '此项目仍有控制任务或队列。') return ['busy', '本项目有控制任务或队列，请先核对进度']
+    if (state !== 'idle') return ['blocked', message]
+    if (!m.tasks.length) return ['empty', '未发现进行中或已中断的轮次']
+    if (data.local)
+      return [
+        'choose',
+        interrupted === latest.length ? '可在手机核对原对话，恢复需单独确认' : '请在获授权手机上核对可选轮次',
+      ]
+    return [
+      'choose',
+      count + ' 轮可选，' + (interrupted === latest.length ? '定位后需另行确认恢复' : '选定后再核实原窗口'),
+    ]
+  }
+  return { active, latest, desk, outcome, count, interrupted, assessment: assessment() }
+}
+
+export function Readiness({
+  data,
+  sampled,
+  report,
+  projects,
+  tasks,
+  selected,
+  fresh,
+  offline,
+  read,
+  back,
+}: Props) {
   const local = data.local
-  const members = data.projects.filter(
-    (m) =>
-      projects.has(m.project) &&
-      (local || m.mode === 'active' || m.mode === 'temporary' || m.mode === 'trusted'),
+  // The active grant can determine switchability for *other* projects too.
+  // Hide the entire snapshot at the first deadline until the next hub read.
+  const [, refresh] = useState(0)
+  const now = data.serverTime ?? Date.now()
+  const members = data.projects.filter((m) => projects.has(m.project) && (granted(m) ? m.until > now : local))
+  const deadline = members.reduce(
+    (first, m) =>
+      granted(m) && data.serverTime ? Math.min(first, sampled + (m.until - data.serverTime)) : first,
+    Infinity,
   )
+  const expired = performance.now() >= deadline
+  useEffect(() => {
+    if (!fresh || expired || deadline - performance.now() > 60000) return
+    const timer = window.setTimeout(
+      () => refresh((n) => n + 1),
+      Math.max(1, Math.ceil(deadline - performance.now())),
+    )
+    return () => clearTimeout(timer)
+  }, [deadline, fresh, expired])
   const first =
     members.find((m) => m.project === data.activeProject) ??
     members.find((m) => m.mode === 'trusted') ??
@@ -223,20 +310,23 @@ export function Readiness({ data, report, projects, tasks, selected, fresh, offl
   const member = choice ? members.find((m) => m.project === choice) : first
   const removed = !member && members.length > 0
   const project = member && projects.get(member.project)
-  const active = !!member && data.activeProject === member.project
-  const desk = active && data.activeTask ? report.desktop : null
+  const checks = members.map((m) => ({
+    member: m,
+    project: projects.get(m.project)!,
+    ...inspectProject(data, report, m, tasks),
+  }))
+  const check = checks.find((item) => item.member === member)
+  const active = !!check?.active
+  const desk = check?.desk ?? null
   const [status, message]: Outcome = removed
     ? ['wait', '原项目已不在当前授权范围。请选择其他项目重新核对。']
-    : advice(data, report, member, desk, active)
+    : (check?.outcome ?? advice(data, report, undefined, null, false))
   const [label, Icon] = results[status]
-  const latest = (member?.tasks ?? [])
-    .map((t) => ({ turn: t, task: tasks.get(t.task) }))
-    .filter(({ task }) => task && task.project === member?.project && !task.archived)
-    .sort(
-      (a, b) =>
-        Number(b.turn.current) - Number(a.turn.current) || (b.task?.updated ?? 0) - (a.task?.updated ?? 0),
-    )
-  const interrupted = latest.filter(({ turn }) => turn.state === 'interrupted').length
+  const latest = (check?.latest ?? []).sort(
+    (a, b) =>
+      Number(b.turn.current) - Number(a.turn.current) || (b.task?.updated ?? 0) - (a.task?.updated ?? 0),
+  )
+  const interrupted = check?.interrupted ?? 0
   const trusted = member?.trustedUntil ?? 0
   const temp = temporaryMember(data)
   const checkingTemp = !!temp && temp.project === member?.project
@@ -272,7 +362,7 @@ export function Readiness({ data, report, projects, tasks, selected, fresh, offl
           </button>
         </div>
       </header>
-      {offline || !fresh ? (
+      {offline || !fresh || expired ? (
         <section className="ct-panel rd-offline" role="status">
           <WifiOff size={29} />
           <h2>{offline ? '连接中断' : '等待核对'}</h2>
@@ -285,6 +375,9 @@ export function Readiness({ data, report, projects, tasks, selected, fresh, offl
         </section>
       ) : (
         <>
+          {checks.length > 0 && (
+            <ReadinessMatrix checks={checks} local={local} pick={pick} selected={member?.project} />
+          )}
           <section className="ct-panel rd-summary" data-state={status} aria-live="polite">
             <div className="rd-lead">
               <Icon size={24} />
@@ -445,11 +538,7 @@ export function Readiness({ data, report, projects, tasks, selected, fresh, offl
                 </p>
               ) : (
                 <p className="ct-note">
-                  {local
-                    ? '请在授权手机上核对可选任务。'
-                    : '可选 ' +
-                      latest.filter(({ turn }) => member?.ticket && turn.selectable).length +
-                      ' 项。'}
+                  {local ? '请在授权手机上核对可选任务。' : '可选 ' + (check?.count ?? 0) + ' 项。'}
                   {latest.length > 3
                     ? '完整列表请回任务台查看。'
                     : interrupted > 0 && '选择已中断的轮次不会自动恢复执行。'}

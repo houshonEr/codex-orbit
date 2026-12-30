@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import {
   Activity,
   ArrowDown,
@@ -86,6 +86,7 @@ import { TemporaryBanner } from './TemporaryControl'
 import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 import { DialogueReply } from './DialogueReply'
+import { InboxNext } from './InboxNext'
 
 export type { ControlSeed } from './controlState'
 
@@ -93,6 +94,7 @@ type Props = {
   board: Board
   actions: TaskActions
   seed: ControlSeed
+  consumeTarget: () => void
   local: boolean
   refresh: () => Promise<void>
   onChange: () => void
@@ -104,6 +106,7 @@ export default function Control(props: Props) {
   const projects = props.board.projects.filter((p) => p.id !== 'unassigned')
   const [hub, showHub] = useState(
     () =>
+      !!props.seed.hubOnly ||
       !!(
         route?.hub &&
         !props.local &&
@@ -129,6 +132,7 @@ export default function Control(props: Props) {
   const [filters, change] = useState<HubFilter>({ project: '', query: '', state: 'all' })
   const [seed, open] = useState<ControlSeed>(() => ({
     ...props.seed,
+    target: undefined,
     project:
       props.seed.project ||
       props.board.tasks.find((t) => t.id === props.seed.task)?.project ||
@@ -137,6 +141,9 @@ export default function Control(props: Props) {
       projects[0]?.id,
   }))
   const project = projects.find((p) => p.id === seed.project)
+  const followUp = inbox?.item && inbox.item.action !== 'join' && (
+    <InboxNext board={props.board} local={props.local} filter={inbox} change={showInbox} />
+  )
   if (inbox?.item?.source === 'dialogue')
     return (
       <DialogueReply
@@ -145,7 +152,8 @@ export default function Control(props: Props) {
         board={props.board}
         local={props.local}
         onChange={props.onChange}
-        back={() => showInbox({ ...inbox, item: undefined })}
+        next={followUp}
+        back={() => showInbox({ ...inbox, item: undefined, reviewed: undefined })}
       />
     )
   if (inbox?.item)
@@ -154,12 +162,15 @@ export default function Control(props: Props) {
         key={inbox.item.id}
         {...props}
         item={inbox.item}
-        back={() => showInbox({ ...inbox, item: undefined })}
+        next={followUp}
+        back={() => showInbox({ ...inbox, item: undefined, reviewed: undefined })}
       />
     )
-  if (inbox || (hub && route?.hub))
+  if (inbox || (hub && (route?.hub || props.seed.hubOnly)))
     return (
       <ControlHub
+        target={props.seed.target}
+        consumeTarget={props.consumeTarget}
         recent={recent}
         pins={pins}
         setPins={setPins}
@@ -276,12 +287,13 @@ export default function Control(props: Props) {
 function InboxDetail({
   item,
   back,
+  next,
   board,
   local,
   refresh,
   onChange,
   actions,
-}: Props & { item: InboxItem; back: () => void }) {
+}: Props & { item: InboxItem; back: () => void; next: ReactNode }) {
   const control = useControl(item.project, local, onChange, refresh, false, undefined, item)
   const { status, busy, error, offline, read } = control
   const [result, receipt] = useState('')
@@ -341,7 +353,9 @@ function InboxDetail({
               {item.created > 0 && ' · ' + when(item.created)}
             </span>
           </div>
-          <h1>{item.action === 'join' ? '需先接入' : item.action === 'answer' ? '答复问题' : '核对审批'}</h1>
+          <h1 tabIndex={-1}>
+            {item.action === 'join' ? '需先接入' : item.action === 'answer' ? '答复问题' : '核对审批'}
+          </h1>
           {task && (
             <p className="ct-note">
               第 {task.number} 轮 · {task.title}
@@ -370,6 +384,7 @@ function InboxDetail({
           )}
         </section>
       )}
+      {project && result && control.reviewed && !control.delivery && !busy && !error && !offline && next}
     </div>
   )
 }

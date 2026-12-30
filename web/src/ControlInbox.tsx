@@ -33,6 +33,7 @@ export type InboxFilter = {
   project: string
   category: keyof typeof categories
   item?: InboxItem | DialogueItem
+  reviewed?: string[]
 }
 const initial: InboxFilter = { query: '', project: '', category: 'all' }
 type Change = (filter?: InboxFilter) => void
@@ -52,28 +53,7 @@ export function InboxEntry({ count, show, busy }: { count: number; show: Change;
     </button>
   )
 }
-export function InboxList({
-  items,
-  board,
-  loaded,
-  offline,
-  read,
-  fresh,
-  filter,
-  change,
-}: {
-  items?: (InboxItem | DialogueItem)[]
-  board: Board
-  loaded: boolean
-  offline: boolean
-  read: () => void
-  fresh: boolean
-  filter: InboxFilter
-  change: Change
-}) {
-  const search = useRef<HTMLInputElement>(null)
-  const list = useRef<HTMLDivElement>(null)
-  const update = (value: Partial<InboxFilter>) => change({ ...filter, ...value })
+export function inboxRows(board: Board, filter: InboxFilter, items?: (InboxItem | DialogueItem)[]) {
   const projects = new Map(board.projects.map((p) => [p.id, p]))
   const tasks = new Map(board.tasks.map((t) => [t.id, t]))
   const words = normalize(filter.query)
@@ -113,6 +93,32 @@ export function InboxList({
         Number(a.item.action === 'join') - Number(b.item.action === 'join') ||
         (a.item.created || Infinity) - (b.item.created || Infinity),
     )
+  return { valid, found, rows }
+}
+
+export function InboxList({
+  items,
+  board,
+  loaded,
+  offline,
+  read,
+  fresh,
+  filter,
+  change,
+}: {
+  items?: (InboxItem | DialogueItem)[]
+  board: Board
+  loaded: boolean
+  offline: boolean
+  read: () => void
+  fresh: boolean
+  filter: InboxFilter
+  change: Change
+}) {
+  const search = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const update = (value: Partial<InboxFilter>) => change({ ...filter, ...value })
+  const { valid, found, rows } = inboxRows(board, filter, items)
   function move(e: KeyboardEvent) {
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') {

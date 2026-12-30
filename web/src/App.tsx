@@ -217,7 +217,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
         const unauthorized = error instanceof HttpError && [401, 403, 409].includes(error.status)
         if (isMobile || unauthorized) {
           setBoard(empty)
-          seedControl({})
+          seedControl((s) => (s.hubOnly ? { hubOnly: true } : {}))
           previous.current = null
           select('')
           setModal('')
@@ -739,6 +739,7 @@ export default function App({ info, refreshInfo, choose, changeAccount, stop }: 
                   key={epoch}
                   board={board}
                   actions={actions}
+                  consumeTarget={() => seedControl((s) => (s.target === seed.target ? { hubOnly: true } : s))}
                   seed={
                     seed.project || seed.task || seed.image
                       ? seed

@@ -1,0 +1,88 @@
+.ib-paper > .ct-receipt:last-child {
+  margin-bottom: 0;
+}
+.ib-detail > .in-next {
+  margin-top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
+  padding: clamp(16px, 3vw, 22px) clamp(16px, 4vw, 30px);
+  border-color: var(--ct-forest);
+  background: linear-gradient(
+    115deg,
+    var(--card) 43%,
+    color-mix(in srgb, var(--soft-green) 50%, var(--card))
+  );
+  overflow-wrap: anywhere;
+}
+.in-meta {
+  font-size: 13px;
+  color: var(--teal);
+  font-weight: 550;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.in-next[data-action='answer'] .ib-tag {
+  color: var(--teal);
+  background: var(--soft-green);
+}
+.in-body {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  justify-content: space-between;
+}
+.in-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+}
+.in-project {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--teal);
+}
+.in-next h2 {
+  font-size: 18px;
+  line-height: 1.5;
+  display: block;
+}
+.in-next > .ct-note {
+  font-size: 12px;
+}
+.in-next .primary {
+  min-height: 44px;
+}
+.ib-paper h1:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 4px;
+  border-radius: 5px;
+}
+@container command (max-width:520px) {
+  .in-next {
+    gap: 12px;
+  }
+  .in-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .in-next h2 {
+    font-size: 16px;
+  }
+  .in-next > .ct-note {
+    text-align: center;
+  }
+}
+@container command (max-width:365px) {
+  .in-meta {
+    font-size: 12px;
+  }
+  .in-next > .ct-note {
+    text-align: left;
+  }
+}

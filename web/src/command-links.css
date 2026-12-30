@@ -84,6 +84,36 @@ body:has(.ct-page) .signal-toast {
 .turn-facts .command-continue {
   grid-column: 1/-1;
 }
+.command-target {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  color: var(--teal);
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, var(--line));
+  background: linear-gradient(110deg, var(--soft-green), var(--card));
+}
+.command-target:hover {
+  border-color: currentColor;
+}
+.command-target > span {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.command-target small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.dialogue-cite + .command-target,
+.command-target + .command-continue:not(.turn-actions *),
 .dialogue-cite + .command-continue {
   width: 100%;
   margin: 10px 0 4px;
