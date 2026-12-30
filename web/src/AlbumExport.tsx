@@ -23,12 +23,13 @@ import { albumItems, albumStamp, buildAlbum, isAlbumChanged } from './albumBuild
 import { AlbumPreview } from './AlbumPreview'
 import { maxPages, maxPngBytes } from './albumPage'
 import { useFeed } from './feed'
-import { fullDate, pad, type ArchiveItem, type Board, type Task } from './model'
+import { fullDate, pad, type ArchiveItem, type Board, type Project, type Task } from './model'
+import { projectTitle } from './ProjectTitle'
 import { Close, Modal } from './ui'
 
 const size = 6
 const maximum = maxPngBytes / 1024 / 1024
-type Entry = { photo: ArchiveItem; task: Task; project: string; key: string }
+type Entry = { photo: ArchiveItem; task: Task; project: Project; key: string }
 type Step = 'pick' | 'review' | 'build' | 'ready'
 const titles = { pick: '挑选成果', review: '核对与排序', build: '正在生成', ready: '图册已就绪' }
 const foreground = () =>
@@ -52,7 +53,7 @@ export default function AlbumExport({ board, project = '', pair }: Options) {
   const entries = useMemo(() => {
     if (!open || !photos.length) return []
     const tasks = new Map(board.tasks.map((t) => [t.id, t]))
-    const projects = new Map(board.projects.map((p) => [p.id, p.name]))
+    const projects = new Map(board.projects.map((p) => [p.id, p]))
     return photos.map((photo) => {
       const task = tasks.get(photo.task)!
       const project = projects.get(photo.project)!
@@ -64,7 +65,7 @@ export default function AlbumExport({ board, project = '', pair }: Options) {
         task.started,
         task.number,
         task.title,
-        project,
+        project.name,
       ])
       return { photo, task, project, key }
     })
@@ -466,11 +467,13 @@ function PairReview({
         {rows.map((row, i) => {
           const { width, height } = row.photo.snapshot
           const side = i ? 'B' : 'A'
+          const title = projectTitle(row.project)
           return (
             <button
               key={row.key}
               className="ae-tile"
               aria-label={'放大核对 ' + side + ' 图'}
+              aria-description={title + ' · ' + row.photo.name + ' · ' + position(row)}
               aria-haspopup="dialog"
               onClick={() => inspect(i)}
             >
@@ -480,6 +483,7 @@ function PairReview({
                 <Maximize2 size={14} />
               </span>
               <span className="ae-copy">
+                {title !== row.project.name && <small title={title}>{title}</small>}
                 <small>{position(row)}</small>
                 <b title={row.photo.name}>{row.photo.name}</b>
                 <span>
@@ -509,7 +513,7 @@ function PairReview({
         <AlbumPreview
           pair
           photo={target.photo}
-          source={(preview ? 'B' : 'A') + ' · ' + target.project + ' · ' + position(target)}
+          source={(preview ? 'B' : 'A') + ' · ' + projectTitle(target.project) + ' · ' + position(target)}
           title={target.task.title}
           denied={denied}
           close={() => inspect(undefined)}
@@ -531,7 +535,10 @@ function Picker({
   filter: Filter
   change: (f: Filter) => void
 }) {
-  const projects = useMemo(() => new Map(entries.map((e) => [e.photo.project, e.project])), [entries])
+  const projects = useMemo(
+    () => new Map(entries.map((e) => [e.photo.project, projectTitle(e.project)])),
+    [entries],
+  )
   const { query, project } = filter
   const found = useMemo(() => {
     const words = query
@@ -542,7 +549,7 @@ function Picker({
       .filter(Boolean)
     return entries.filter((r) => {
       if (project && r.photo.project !== project) return false
-      const haystack = [r.project, r.photo.name, r.task.title].join(' ').toLowerCase()
+      const haystack = [r.project.name, r.photo.name, r.task.title].join(' ').toLowerCase()
       return words.every((w) => {
         const v = /^v(\d+)$/.exec(w),
           t = /^第?(\d+)轮$/.exec(w)
@@ -671,7 +678,7 @@ function Picker({
         {selected.map((r, i) => {
           const n = order.indexOf(r.key)
           const title = [
-            r.project,
+            projectTitle(r.project),
             r.photo.name,
             position(r),
             r.task.title,
@@ -694,7 +701,7 @@ function Picker({
                 <b>{position(r)}</b>
               </span>
               <span className="ae-copy">
-                <small>{r.project}</small>
+                <small>{projectTitle(r.project)}</small>
                 <b>{r.photo.name}</b>
                 <span>{r.task.title}</span>
               </span>
@@ -772,13 +779,14 @@ function Review({
               className="ae-thumb"
               aria-haspopup="dialog"
               aria-label={'核对第 ' + (i + 1) + ' 张图片'}
+              aria-description={projectTitle(r.project) + ' · ' + r.photo.name + ' · ' + position(r)}
               onClick={() => inspect(r.key)}
             >
               <Thumbnail entry={r} />
               <Maximize2 size={13} />
             </button>
             <span className="ae-line">
-              <small>{r.project}</small>
+              <small>{projectTitle(r.project)}</small>
               <b title={r.photo.name}>{r.photo.name}</b>
               <span>{position(r)}</span>
             </span>
@@ -817,7 +825,7 @@ function Review({
         <AlbumPreview
           key={target.key}
           photo={target.photo}
-          source={target.project + ' · ' + position(target)}
+          source={projectTitle(target.project) + ' · ' + position(target)}
           title={target.task.title}
           denied={denied}
           close={() => inspect('')}

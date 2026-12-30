@@ -142,17 +142,17 @@ def portable_workspace():
     try:
         yield work.name
     finally:
-        # On Windows, newly extracted executables and the temporary login
-        # directory may stay in use for several seconds after the process exits.
-        # Retry only sharing/permission errors, and still fail on persistent locks.
-        deadline = time.monotonic() + 45
+        # Windows can keep the empty login directory open for over a minute
+        # after the executable exits. Only sharing violations get extra time.
+        started = time.monotonic()
         delay = 0.1
         while True:
             try:
                 work.cleanup()
                 break
             except PermissionError as exc:
-                if getattr(exc, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
+                limit = {5: 45, 32: 120}.get(getattr(exc, "winerror", None))
+                if limit is None or time.monotonic() - started >= limit:
                     raise
                 time.sleep(delay)
                 delay = min(2.0, delay * 2)

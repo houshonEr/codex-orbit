@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { ArrowUpRight, Check, ChevronDown, FileDiff, Layers, ListOrdered } from 'lucide-react'
 import { type Project, type Task, type TaskActions, fullDate, relative } from './model'
 import { Cover, ProjectMark } from './ui'
+import { projectTitle } from './ProjectTitle'
 import './CompletedRecap.css'
 
 type Group = { project: Project; tasks: Task[]; total: number }
@@ -85,7 +86,7 @@ function RecapCard({ group, now, actions }: { group: Group; now: number; actions
     <article className="cr-card">
       <header>
         <ProjectMark project={project} />
-        <h3>{project.name}</h3>
+        <h3>{projectTitle(project)}</h3>
         <small>完成 {total} 轮</small>
       </header>
       <ResultRow task={tasks[0]} now={now} actions={actions} />

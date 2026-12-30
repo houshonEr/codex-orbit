@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -268,7 +269,7 @@ function Access({
   const [minutes, choose] = useState(30)
   const [confirm, setConfirm] = useState<'enable' | 'disable'>()
   const selected = status.devices.find((x) => x.id === (status.enabled ? status.device : device))
-  const other = actions.projects.find((p) => p.id === status.other)?.name
+  const other = projectTitle(actions.projects.find((p) => p.id === status.other))
   const change = async () => {
     if (!confirm) return
     const ok = await control.act(confirm, confirm === 'enable' ? { device, minutes, confirm: true } : {})
@@ -376,7 +377,7 @@ function Access({
           danger={confirm === 'disable'}
         >
           <div className="relay-review">
-            <b>{project.name}</b>
+            <b>{projectTitle(project)}</b>
             <p>
               {selected?.name || '已选设备'}
               {confirm === 'enable' && ' · ' + durations.find(([n]) => n === minutes)?.[1]}
@@ -724,7 +725,8 @@ export default function Relay(props: Props) {
           <LockKeyhole size={23} />
           <h2>这台设备当前只能查看</h2>
           <p>
-            在电脑上打开「{props.project.name}」的「对话」，选择这台设备和授权时长，再点「开启手机对话」。
+            在电脑上打开「{projectTitle(props.project)}
+            」的「对话」，选择这台设备和授权时长，再点「开启手机对话」。
           </p>
           <button className="secondary" onClick={refresh}>
             <CircleCheckBig size={15} />

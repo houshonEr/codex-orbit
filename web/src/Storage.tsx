@@ -30,6 +30,7 @@ import {
 } from './model'
 import Gallery from './Gallery'
 import { useFeed } from './feed'
+import { projectTitle } from './ProjectTitle'
 import { Close, Modal } from './ui'
 import './storage.css'
 
@@ -192,10 +193,15 @@ function WatchFolders({ board, refresh }: { board: Board; refresh: () => Promise
       {folders.map((f) => (
         <article className="watch-rule" key={f.id}>
           <div>
-            <strong>{projectFor(board.projects, f.project).name}</strong>
+            <strong>{projectTitle(projectFor(board.projects, f.project))}</strong>
             <code>{f.folder}</code>
           </div>
-          <button className="text-link" disabled={busy} onClick={() => update('remove', f.id)}>
+          <button
+            className="text-link"
+            disabled={busy}
+            aria-description={projectTitle(projectFor(board.projects, f.project)) + ' · ' + f.folder}
+            onClick={() => update('remove', f.id)}
+          >
             停止监控
           </button>
           {!archive.enabled ? (
@@ -251,7 +257,7 @@ function WatchFolders({ board, refresh }: { board: Board; refresh: () => Promise
                     </option>
                     {available.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}
+                        {projectTitle(p)}
                       </option>
                     ))}
                   </select>
@@ -433,7 +439,8 @@ export function StorageDialog({
                       {im.name} · V{im.snapshot.version}
                     </strong>
                     <span>
-                      {projectFor(board.projects, im.project).name} · 第 {tasks.get(im.task)?.number} 轮
+                      {projectTitle(projectFor(board.projects, im.project))} · 第 {tasks.get(im.task)?.number}{' '}
+                      轮
                     </span>
                     <span>{fullDate(im.snapshot.captured)}</span>
                   </div>
@@ -441,6 +448,7 @@ export function StorageDialog({
                     className="icon-btn"
                     disabled={busy}
                     aria-label={'移除快照 ' + im.name + ' V' + im.snapshot.version}
+                    aria-description={projectTitle(projectFor(board.projects, im.project))}
                     onClick={() => ask(im.id)}
                   >
                     <Trash2 size={16} />

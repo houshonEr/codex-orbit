@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useImageCommand } from './CommandLinks'
 import { useState, useEffect, useRef, useCallback, type PointerEvent } from 'react'
 import {
@@ -651,7 +652,7 @@ function Access({
             <div className="co-verify">
               <b>确认授权 {peer.name}</b>
               <p>
-                {project.name} · {minutes} 分钟内最多 30 次。可读取本项目待办，不授予执行或对话权限。
+                {projectTitle(project)} · {minutes} 分钟内最多 30 次。可读取本项目待办，不授予执行或对话权限。
               </p>
               <div className="co-line">
                 <button className="text-link" onClick={() => arm(false)}>

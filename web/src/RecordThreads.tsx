@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Images, LayoutGrid, List, MessagesSquare } from 'lucide-react'
 import { fullDate, projectFor, relative, type Layout, type Task, type TaskActions } from './model'
@@ -139,7 +140,11 @@ function Conversation({ items, actions, now }: Props & { items: Task[] }) {
   const Icon = open ? ChevronUp : ChevronDown
   const multiple = items.length > 1
   return (
-    <article className="rt-card" data-open={multiple && open} aria-label={project.name + ' · ' + head.title}>
+    <article
+      className="rt-card"
+      data-open={multiple && open}
+      aria-label={projectTitle(project) + ' · ' + head.title}
+    >
       <header>
         <ProjectLabel project={project} />
         {multiple ? (

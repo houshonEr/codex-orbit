@@ -92,7 +92,7 @@ import { InboxEntry, inboxSources, type InboxFilter } from './ControlInbox'
 import { ReceiptDesk, ReceiptEntry, Recheck } from './ControlReceipts'
 import { DialogueReply } from './DialogueReply'
 import { InboxNext } from './InboxNext'
-import { projectTitle, useOpenedProject, withProjectTitles } from './ProjectTitle'
+import { projectTitle, useOpenedProject } from './ProjectTitle'
 
 export type { ControlSeed } from './controlState'
 
@@ -108,8 +108,7 @@ type Props = {
 
 export default function Control(props: Props) {
   const { view } = useFeed()
-  const board = useMemo(() => withProjectTitles(props.board), [props.board])
-  const page = <ControlPage {...props} board={board} />
+  const page = <ControlPage {...props} />
   if (props.local) return page
   return <SteerDrafts key={view}>{page}</SteerDrafts>
 }

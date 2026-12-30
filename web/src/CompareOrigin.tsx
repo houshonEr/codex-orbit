@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useFeed } from './feed'
 import { fullDate, roles, type ArchiveItem, type Board, type Photo, type Project, type Task } from './model'
+import { projectTitle } from './ProjectTitle'
 import { Modal, ProjectMark, StateBadge } from './ui'
 import './CompareOrigin.css'
 
@@ -138,7 +139,7 @@ function RecordView({ row }: { row: Origin }) {
     <div className="go-scroll" tabIndex={0} aria-label="来源记录">
       <div className="go-project">
         <ProjectMark project={project} />
-        <span>{project.name}</span>
+        <span>{projectTitle(project)}</span>
         <StateBadge state={task.state} mini />
       </div>
       <h3>
@@ -238,12 +239,15 @@ export function CompareOrigin({ sides, initial, thumbs, close }: Props) {
         <div className="go-switch" role="group" aria-label="选择核对图片" ref={buttons}>
           {sides.map(({ photo, project }, i) => {
             const letter = i ? 'B' : 'A'
+            const title = projectTitle(project)
+            const description = title + ' · ' + photo.name
             return (
               <button
                 key={letter}
                 aria-label={'核对 ' + letter + ' 图来源'}
+                aria-description={description}
                 aria-pressed={selected === i}
-                title={project.name + ' · ' + photo.name}
+                title={description}
                 onClick={() => choose(i)}
               >
                 <Tile image={thumbs[i]} />
@@ -251,7 +255,7 @@ export function CompareOrigin({ sides, initial, thumbs, close }: Props) {
                   <b>{letter}</b>V{photo.snapshot.version}
                   {selected === i && <Check size={15} />}
                 </span>
-                <span className="go-name">{project.name}</span>
+                <span className={title === project.name ? 'go-name' : 'go-name go-namesake'}>{title}</span>
               </button>
             )
           })}

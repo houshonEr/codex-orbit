@@ -35,7 +35,7 @@ export function homeProjectLabels({ projects }: Pick<Board, 'projects'>) {
   }
 }
 
-// Only the control page gets these copies. Keep raw names for searches,
+// Project titles are derived from the full board before filtering. Raw names remain for searches,
 // eligibility and identity checks. This key cannot appear in JSON requests.
 const display = Symbol('project title')
 type Titled = Project & { [display]?: string }

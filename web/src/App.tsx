@@ -56,7 +56,7 @@ import { Brand, Close, Empty, Modal, ProjectMark, Spinner } from './ui'
 import { Signals, backgroundAlerts } from './Signals'
 import { CollaborationProvider } from './Collab'
 import { CommandContext, useCommandSummary } from './CommandLinks'
-import { homeProjectLabels } from './ProjectTitle'
+import { projectTitle, withProjectTitles } from './ProjectTitle'
 import { Deadline } from './DialogueDeadline'
 import { useVersionNotice } from './VersionNotice'
 import type { ControlSeed } from './Control'
@@ -147,7 +147,8 @@ export default function App({
   const isMobile = info.role === 'mobile'
   const [offline, setOffline] = useState(false)
   const versionNotice = useVersionNotice(openingVersion, info, offline)
-  const [board, setBoard] = useState<Board>(empty)
+  const [source, setBoard] = useState<Board>(empty)
+  const board = useMemo(() => withProjectTitles(source), [source])
   const previous = useRef<BoardVersion | null>(null)
   const working = useRef<AbortController | undefined>(undefined)
   const mounted = useRef(true)
@@ -352,7 +353,7 @@ export default function App({
         : query
           ? '搜索结果'
           : project
-            ? projectFor(board.projects, project).name
+            ? projectTitle(projectFor(board.projects, project))
             : navigation.find((it) => it[0] === view)?.[1]) + ' · 星轨 Codex'
   }, [selected, board, view, project, query, isMobile])
   const setLayout = (m: Layout) => {
@@ -484,7 +485,6 @@ export default function App({
   const foldersShown = board.projects
     .filter((p) => !p.profile?.archived)
     .sort((a, b) => Number(!!b.profile?.pinned) - Number(!!a.profile?.pinned))
-  const projectLabel = useMemo(() => homeProjectLabels({ projects: board.projects }), [board.projects])
   const err = offline || board.warning || board.mode === 'missing'
   const current = board.tasks.find((t) => t.id === selected)
   const keyword = query.trim()
@@ -548,7 +548,7 @@ export default function App({
             {foldersShown.map((p) => {
               const own = board.tasks.filter((t) => t.project === p.id)
               const live = own.some((t) => t.state === 'running')
-              const name = projectLabel(p.id, p.name)
+              const name = projectTitle(p)
               return (
                 <button
                   key={p.id}
@@ -753,7 +753,7 @@ export default function App({
             (view === 'home' || view === 'projects' || (project !== pulseId && pulseMode !== 'enabled')) && (
               <button className={'dialogue-pulse ' + pulseMode} onClick={() => openRelay(pulseId)}>
                 <MessagesSquare size={18} />
-                <span>{projectLabel(pulseProject.id, pulseProject.name)}</span>
+                <span>{projectTitle(pulseProject)}</span>
                 <strong>
                   {pulseMode === 'waiting'
                     ? '对话等你回复'

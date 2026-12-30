@@ -12,6 +12,7 @@ import {
   type View,
 } from './model'
 import { Close, Modal, ProjectLabel, StateBadge } from './ui'
+import { projectTitle } from './ProjectTitle'
 
 export function PlanProgress({ task, highlight, open }: { task: Task; highlight: string; open: () => void }) {
   const plan = task.brief
@@ -239,7 +240,7 @@ export function ProjectPulse({
               type="button"
               key={p.id}
               onClick={() => navigate('project', p.id)}
-              title={p.name + ' · 查看项目时间轴'}
+              title={projectTitle(p) + ' · 查看项目时间轴'}
             >
               <ProjectLabel project={p} />
               <time title={fullDate(t.updated)}>{relative(t.updated, now)}</time>

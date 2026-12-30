@@ -28,6 +28,7 @@ import {
   type Task,
   type TaskActions,
 } from './model'
+import { projectTitle } from './ProjectTitle'
 import { ProjectLabel, SaveButton } from './ui'
 
 const layouts = [
@@ -120,11 +121,13 @@ export function ArchiveTools({
 
 export function ComparisonTray({
   pair,
+  projects,
   remove,
   close,
   compare,
 }: {
   pair: ArchiveItem[]
+  projects: TaskActions['projects']
   remove: (id: string) => void
   close: () => void
   compare: () => void
@@ -133,26 +136,32 @@ export function ComparisonTray({
     <div className="archive-tray" role="group" aria-label="自由对比选图">
       {['A', 'B'].map((letter, i) => {
         const shot = pair[i]
-        return shot ? (
+        if (!shot)
+          return (
+            <div key={letter} className="archive-slot vacant">
+              <strong>{letter}</strong>
+              <Plus size={16} />
+              <span>选择图片</span>
+            </div>
+          )
+        const project = projectFor(projects, shot.project)
+        const title = projectTitle(project)
+        const name = title === project.name ? shot.name : title + ' · ' + shot.name
+        return (
           <button
             key={letter}
             className="archive-slot"
             aria-label={'移除对比图 ' + letter}
+            aria-description={name + ' · ' + version(shot)}
             onClick={() => remove(shot.id)}
-            title={shot.name + ' · ' + version(shot)}
+            title={name + ' · ' + version(shot)}
           >
             <strong>{letter}</strong>
             <Picture photo={shot} small />
-            <span>{shot.name}</span>
+            <span>{name}</span>
             <small>{version(shot)}</small>
             <X size={15} />
           </button>
-        ) : (
-          <div key={letter} className="archive-slot vacant">
-            <strong>{letter}</strong>
-            <Plus size={16} />
-            <span>选择图片</span>
-          </div>
         )
       })}
       <button className="primary" disabled={pair.length !== 2} onClick={compare}>

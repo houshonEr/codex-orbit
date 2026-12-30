@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, CircleHelp, SearchCheck, RotateCw, TextSearch, ArrowRight } from 'lucide-react'
 import { useFeed } from './feed'
@@ -322,7 +323,7 @@ function Evidence({ query, task, project, open, close }: Props & { close: () => 
         <div className="popup-body rs-body">
           <div className="rs-id">
             <span>
-              {project.name} · 第 {task.number} 轮
+              {projectTitle(project)} · 第 {task.number} 轮
             </span>
             <strong>{task.title}</strong>
           </div>

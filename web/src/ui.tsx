@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useFeed } from './feed'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -198,7 +199,7 @@ export function ProjectLabel({ project }: { project: Project }) {
   return (
     <span className="project-label">
       <ProjectMark size={15} project={project} />
-      <span>{project.name}</span>
+      <span>{projectTitle(project)}</span>
     </span>
   )
 }

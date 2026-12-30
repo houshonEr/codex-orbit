@@ -33,6 +33,7 @@ import {
   Waypoints,
 } from 'lucide-react'
 import { useFeed } from './feed'
+import { projectTitle } from './ProjectTitle'
 import { MilestoneDialog, Milestones, ProjectControls } from './ProjectProfile'
 import { ProjectFiles, ProjectGallery } from './ProjectPanels'
 import { Collaboration } from './Collab'
@@ -189,8 +190,12 @@ function ProjectCard({
         <div className="project-title">
           <ProjectMark project={project} size={19} />
           <h2>
-            <button className="stretch" title={project.name} onClick={() => navigate('project', project.id)}>
-              {project.name}
+            <button
+              className="stretch"
+              title={projectTitle(project)}
+              onClick={() => navigate('project', project.id)}
+            >
+              {projectTitle(project)}
             </button>
           </h2>
           {pinned && !actions.manage && <Pin size={14} />}
@@ -567,7 +572,7 @@ export function ProjectDesk({
           >
             {board.projects.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {projectTitle(p)}
                 {p.profile?.archived ? ' · 已归档' : ''}
               </option>
             ))}
@@ -589,7 +594,7 @@ export function ProjectDesk({
         <div className="desk-info">
           <div className="desk-title">
             <ProjectMark project={project} size={24} />
-            <h1 title={project.name}>{project.name}</h1>
+            <h1 title={projectTitle(project)}>{projectTitle(project)}</h1>
             {project.profile?.archived && <span>已归档</span>}
           </div>
           <Description

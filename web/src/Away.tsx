@@ -3,6 +3,7 @@ import type { Board, Photo, Project, Task } from './model'
 import { useFeed } from './feed'
 import { useState } from 'react'
 import { ProjectMark } from './ui'
+import { projectTitle } from './ProjectTitle'
 import type { Hub } from './ControlHub'
 import type { TurnKey } from './recentTurns'
 import './Away.css'
@@ -115,7 +116,7 @@ export function FinishedCard({
     <article className="qa-finished" data-success={success}>
       <span className="qs-identity">
         <ProjectMark project={project} />
-        <strong>{project.name}</strong>
+        <strong>{projectTitle(project)}</strong>
         <span>第 {task.number} 轮</span>
       </span>
       <b>{task.title}</b>
@@ -140,7 +141,7 @@ export function FinishedCard({
         <button
           className="secondary"
           onClick={show}
-          aria-label={[label, project.name, '第 ' + task.number + ' 轮', task.title].join(' · ')}
+          aria-label={[label, projectTitle(project), '第 ' + task.number + ' 轮', task.title].join(' · ')}
         >
           {label}
           <ArrowUpRight size={14} />

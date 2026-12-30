@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { reportRanges, type Board, type Project } from './model'
 import { useFeed } from './feed'
+import { projectTitle } from './ProjectTitle'
 import { Modal, Close } from './ui'
 import './report.css'
 
@@ -109,7 +110,7 @@ export default function ReportDialog({
           <section className="report-plate">
             <div>
               <small>ORBIT　/　PROJECT REPORT</small>
-              <h3>{project.name}</h3>
+              <h3>{projectTitle(project)}</h3>
               <p>
                 {ids.size} 轮任务　·　{selected.filter((t) => marks.has(t.id)).length} 个里程碑
                 {images && !!snaps.length ? '　·　' + snaps.length + ' 版成果' : ''}

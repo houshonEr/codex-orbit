@@ -18,6 +18,7 @@ import {
   Timer,
 } from 'lucide-react'
 import { useFeed } from './feed'
+import { projectTitle } from './ProjectTitle'
 import {
   getPref,
   pref,
@@ -227,7 +228,7 @@ export function Attention({ actions, board, now }: { actions: TaskActions; board
           <span className="attention-label">
             <small>
               <strong>手机协作</strong>
-              {projectFor(board.projects, current.project).name}
+              {projectTitle(projectFor(board.projects, current.project))}
             </small>
             <b>
               {current.open ? current.open + ' 条待办 · ' : ''}剩余 {current.remaining} 次 ·{' '}
@@ -250,7 +251,7 @@ export function Attention({ actions, board, now }: { actions: TaskActions; board
             <span className="attention-label">
               <small>
                 <strong>{row.label}</strong>
-                {projectFor(board.projects, id).name}
+                {projectTitle(projectFor(board.projects, id))}
               </small>
               <b>{row.title}</b>
             </span>
@@ -328,7 +329,7 @@ export function LatestArt({
         <div className="art-caption">
           <small>
             <span>
-              {projectFor(board.projects, current.project).name}
+              {projectTitle(projectFor(board.projects, current.project))}
               {task && ' · 第 ' + task.number + ' 轮'}
             </span>
             <Clock3 size={12} />

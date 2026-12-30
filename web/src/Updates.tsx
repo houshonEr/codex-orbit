@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Bell,
@@ -176,7 +177,7 @@ function Entry({
                 ? '已结束'
                 : labels[t.news.kind]}
           </span>
-          <span>{projectFor(actions.projects, t.project).name}</span>
+          <span>{projectTitle(projectFor(actions.projects, t.project))}</span>
           <time>{relative(capture || t.news.time, now)}</time>
         </div>
         <strong>{t.title}</strong>
@@ -324,7 +325,7 @@ function RecapGroup({
     <section className="recap-group">
       <button className="recap-project" aria-expanded={open} onClick={() => toggle(!open)}>
         <ChevronRight size={16} />
-        <strong>{projectFor(actions.projects, id).name}</strong>
+        <strong>{projectTitle(projectFor(actions.projects, id))}</strong>
         <span className="count">{tasks.length}</span>
       </button>
       {open && (
@@ -428,7 +429,7 @@ export function Updates({
                   }}
                 >
                   <Bell size={15} />
-                  {projectFor(board.projects, p.project).name} · {p.open} 条协作待办
+                  {projectTitle(projectFor(board.projects, p.project))} · {p.open} 条协作待办
                   <ChevronRight size={14} />
                 </button>
               ))}

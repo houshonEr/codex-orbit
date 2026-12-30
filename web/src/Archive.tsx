@@ -48,6 +48,7 @@ import {
   type Task,
   type TaskActions,
 } from './model'
+import { projectTitle } from './ProjectTitle'
 import { Close, Empty, Modal, ProjectLabel, SaveButton } from './ui'
 import './archive.css'
 import './AlbumExport.css'
@@ -326,6 +327,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
   const focusCard = useRef<HTMLButtonElement>(null)
   const tasks = useMemo(() => new Map(board.tasks.map((t) => [t.id, t])), [board.tasks])
   const projects = useMemo(() => new Map(board.projects.map((p) => [p.id, p.name])), [board.projects])
+  const titles = useMemo(() => new Map(board.projects.map((p) => [p.id, projectTitle(p)])), [board.projects])
   const library = useMemo(() => {
     const photos = new Map<string, ArchiveItem>()
     const folders = new Set<string>()
@@ -486,7 +488,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
       scope={scope}
       pair={library.photos.size ? pair : undefined}
       photos={library.photos}
-      projects={projects}
+      projects={titles}
       tasks={tasks}
       restore={(items) => {
         setChoices(items)
@@ -684,7 +686,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
               change={(project) => change({ project })}
               options={[
                 ['', '全部项目'],
-                ...[...projects].filter(
+                ...[...titles].filter(
                   ([id]) => library.folders.has(id) || id === initialProject || id === filter.project,
                 ),
                 ...(filter.project && !projects.has(filter.project)
@@ -784,6 +786,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
             <div className="sp-dock">
               <ComparisonTray
                 pair={pair}
+                projects={board.projects}
                 remove={togglePair}
                 close={() => setChoices(undefined)}
                 compare={() => compare(pair)}
@@ -855,7 +858,7 @@ export function Archive({ board, access, actions, now, local, settings, initial,
           sources={
             viewer.manual
               ? images.map((p) =>
-                  [projects.get(p.project), '第 ' + tasks.get(p.task)!.number + ' 轮']
+                  [titles.get(p.project), '第 ' + tasks.get(p.task)!.number + ' 轮']
                     .filter(Boolean)
                     .join(' · '),
                 )

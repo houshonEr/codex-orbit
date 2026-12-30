@@ -12,6 +12,7 @@ import {
   Wand2,
 } from 'lucide-react'
 import { useFeed } from './feed'
+import { projectTitle } from './ProjectTitle'
 import {
   date,
   fullDate,
@@ -132,7 +133,7 @@ function ProfileDialog({
           <Close action={exit} />
         </header>
         <div className="popup-body">
-          <strong className="dialog-project-name">{project.name}</strong>
+          <strong className="dialog-project-name">{projectTitle(project)}</strong>
           <label className="profile-field">
             项目介绍 <small>{description.length} / 240</small>
             <textarea

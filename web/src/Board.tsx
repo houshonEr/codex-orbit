@@ -1,4 +1,5 @@
 import { CompletedRecap } from './CompletedRecap'
+import { projectTitle } from './ProjectTitle'
 import { CommandStrip } from './CommandLinks'
 import { FilterChips, MoreFilters, useRecordFilters } from './RecordFilters'
 import { Attention, LatestArt, useHomeLayout } from './HomePanels'
@@ -457,13 +458,13 @@ export function Records({
         {!project && (
           <label className="select-input">
             <ListFilter size={15} />
-            <span>{projectId ? projectFor(board.projects, projectId).name : '全部项目'}</span>
+            <span>{projectId ? projectTitle(projectFor(board.projects, projectId)) : '全部项目'}</span>
             <ChevronDown size={13} />
             <select aria-label="按项目筛选" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
               <option value="">全部项目</option>
               {board.projects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}
+                  {projectTitle(p)}
                 </option>
               ))}
             </select>

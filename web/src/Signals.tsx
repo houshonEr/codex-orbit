@@ -1,3 +1,4 @@
+import { projectTitle } from './ProjectTitle'
 import { useEffect, useRef, useState } from 'react'
 import { Bell, ChevronRight, Moon, SlidersHorizontal } from 'lucide-react'
 import { useFeed } from './feed'
@@ -156,7 +157,7 @@ export function SignalSettings({ projects }: { projects: Project[] }) {
                     })
                   }
                 />
-                {p.name}
+                {projectTitle(p)}
               </label>
             ))}
           </details>
