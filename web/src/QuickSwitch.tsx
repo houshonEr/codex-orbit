@@ -14,12 +14,12 @@ import {
 import { hubRows, Switch, useHub, type Row } from './ControlHub'
 import { exactTurn } from './CommandLinks'
 import { HubSync } from './HubSync'
-import { homeProjectLabels } from './ProjectTitle'
+import { homeProjectLabels, projectStamp } from './ProjectTitle'
 import { SwitchScope } from './SwitchScope'
 import { WatchBar, selectable as ready, useSwitchWatch } from './SwitchWatch'
 import { useHeldProgress } from './HeldProgress'
 import { PinButton, usePinned, type PinProps } from './HubPins'
-import { Preview, usePreview } from './HubPreview'
+import { Preview, previewKey, usePreview } from './HubPreview'
 import { usePreviewLocate } from './PreviewLocate'
 import { switchReason } from './Readiness'
 import { temporaryMember } from './TemporaryControl'
@@ -44,6 +44,7 @@ const filters = { all: '全部', running: '进行中', interrupted: '已中断' 
 const limit = 16
 const turnKey = ({ task }: Row) =>
   JSON.stringify([task.project, task.id, task.thread, task.number, task.started])
+const returnKey = (row: Row) => JSON.stringify([previewKey(row), projectStamp(row.project), row.task.title])
 
 export function QuickSwitch(props: Props) {
   const { recent, board, close } = props
@@ -71,6 +72,35 @@ export function QuickSwitch(props: Props) {
   const location = usePreviewLocate(preview, gate)
   const list = useRef<HTMLDivElement>(null)
   const scroll = useRef<number>(undefined)
+  // The confirmation replaces the whole list. Restore only the reviewed
+  // turn, never the item that happens to occupy its previous position.
+  const reviewScroll = useRef<number>(undefined)
+  const [returned, mark] = useState<{ key: string; epoch: number }>()
+  const target = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!returned) return
+    const button = target.current
+    const body = list.current?.closest<HTMLElement>('.popup-body')
+    const top = reviewScroll.current
+    reviewScroll.current = undefined
+    if (!body || !button?.isConnected || !gate.current() || returned.epoch !== gate.epoch) {
+      mark(undefined)
+      return
+    }
+    if (top === undefined) return
+    body.scrollTop = top
+    button.focus({ preventScroll: true })
+    const bounds = body.getBoundingClientRect()
+    const card = button.closest('.qs-card') ?? button
+    const rect = card.getBoundingClientRect()
+    if (rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1)
+      (rect.height > bounds.height ? button : card).scrollIntoView({ block: 'center', inline: 'nearest' })
+  })
+  useEffect(() => {
+    if (!returned) return
+    const timer = window.setTimeout(() => mark(undefined), 2400)
+    return () => window.clearTimeout(timer)
+  }, [returned])
   // A keyboard pin can move a card to another section. Keep focus on that
   // exact turn, or return to the filters if it left this view.
   useLayoutEffect(() => {
@@ -125,12 +155,11 @@ export function QuickSwitch(props: Props) {
         gate={gate}
         row={review}
         data={data}
-        close={() => {
+        close={(returnToRow) => {
+          if (returnToRow) mark({ key: returnKey(review), epoch: review.epoch })
+          else reviewScroll.current = undefined
           gate.clear()
           select(undefined)
-          requestAnimationFrame(() =>
-            document.querySelector<HTMLButtonElement>('dialog[open] .qs-row[data-return="true"]')?.focus(),
-          )
         }}
         active={current}
         temporaryProject={temp && projects.get(temp.project)}
@@ -197,6 +226,7 @@ export function QuickSwitch(props: Props) {
       />
     )
   function reset() {
+    mark(undefined)
     more(limit)
     expand(limit)
     toggle(false)
@@ -211,6 +241,8 @@ export function QuickSwitch(props: Props) {
   }
   function reviewTarget(row: Row) {
     if (!gate.current() || row.epoch !== gate.epoch || !ready(row)) return
+    reviewScroll.current = list.current?.closest('.popup-body')?.scrollTop ?? 0
+    mark(undefined)
     watch.clear()
     remember(turnKey(row))
     ask(undefined)
@@ -248,6 +280,7 @@ export function QuickSwitch(props: Props) {
     if (!ready(row)) return held(row)
     const { task, turn, project } = row
     const paused = turn.state === 'interrupted'
+    const located = !!returned && returned.epoch === row.epoch && returned.key === returnKey(row)
     const prior = recent.keys[recentIndex(recent.keys, row)]
     return (
       <div key={task.id} className="qs-card" data-paused={paused} data-pinned={saved.has(row)}>
@@ -281,9 +314,10 @@ export function QuickSwitch(props: Props) {
           </button>
           <button
             className="qs-row"
+            ref={located ? target : undefined}
             aria-label={'选择任务 · ' + caption(row)}
             title={caption(row)}
-            data-return={turnKey(row) === last}
+            data-located={located || undefined}
             onClick={() => reviewTarget(row)}
           >
             {paused ? '定位原对话' : '接管任务'}

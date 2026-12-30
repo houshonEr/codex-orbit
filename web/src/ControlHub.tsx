@@ -1132,7 +1132,7 @@ export function Switch({
   gate: Gate
   row: Row
   data: Hub
-  close: () => void
+  close: (returnToRow: boolean) => void
   active?: Row
   sourceProject?: Project
   latestTask?: Task
@@ -1184,16 +1184,17 @@ export function Switch({
     valid && !receipt ? latestTask : undefined,
     gate.sampled,
   )
+  const leave = () => close(!!valid && !receipt && gate.current())
   return (
     <Sheet
       title={title}
       icon={MonitorSmartphone}
       busy={gate.busy}
-      close={close}
+      close={leave}
       error={receipt ? undefined : gate.error}
       footer={
         <>
-          <button className="secondary" disabled={gate.busy} onClick={close}>
+          <button className="secondary" disabled={gate.busy} onClick={leave}>
             返回
           </button>
           {receipt

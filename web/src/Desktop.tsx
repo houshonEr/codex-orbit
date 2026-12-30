@@ -36,7 +36,7 @@ import { useFeed } from './feed'
 import { ProjectMark } from './ui'
 import { Choice, Sheet } from './ControlParts'
 import { LiveRoute, queueRisk } from './LiveTools'
-import { DraftBar, useSteerDraft } from './SteerDraft'
+import { DraftBar, DraftTime, useSteerDraft } from './SteerDraft'
 import './Desktop.css'
 
 type Setup = { gate: Gate; project: Project; candidates: Task[] }
@@ -1189,9 +1189,10 @@ export function DesktopCard(props: Props) {
                 )}
               </div>
             )}
-            {can('steer') && draft?.saved && draft.available && (
-              <p role="status" className="sd-saved">
-                已暂存本轮草稿，点「追加指令」取回。
+            {can('steer') && draft?.saved && draft.available && draft.seconds > 0 && (
+              <p className="sd-saved">
+                <span role="status">已暂存本轮草稿，点「追加指令」取回。</span>
+                <DraftTime seconds={draft.seconds} />
               </p>
             )}
             {!needsReview && progress && progress !== task?.title && (

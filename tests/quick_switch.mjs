@@ -224,6 +224,27 @@ await fixture(async ({ phone, call }) => {
   const scrollTop = () => list.locator('.popup-body').evaluate((el) => el.scrollTop)
   const choices = (root) => root.getByRole('button', { name: /^选择任务 · / })
   const unchanged = () => assert.deepEqual(writes, expected)
+  async function backToRow(t, label) {
+    const row = entry(t)
+    await row.evaluate((el) => el.closest('.qs-card').scrollIntoView({ block: 'center' }))
+    const top = await scrollTop()
+    await row.click()
+    const confirm = t.state === 'interrupted' ? paused : review
+    await confirm.waitFor()
+    if (t === c) await page.keyboard.press('Escape')
+    else await button(confirm, '返回').click()
+    await list.locator('.qs-row[data-located=true]:focus').waitFor()
+    assert.equal(await row.getAttribute('data-located'), 'true')
+    assert.equal(await list.locator('button[data-located=true]').count(), 1)
+    assert(Math.abs((await scrollTop()) - top) < 3)
+    if (process.env.ORBIT_RETURN_SHOTS) {
+      await page.mouse.move(1, 1)
+      await sharp(await page.screenshot({ animations: 'disabled' }))
+        .webp({ quality: 93 })
+        .toFile(process.env.ORBIT_RETURN_SHOTS + '/' + label + '992.webp')
+    }
+    unchanged()
+  }
   async function view(t) {
     await peek(t).click()
     await viewer.getByRole('heading', { name: t.title, exact: true }).waitFor()
@@ -339,7 +360,10 @@ await fixture(async ({ phone, call }) => {
   assert.equal(await search.inputValue(), '第')
   assert(Math.abs((await scrollTop()) - top) < 3)
   assert(await peek(c).evaluate((el) => el === document.activeElement))
+  await backToRow(c, 'backpaused')
+  assert.equal(await search.inputValue(), '第')
   await search.clear()
+  assert.equal(await list.locator('[data-located=true]').count(), 0)
   await button(list, '重新核对').click()
   await search.fill('微型博物馆')
   assert.equal(await choices(list).count(), 1)
@@ -361,6 +385,8 @@ await fixture(async ({ phone, call }) => {
   await review.getByText(/任务或授权已变化/).waitFor()
   assert.equal(await button(review, '确认接管').count(), 0)
   await button(review, '返回').click()
+  await list.waitFor()
+  assert.equal(await list.locator('[data-located=true],.qs-row:focus').count(), 0)
   await entry(b).click()
   await button(review, '确认接管').waitFor()
   // Drop only hub polling so we can verify the open review stays invalid.
@@ -371,6 +397,8 @@ await fixture(async ({ phone, call }) => {
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await review.getByText(/任务或授权已变化/).waitFor()
   await button(review, '返回').click()
+  await list.waitFor()
+  assert.equal(await list.locator('[data-located=true],.qs-row:focus').count(), 0)
   await button(list, '返回控制').click()
   for (const width of [1200, 390]) {
     await page.setViewportSize({ width, height: 980 })
@@ -380,6 +408,9 @@ await fixture(async ({ phone, call }) => {
   }
   await open()
   await layout('list390')
+  await backToRow(e, 'backrunning')
+  await list.locator('[data-located=true]').waitFor({ state: 'detached' })
+  assert(await entry(e).evaluate((el) => el === document.activeElement))
   await checkView('list')
   await search.fill('潮汐观测站')
   await view(b)

@@ -1,5 +1,6 @@
 // No real account, desktop or command. Intercept every control operation on a disposable board.
 import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
 import sharp from 'sharp'
 import { button, fixture, inspect } from './studio110.mjs'
 
@@ -29,6 +30,8 @@ await fixture(async ({ phone, pc, call }) => {
   const turns = [first, second, third, temp, turn(a, 6, '生成北极星图例')]
   const rights = ['execute', 'interrupt', 'approve']
   const until = Date.now() + 3_600_000
+  let lease = until
+  let expired = false
   const projectName = (p) => projects.find((x) => x.id === p).name
   let current = first,
     revision = 1,
@@ -45,7 +48,11 @@ await fixture(async ({ phone, pc, call }) => {
   const note = '先检查潮汐表的字号。'
   const localOnly = '只在这一页保留的文字'
   const ticket = () => String(revision).padStart(32, '0')
-  const meta = () => ({ temporaryProject: t, temporaryUntil: until, serverTime: Date.now() })
+  const meta = () => ({
+    temporaryProject: t,
+    temporaryUntil: until,
+    serverTime: expired ? until : Date.now(),
+  })
   const status = (project, local = false) => {
     const active = current.project === project && !revoked
     return {
@@ -57,7 +64,7 @@ await fixture(async ({ phone, pc, call }) => {
       parked: !active && project === t,
       resumed: active && project !== t,
       rights,
-      until,
+      until: project === t ? until : lease,
       rev: 'demo-' + revision,
       channel: project === t ? 'retained' : 'mobile-' + revision,
       draftScope: legacy || !active || local ? undefined : 'authority-' + scope + '-' + project,
@@ -66,7 +73,13 @@ await fixture(async ({ phone, pc, call }) => {
       trust:
         project === t || revoked
           ? null
-          : { project, rights, device: '', id: 'trust-' + revision, until: until + 86400_000 },
+          : {
+              project,
+              rights,
+              device: '',
+              id: 'trust-' + revision,
+              until: expired ? until : until + 86400_000,
+            },
       pick: null,
       auto: null,
       desktop: active
@@ -191,9 +204,29 @@ await fixture(async ({ phone, pc, call }) => {
   const save = button(modal, '暂存并关闭'),
     take = button(modal, '取回'),
     drop = button(modal, '丢弃'),
+    preserve = button(modal, '保留草稿'),
+    discard = button(modal, '确认丢弃'),
     preview = button(modal, '预览指令'),
     confirm = button(modal, '确认追加')
   const card = page.locator('.dt-card')
+  async function seconds(scope) {
+    const timer = scope.getByRole('timer')
+    const label = await timer.innerText()
+    const match = /^剩余 (\d+) 分 (\d+) 秒$/.exec(label)
+    if (match) return Number(match[1]) * 60 + Number(match[2])
+    assert.match(label, /^\d+ 秒后清除$/)
+    return parseInt(label, 10)
+  }
+  async function screenshot(label) {
+    await inspectDraft()
+    const dir = process.env.ORBIT_DRAFT_SHOTS
+    if (!dir) return
+    await mkdir(dir, { recursive: true })
+    await page.mouse.move(0, 0)
+    await sharp(await page.screenshot({ animations: 'disabled' }))
+      .webp({ quality: 93 })
+      .toFile(dir + '/' + label + '982.webp')
+  }
   async function enter() {
     await page.locator('.mobile-nav .command-nav').click()
     await page.locator('.hb-current').click()
@@ -255,7 +288,7 @@ await fixture(async ({ phone, pc, call }) => {
   async function inspectTemporary() {
     await button(page, '查看临时控制').click()
     await page.locator('.kp-banner[data-state=parked]').waitFor()
-    assert.equal(await page.locator('.sd-bar,.sd-saved').count(), 0)
+    assert.equal(await page.locator('.sd-bar,.sd-saved,.sd-time').count(), 0)
     assert.equal(await page.getByText(localOnly, { exact: false }).count(), 0)
     assert.deepEqual(sent, [])
   }
@@ -272,7 +305,16 @@ await fixture(async ({ phone, pc, call }) => {
   await save.click()
   await card.locator('.sd-saved').waitFor()
   await inspectDraft('saved')
+  const original = await seconds(card)
+  assert.ok(original <= 600 && original > 570)
+  await card.locator('.sd-saved').scrollIntoViewIfNeeded()
+  await screenshot('draftnotice')
+  await page.waitForFunction(
+    (label) => document.querySelector('.sd-saved .sd-time')?.innerText !== label,
+    await card.locator('.sd-time').innerText(),
+  )
   await visit(second)
+  assert.equal(await card.locator('.sd-time').count(), 0)
   await keep(note)
   await visit(third)
   await open()
@@ -281,6 +323,8 @@ await fixture(async ({ phone, pc, call }) => {
   await visit(first)
   await open()
   await take.waitFor()
+  assert.ok((await seconds(modal)) < original, 'returning to the task must not restart the countdown')
+  await screenshot('draftrestore')
   await inspectDraft('back')
   await page.setViewportSize({ width: 320, height: 780 })
   await input.fill('我已经在输入另一条指令')
@@ -306,8 +350,24 @@ await fixture(async ({ phone, pc, call }) => {
   await open()
   await page.setViewportSize({ width: 1120, height: 850 })
   await inspectDraft('wide')
+  await drop.press('Enter')
+  await discard.waitFor()
+  assert.equal(await take.count(), 0)
+  assert.ok(!(await modal.innerText()).includes(note))
+  await page.keyboard.press('Escape')
+  await take.waitFor()
+  assert.ok(await drop.evaluate((el) => el === document.activeElement))
   await drop.click()
+  await preserve.click()
+  await take.waitFor()
   assert.equal(await input.inputValue(), '')
+  await input.fill('保留当前正在编辑的指令')
+  await drop.click()
+  await discard.click()
+  assert.equal(await input.inputValue(), '保留当前正在编辑的指令')
+  assert.equal(await take.count(), 0)
+  assert.equal(await modal.locator('.sd-time').count(), 0)
+  assert.deepEqual(sent, [])
   await close()
   await page.setViewportSize({ width: 390, height: 880 })
   await visit(first)
@@ -328,6 +388,39 @@ await fixture(async ({ phone, pc, call }) => {
   await open()
   assert.equal(await take.count(), 0)
   await close()
+
+  // A short original grant must cap the draft even after authority is refreshed.
+  // Leaving the discard question open must neither reveal nor retain the text.
+  lease = Date.now() + 52_000
+  await read()
+  await keep(localOnly)
+  const capped = await seconds(card)
+  assert.ok(capped > 0 && capped <= 52)
+  await open()
+  assert.ok((await seconds(modal)) <= capped)
+  await drop.click()
+  await discard.waitFor()
+  await screenshot('draftdiscard')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await inspectDraft()
+  assert.equal(await page.getByText(localOnly, { exact: false }).count(), 0)
+  lease = until
+  await read()
+  assert.ok((await seconds(modal)) <= capped)
+  await page.evaluate(() => {
+    const now = performance.now.bind(performance)
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => now() + 60_000 })
+  })
+  await discard.waitFor({ state: 'hidden' })
+  await page.evaluate(() => {
+    delete performance.now
+  })
+  await read()
+  assert.equal(await take.count(), 0)
+  assert.equal(await page.locator('.sd-time').count(), 0)
+  assert.deepEqual(sent, [])
+  await close()
+  await page.setViewportSize({ width: 390, height: 880 })
 
   // Checking the retained project's queue is not a desktop switch. The draft stays
   // private until a fresh selection of the exact same turn and an explicit retrieval.
@@ -370,6 +463,26 @@ await fixture(async ({ phone, pc, call }) => {
   }
   await visit(first)
 
+  // Neither lease expiry nor a changed retrieval scope may leave an old
+  // discard question open, even when the original grant is visible again.
+  for (const target of [temp, first, null]) {
+    if (target && target !== current) await visit(target)
+    await keep(localOnly)
+    await open()
+    await drop.click()
+    await discard.waitFor()
+    if (target) expired = true
+    else scope++
+    await discard.waitFor({ state: 'detached' })
+    assert.equal(await page.locator('.sd-time').count(), 0)
+    expired = false
+    await read()
+    if (await modal.isVisible()) await close()
+    await open()
+    assert.equal(await modal.locator('.sd-actions').count(), 0)
+    await close()
+  }
+
   // Four rounds, including the original temporary lease, coexist. A fifth cannot evict another.
   for (const task of [first, temp, third, second]) {
     if (task !== current) await visit(task)
@@ -378,7 +491,12 @@ await fixture(async ({ phone, pc, call }) => {
   await visit(turns.at(-1))
   await open()
   await input.fill('第五条')
-  await modal.getByText('已暂存 4 轮').waitFor()
+  await modal.getByText('暂存已满，请回原任务取回或丢弃一份。').waitFor()
+  assert.doesNotMatch(
+    await modal.locator('.sd-bar').innerText(),
+    /已暂存|4 轮|星图工作室|潮汐观测站|微型博物馆/,
+  )
+  assert.equal(await page.locator('.sd-time').count(), 0)
   assert(await save.isDisabled())
   await close()
   await visit(temp)

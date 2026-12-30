@@ -1,5 +1,5 @@
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react'
-import { NotebookPen, RotateCcw, Trash2 } from 'lucide-react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { NotebookPen, RotateCcw, Timer, Trash2 } from 'lucide-react'
 import { CommandContext } from './CommandLinks'
 import { useFeed } from './feed'
 import type { Gate, Status } from './controlState'
@@ -207,6 +207,10 @@ export function useSteerDraft(gate: Gate, task?: Task) {
   const saved = book.items.find(
     (d) => d.turn === target && d.scope === scope && retain(d, s) && d.until > time && remaining(d) > 0,
   )
+  // The existing gate clock ticks once per second. Switching projects must
+  // not restart the local lifetime or extend the original authorization.
+  const deadline = Math.min(s.until, s.resumed && s.trust ? s.trust.until : Infinity)
+  const left = saved && available() ? Math.min(remaining(saved), saved.until - time, deadline - time) : 0
   const drop = () => {
     if (saved) book.remove(saved)
   }
@@ -214,6 +218,7 @@ export function useSteerDraft(gate: Gate, task?: Task) {
     binding,
     draft: {
       saved: !!saved,
+      seconds: Math.max(0, Math.ceil(left / 1000)),
       full: book.items.length >= limit,
       available: available(),
       drop,
@@ -245,6 +250,18 @@ export function useSteerDraft(gate: Gate, task?: Task) {
 }
 
 type Actions = NonNullable<ReturnType<typeof useSteerDraft>['draft']>
+export function DraftTime({ seconds }: { seconds: number }) {
+  const soon = seconds <= 60
+  return (
+    <span className="sd-time" role="timer" data-soon={soon}>
+      <Timer size={14} aria-hidden />
+      {soon
+        ? seconds + ' 秒后清除'
+        : '剩余 ' + Math.floor(seconds / 60) + ' 分 ' + String(seconds % 60).padStart(2, '0') + ' 秒'}
+    </span>
+  )
+}
+
 export function DraftBar({
   draft,
   text,
@@ -261,41 +278,90 @@ export function DraftBar({
   close: () => void
 }) {
   const blocked = busy || !draft.available
+  const [review, ask] = useState(false)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const confirming = review && draft.saved && !blocked
+  useLayoutEffect(() => {
+    if (review && !confirming) ask(false)
+  }, [review, confirming])
+  if (draft.saved && !draft.seconds) return null
   return (
-    <section className="sd-bar" aria-label="本轮草稿">
+    <section
+      className="sd-bar"
+      aria-label="本轮草稿"
+      onKeyDown={(event) => {
+        if (confirming && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          event.stopPropagation()
+          ask(false)
+          cancel.current?.focus({ preventScroll: true })
+        }
+      }}
+    >
       <div>
-        <b>
-          <NotebookPen size={15} />
-          {draft.saved ? '本轮有暂存指令' : draft.full ? '已暂存 4 轮' : '本轮草稿'}
-        </b>
+        <div className="sd-title">
+          <b>
+            <NotebookPen size={15} />
+            {confirming ? '丢弃本轮草稿？' : draft.saved ? '本轮有暂存指令' : '本轮草稿'}
+          </b>
+          {draft.saved && <DraftTime seconds={draft.seconds} />}
+        </div>
         <small>
-          {draft.saved
-            ? text
-              ? '先清空输入框再取回。'
-              : '取回后需重新预览。'
-            : draft.full
-              ? '取回或丢弃一份后再暂存。'
-              : '仅本页 10 分钟，切后台即清除。'}
+          {confirming
+            ? '丢弃后无法取回，输入框内容不变。'
+            : draft.saved
+              ? text
+                ? '先清空输入框再取回。'
+                : '取回后需重新预览。'
+              : draft.full
+                ? '暂存已满，请回原任务取回或丢弃一份。'
+                : '本页最多保留 10 分钟，授权到期或切后台即清除。'}
         </small>
       </div>
       {draft.saved ? (
         <div className="sd-actions">
+          {confirming ? (
+            <button
+              type="button"
+              className="sd-confirm"
+              onClick={() => {
+                ask(false)
+                draft.drop()
+              }}
+            >
+              <Trash2 size={15} />
+              确认丢弃
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="secondary"
+              disabled={blocked || !!text}
+              onClick={() => {
+                if (text) return
+                const value = draft.take()
+                if (value) restore(value)
+              }}
+            >
+              <RotateCcw size={15} />
+              取回
+            </button>
+          )}
           <button
+            ref={cancel}
             type="button"
-            className="secondary"
-            disabled={blocked || !!text}
-            onClick={() => {
-              if (text) return
-              const value = draft.take()
-              if (value) restore(value)
-            }}
+            className={confirming ? 'secondary' : 'sd-drop'}
+            disabled={blocked}
+            onClick={() => ask(!confirming)}
           >
-            <RotateCcw size={15} />
-            取回
-          </button>
-          <button type="button" className="sd-drop" disabled={busy} onClick={draft.drop}>
-            <Trash2 size={15} />
-            丢弃
+            {confirming ? (
+              '保留草稿'
+            ) : (
+              <>
+                <Trash2 size={15} />
+                丢弃
+              </>
+            )}
           </button>
         </div>
       ) : (

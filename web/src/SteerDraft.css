@@ -9,6 +9,42 @@
 .sd-saved {
   font-size: 13px;
   line-height: 1.6;
+  justify-content: space-between;
+}
+.sd-title,
+.sd-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+}
+.sd-time {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--teal);
+  font-size: 12px;
+  font-weight: 570;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sd-time[data-soon='true'] {
+  color: var(--ct-signal);
+}
+.sd-bar:has(.sd-confirm),
+.sd-bar:has(.sd-time[data-soon='true']),
+.sd-saved:has(.sd-time[data-soon='true']) {
+  border-color: var(--ct-copper);
+  background: var(--ct-wash);
+}
+.sd-confirm {
+  border-radius: 10px;
+  color: var(--ct-signal);
+  border: 1px solid var(--ct-copper);
+}
+.sd-confirm:hover {
+  background: var(--card);
 }
 .sd-bar,
 .sd-actions,
