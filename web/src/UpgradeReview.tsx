@@ -8,6 +8,7 @@ import {
   MonitorSmartphone,
   RefreshCw,
   ScanLine,
+  SquareTerminal,
 } from 'lucide-react'
 import { fullDate, when } from './model'
 import './UpgradeReview.css'
@@ -17,6 +18,7 @@ export type Upgrade = Record<(typeof counts)[number], number> & {
   desktop: boolean
   terminal: boolean
   unknown: boolean
+  terminalReview?: string
 }
 type Sample =
   | { state: 'reading' | 'failed' | 'unavailable' }
@@ -91,6 +93,7 @@ function assess(sample: Sample) {
     !u ||
     sample.warning !== false ||
     u.unknown !== false ||
+    u.terminalReview !== undefined ||
     typeof u.desktop !== 'boolean' ||
     typeof u.terminal !== 'boolean' ||
     !counts.every((key) => valid(u[key])) ||
@@ -113,11 +116,31 @@ const notices = {
   reading: ['正在核对本机活动', '仅读取当前状态，不会退出服务或更改授权。'],
 }
 
+function terminalAdvice(data: Upgrade) {
+  if (data.terminal !== true || data.unknown !== true) return
+  switch (data.terminalReview) {
+    case 'offline':
+      return ['共享终端已离线', '任务可能仍在执行。请在电脑原终端核对进度和待办，确认空闲后再关闭终端共享。']
+    case 'opening':
+      return ['共享终端正在启动', '请等启动完成，再查看电脑原终端。已有任务时，先等任务结束。']
+    case 'closing':
+      return ['正在关闭终端共享', '请等待电脑确认关闭，稍后再点「重新核对」。无需重复关闭。']
+    case 'stale':
+      return [
+        '共享终端状态未更新',
+        '请先保留终端窗口。稍后点「重新核对」，仍无法确认时请在电脑原终端查看进度。',
+      ]
+    case 'unverified':
+      return ['无法核实共享终端', '请回到原终端与「远程控制」核对连接和任务。确认前请保留旧服务。']
+  }
+}
+
 function Groups({ data }: { data: Upgrade }) {
   const count = (n: number) => valid(n) && n > 0
   const work = count(data.running) || count(data.waiting) || count(data.queued) || count(data.paused)
   const access = data.terminal === true || data.desktop === true || count(data.grants)
   const messages = count(data.messages)
+  const terminal = terminalAdvice(data)
   if (!work && !access && !messages) return null
   return (
     <div className="ur-groups">
@@ -153,6 +176,15 @@ function Groups({ data }: { data: Upgrade }) {
             {count(data.grants) && <span>临时授权 {data.grants} 项</span>}
           </div>
           <p>请先约定退出时间。重启会中断接管，临时授权失效。不计长期信任与设备验证。</p>
+          {terminal && (
+            <div className="ur-terminal">
+              <SquareTerminal size={17} aria-hidden />
+              <div>
+                <strong>{terminal[0]}</strong>
+                <p>{terminal[1]}</p>
+              </div>
+            </div>
+          )}
         </div>
       )}
       {messages && (

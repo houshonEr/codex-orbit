@@ -70,6 +70,11 @@ class UpgradeTests(unittest.TestCase):
     def check(self, **fields):
         sample = upgrade_status(self.app, self.scope, self.board)
         self.assertEqual(sample, EMPTY | fields)
+        if "terminalReview" in sample:
+            self.assertTrue(sample["terminal"] and sample["unknown"])
+            self.assertIn(
+                sample.pop("terminalReview"), ("opening", "closing", "offline", "stale", "unverified")
+            )
         self.assertEqual({k: type(v) for k, v in sample.items()}, {k: type(v) for k, v in EMPTY.items()})
 
     def job(self, state, **changes):
@@ -127,11 +132,32 @@ class UpgradeTests(unittest.TestCase):
         links.messages = [Outgoing(self.spec, None, dict(state=s, text="private-text")) for s in states]
         self.check(terminal=True, desktop=True, grants=1, messages=4)
         links.phase = "offline"
-        self.check(terminal=True, desktop=True, grants=1, messages=4, unknown=True)
+        self.check(terminal=True, desktop=True, grants=1, messages=4, unknown=True, terminalReview="offline")
         links.phase = "online"
         links.messages.append(Outgoing(self.spec, None, dict(state="uncertain")))
         self.check(terminal=True, desktop=True, grants=1, messages=5, unknown=True)
         self.assertEqual([r.row["state"] for r in links.messages], states + ["uncertain"])
+
+    def test_terminal_review_uses_existing_observation_only_and_never_surfaces_notes(self):
+        links = self.c.links
+        links.spec, links.host, links.note = self.spec, object(), "private-note"
+        self.c.temporary = None
+        for phase, closing, reason in [
+            ("starting", False, "opening"),
+            ("starting", True, "closing"),
+            ("offline", False, "offline"),
+            ("online", False, "stale"),
+            ("private-state", False, "unverified"),
+        ]:
+            links.phase, links.closing = phase, closing
+            links.seen = time.monotonic() - 30
+            self.check(terminal=True, unknown=True, terminalReview=reason)
+            self.assertEqual((links.phase, links.closing, links.note), (phase, closing, "private-note"))
+        links.phase, links.seen = "online", time.monotonic()
+        self.check(terminal=True)
+        links.phase = "offline"
+        self.scope = replace(self.scope, projects=frozenset({B}))
+        self.check(unknown=True)
 
     def test_attached_jobs_count_once_and_only_current_work_is_reported(self):
         self.c.active[A] = self.job("waiting", background=True)

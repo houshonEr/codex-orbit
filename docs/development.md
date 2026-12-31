@@ -457,6 +457,10 @@ Windows 升级助手接受拖入单个原 `Orbit.exe`，仅预选目录。安装
 
 `QuickSwitch` 在确认页返回时沿用 `Switch` 的有效性判定和 `previewKey`，绑定轮次、项目显示名、标题与本次连接。原行不可见、已失效或正在核对回执时不恢复操作焦点。仅在列表重新挂载时定位一次。`tests/quick_switch.mjs` 覆盖进行中和已中断的轮次、滚动位置、Esc、授权变化、断线以及零额外提交。
 
+### 升级前核对共享终端
+
+在本机 `maintenance/info` 的既有只读检查中，只有当前范围内的共享终端状态无法确认时，才增加 `terminalReview`。保留 `terminal` 和 `unknown` 供旧网页判断。状态值仅来自固定集合，不转发内部错误。网页不显示未知字段值，状态矛盾时保留核对不完整提示。`tests/test_upgrade.py` 和 `tests/upgrade_review.mjs` 覆盖范围变化、启动、关闭、超时和旧版数据。
+
 ### 手机选定运行任务
 
 - `server/desktop_pick.py` 按设备授权、来源连接、项目与最新运行轮次提供 90 秒内有效的单次选择凭据。手机只可提交 `trust/pick` 和四个字段 `project`、`task`、`ticket`、`confirm`。读取项目或搜索列表没有窗口副作用。电脑观察进度，不获得手机操作凭据。

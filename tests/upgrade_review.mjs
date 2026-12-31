@@ -136,6 +136,33 @@ await fixture(async ({ pc: p, call }) => {
   await read({ ...idle, unknown: true, terminal: true, queued: 2 }, 'unknown')
   assert.deepEqual(await panel.locator('.ur-metrics span').allInnerTexts(), ['排队 2 项', '共享终端'])
   await inspect('unknown')
+  const note = panel.locator('.ur-terminal')
+  const connection = { ...idle, terminal: true, unknown: true }
+  async function checkTerminal(reason, message, shot = '') {
+    await read({ ...connection, terminalReview: reason }, 'unknown')
+    assert.equal(await note.locator('strong').innerText(), message)
+    assert.equal(await panel.locator('button').count(), 1)
+    await inspect()
+    if (shot && process.env.ORBIT_TERMINAL_REVIEW_SHOTS) {
+      await p.mouse.move(1, 1)
+      await panel.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await sharp(await panel.screenshot({ animations: 'disabled' }))
+        .webp({ quality: 94 })
+        .toFile(process.env.ORBIT_TERMINAL_REVIEW_SHOTS + '/' + shot + '943.webp')
+    }
+  }
+  await checkTerminal('offline', '共享终端已离线', 'checkoffline')
+  assert.match(await note.innerText(), /任务可能仍在执行/)
+  await checkTerminal('opening', '共享终端正在启动')
+  await checkTerminal('closing', '正在关闭终端共享')
+  await checkTerminal('stale', '共享终端状态未更新')
+  await checkTerminal('unverified', '无法核实共享终端')
+  await read({ ...connection, terminalReview: 'private-note' }, 'unknown')
+  assert.equal(await note.count(), 0)
+  await read({ ...idle, terminalReview: 'offline' }, 'unknown')
+  assert.equal(await note.count(), 0)
+  await read(idle, 'clear')
+  assert.equal(await note.count(), 0)
   for (const v of [
     null,
     {},
@@ -212,6 +239,10 @@ await fixture(async ({ pc: p, call }) => {
     el.scrollTop = el.scrollHeight
   })
   await inspect('night')
+  await checkTerminal('stale', '共享终端状态未更新', 'checkstale')
+  await p.setViewportSize({ width: 320, height: 740 })
+  await checkTerminal('closing', '正在关闭终端共享', 'checkclosing')
+  await p.setViewportSize({ width: 390, height: 844 })
   const large = Number.MAX_SAFE_INTEGER
   await read(
     {

@@ -88,6 +88,26 @@
   margin: 0;
   width: 100%;
 }
+.ur-terminal {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-inline-start: 3px solid var(--orange);
+  border-radius: 4px 10px 10px 4px;
+  color: var(--orange);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.ur-terminal svg {
+  margin-top: 2px;
+}
+.ur-terminal p {
+  margin-top: 4px;
+  color: var(--ink);
+}
 .ur-metrics {
   flex-wrap: wrap;
   gap: 5px;

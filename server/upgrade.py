@@ -12,6 +12,21 @@ import time
 from .relay import ms
 
 
+def _terminal_review(links):
+    # The existing heartbeat is the only evidence. Never scan, wake, or
+    # close a terminal to collect a maintenance sample.
+    if links.closing:
+        return "closing"
+    if links.host is not None:
+        if links.phase == "starting":
+            return "opening"
+        if links.phase == "offline":
+            return "offline"
+        if links.phase == "online":
+            return "stale"
+    return "unverified"
+
+
 def upgrade_status(app, scope, manifest):
     result = dict(
         running=0,
@@ -55,6 +70,7 @@ def upgrade_status(app, scope, manifest):
                 result["terminal"] = True
                 if not links.online(links.spec["project"]):
                     result["unknown"] = True
+                    result["terminalReview"] = _terminal_review(links)
         session = c.desktop.session
         if session is not None and visible(
             session.spec["principal"], session.spec["project"], session.spec.get("thread")
